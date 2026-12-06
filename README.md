@@ -160,7 +160,7 @@ PINATA_JWT="" # Required for uploading images (e.g., to create events)
 
 # Observability (optional)
 OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
-SEOBOT_API_KEY=a8c58738-7b98-4597-b20a-0bb1c2fe5772
+SEOBOT_API_KEY=
 
 # Sentry (optional — error monitoring)
 NEXT_PUBLIC_SENTRY_DSN= # Your Sentry DSN (leave empty to disable)

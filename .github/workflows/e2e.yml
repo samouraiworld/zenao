@@ -52,9 +52,11 @@ jobs:
     - run: go install ./backend
 
     - name: Setup E2E environment
+      env:
+        TEST_CLERK_SECRET_KEY: ${{ secrets.TEST_CLERK_SECRET_KEY }}
       run: |
         cp .env.example .env.local
-        sed -i "s|sk_test_YOUR_KEY_HERE|${{ secrets.TEST_CLERK_SECRET_KEY }}|" .env.local
+        python3 -c 'import os, pathlib; p = pathlib.Path(".env.local"); p.write_text(p.read_text().replace("sk_test_YOUR_KEY_HERE", os.environ["TEST_CLERK_SECRET_KEY"]))'
 
     - uses: cypress-io/github-action@v6
       with:

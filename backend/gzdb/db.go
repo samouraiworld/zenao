@@ -91,12 +91,12 @@ func SetupDB(dsn string) (zeni.DB, error) {
 		}), &gorm.Config{})
 	} else {
 		// _busy_timeout: retry for 5s instead of failing immediately on SQLITE_BUSY
-		// _journal_mode=WAL: allows concurrent reads during writes
+		// _txlock=immediate: acquire write lock up-front for transactions without WAL snapshot drift
 		sep := "?"
 		if strings.Contains(dsn, "?") {
 			sep = "&"
 		}
-		db, err = gorm.Open(sqlite.Open(dsn+sep+"_busy_timeout=5000&_journal_mode=WAL"), &gorm.Config{})
+		db, err = gorm.Open(sqlite.Open(dsn+sep+"_busy_timeout=5000&_txlock=immediate"), &gorm.Config{})
 	}
 	if err != nil {
 		return nil, err
