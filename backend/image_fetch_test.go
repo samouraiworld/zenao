@@ -7,6 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"image"
+	"image/color"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -315,8 +318,8 @@ func TestImageFetchEarlyTypeSniffAvoidsFullBuffer(t *testing.T) {
 	var written atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		chunk := []byte("<html>" + strings.Repeat("A", 1024) + "</html>")
-		for range 128 {
+		chunk := []byte("<html>" + strings.Repeat("A", 64*1024) + "</html>")
+		for range 400 {
 			n, err := w.Write(chunk)
 			written.Add(int64(n))
 			if err != nil {
@@ -332,7 +335,7 @@ func TestImageFetchEarlyTypeSniffAvoidsFullBuffer(t *testing.T) {
 	f := newImageFetcher(mustImageFetchPolicy(t, srv.URL))
 	_, err := f.fetch(context.Background(), srv.URL+"/ipfs/not-an-image")
 	require.ErrorContains(t, err, "unsupported image type")
-	require.Less(t, written.Load(), int64(imageFetchMaxBytes))
+	require.Less(t, written.Load(), int64(256*1024))
 }
 
 func TestImageFetchRedactsRejectedQueryValues(t *testing.T) {
@@ -349,11 +352,22 @@ func TestImageFetchRedactsRejectedQueryValues(t *testing.T) {
 	_, err = f.fetch(context.Background(), "http://127.0.0.1:1/img.png?sig=anothersecret")
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "anothersecret")
+
+	malformedRedirectSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "http://[::1/bad?token=redirectsecret")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer malformedRedirectSrv.Close()
+
+	rf := newImageFetcher(mustImageFetchPolicy(t, malformedRedirectSrv.URL))
+	_, err = rf.fetch(context.Background(), malformedRedirectSrv.URL+"/ipfs/redir")
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "redirectsecret")
 }
 
 func TestTicketPDFRejectsPixelBombAndDrawsPlaceholder(t *testing.T) {
-	// 10000x10000 declares 100M pixels in a tiny ~33-byte PNG header.
-	bomb := buildPNGHeaderOnly(10000, 10000)
+	// 5000x5000 exceeds both maxTicketImageSide (4096) and maxTicketImagePixels (16M).
+	bomb := buildPNGHeaderOnly(5000, 5000)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(bomb)
 	}))
@@ -366,6 +380,25 @@ func TestTicketPDFRejectsPixelBombAndDrawsPlaceholder(t *testing.T) {
 	err := embedImageWithFetcher(pdf, f, srv.URL+"/ipfs/bomb", 10, 80, 190, 106.875)
 	require.ErrorContains(t, err, "exceed limit")
 	drawImagePlaceholder(pdf, 10, 80, 190, 106.875)
+
+	var out bytes.Buffer
+	require.NoError(t, pdf.Output(&out))
+	require.Greater(t, out.Len(), 0)
+}
+
+func TestTicketPDFReencodesValidPNGWithoutAlphaZlibBomb(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 16, 16))
+	for y := range 16 {
+		for x := range 16 {
+			img.SetNRGBA(x, y, color.NRGBA{R: 120, G: 200, B: 80, A: 128})
+		}
+	}
+	var pngBuf bytes.Buffer
+	require.NoError(t, png.Encode(&pngBuf, img))
+
+	pdf := fpdf.New("P", "mm", "A4", "")
+	pdf.AddPage()
+	require.NoError(t, embedImageBytes(pdf, pngBuf.Bytes(), 10, 80, 190, 106.875))
 
 	var out bytes.Buffer
 	require.NoError(t, pdf.Output(&out))

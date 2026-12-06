@@ -370,6 +370,9 @@ func (f *imageFetcher) fetch(ctx context.Context, rawURL string) ([]byte, error)
 		var ue *url.Error
 		if errors.As(err, &ue) {
 			ue.URL = redactURL(ue.URL)
+			if ue.Err != nil && strings.Contains(ue.Err.Error(), "Location header") {
+				return nil, fmt.Errorf("download image (%s): invalid redirect location", ue.URL)
+			}
 		}
 		return nil, fmt.Errorf("download image: %w", err)
 	}

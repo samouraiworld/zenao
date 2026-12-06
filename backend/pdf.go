@@ -8,8 +8,9 @@ import (
 	"flag"
 	"fmt"
 	"image"
+	"image/draw"
 	_ "image/gif"
-	_ "image/jpeg"
+	"image/jpeg"
 	_ "image/png"
 	"net/http"
 	"os"
@@ -278,8 +279,8 @@ func ticketImageURL(imageURI string) string {
 }
 
 const (
-	maxTicketImageSide   = 8192
-	maxTicketImagePixels = 25_000_000
+	maxTicketImageSide   = 4096
+	maxTicketImagePixels = 16_000_000
 )
 
 func embedImageURL(pdf *fpdf.Fpdf, imageURI string, x, y, width, height float64) error {
@@ -296,15 +297,9 @@ func embedImageWithFetcher(pdf *fpdf.Fpdf, fetcher *imageFetcher, imageURI strin
 }
 
 func embedImageBytes(pdf *fpdf.Fpdf, data []byte, x, y, width, height float64) error {
-	var fileExt string
 	contentType := http.DetectContentType(data)
 	switch contentType {
-	case "image/jpeg":
-		fileExt = ".jpg"
-	case "image/png":
-		fileExt = ".png"
-	case "image/gif":
-		fileExt = ".gif"
+	case "image/jpeg", "image/png", "image/gif":
 	default:
 		return fmt.Errorf("unsupported image type: %s", contentType)
 	}
@@ -319,14 +314,30 @@ func embedImageBytes(pdf *fpdf.Fpdf, data []byte, x, y, width, height float64) e
 		return fmt.Errorf("image dimensions %dx%d exceed limit", cfg.Width, cfg.Height)
 	}
 
-	imgFile, err := os.CreateTemp("", "event-image-*"+fileExt)
+	// Decode and re-encode to baseline JPEG on a white background so fpdf never
+	// invokes unbounded PNG/zlib decompression paths on untrusted inputs.
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("decode image: %w", err)
+	}
+	bounds := img.Bounds()
+	opaque := image.NewRGBA(bounds)
+	draw.Draw(opaque, bounds, image.White, image.Point{}, draw.Src)
+	draw.Draw(opaque, bounds, img, bounds.Min, draw.Over)
+
+	var cleanBuf bytes.Buffer
+	if err := jpeg.Encode(&cleanBuf, opaque, &jpeg.Options{Quality: 85}); err != nil {
+		return fmt.Errorf("encode image: %w", err)
+	}
+
+	imgFile, err := os.CreateTemp("", "event-image-*.jpg")
 	if err != nil {
 		return fmt.Errorf("failed to create temporary file: %w", err)
 	}
 	defer os.Remove(imgFile.Name())
 	defer imgFile.Close()
 
-	if _, err := imgFile.Write(data); err != nil {
+	if _, err := imgFile.Write(cleanBuf.Bytes()); err != nil {
 		return fmt.Errorf("failed to write image data: %w", err)
 	}
 
