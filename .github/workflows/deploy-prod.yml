@@ -84,7 +84,11 @@ jobs:
             git checkout ${{ github.sha }}
             yq -iy 'del(.services.backend.command)' prod.backend.docker-compose.yml
             yq -iy '.services.backend |= ({"command": "--maintenance"} + .)' prod.backend.docker-compose.yml
-            docker compose -f prod.backend.docker-compose.yml up -d --no-build backend
+            if [ -n "$PREV_IMAGE_ID" ]; then
+              docker compose -f prod.backend.docker-compose.yml up -d --no-build backend
+            else
+              docker compose -f prod.backend.docker-compose.yml up -d backend
+            fi
 
       - name: Backup DB
         id: backup
@@ -166,6 +170,7 @@ jobs:
             fi
             git restore prod.backend.docker-compose.yml
             git checkout "$(cat "${RUN_STATE_PREFIX}.prev-sha")"
+            PREV_IMAGE_ID=""
             if [ -s "${RUN_STATE_PREFIX}.prev-image" ]; then
               PREV_IMAGE_ID=$(sed -n '1p' "${RUN_STATE_PREFIX}.prev-image")
               PREV_IMAGE_REF=$(sed -n '2p' "${RUN_STATE_PREFIX}.prev-image")
@@ -173,5 +178,9 @@ jobs:
                 docker tag "$PREV_IMAGE_ID" "$PREV_IMAGE_REF"
               fi
             fi
-            docker compose -f prod.backend.docker-compose.yml up -d --no-build backend
+            if [ -n "$PREV_IMAGE_ID" ]; then
+              docker compose -f prod.backend.docker-compose.yml up -d --no-build backend
+            else
+              docker compose -f prod.backend.docker-compose.yml up -d backend
+            fi
             rm -f "${RUN_STATE_PREFIX}.prev-sha" "${RUN_STATE_PREFIX}.prev-image"
