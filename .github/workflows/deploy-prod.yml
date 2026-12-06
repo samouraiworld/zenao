@@ -63,19 +63,24 @@ jobs:
             set +vx
             set -e
             cd zenao
-            git rev-parse HEAD > .deploy-prev-sha
+            RUN_STATE_PREFIX=".deploy-${{ github.run_id }}"
+            rm -f .deploy-*.prev-sha .deploy-*.prev-image .deploy-prev-sha .deploy-prev-image
+            PREV_SHA=$(git rev-parse HEAD)
             CID=$(docker compose -f prod.backend.docker-compose.yml ps -q backend)
+            PREV_IMAGE_ID=""
+            PREV_IMAGE_REF=""
             if [ -n "$CID" ]; then
               PREV_IMAGE_ID=$(docker inspect --format='{{.Image}}' "$CID")
               PREV_IMAGE_REF=$(docker inspect --format='{{.Config.Image}}' "$CID")
               test -n "$PREV_IMAGE_ID"
               test -n "$PREV_IMAGE_REF"
-              printf '%s\n%s\n' "$PREV_IMAGE_ID" "$PREV_IMAGE_REF" > .deploy-prev-image
               docker tag "$PREV_IMAGE_ID" zenao-backend:rollback
-            else
-              rm -f .deploy-prev-image
             fi
             git fetch
+            printf '%s\n' "$PREV_SHA" > "${RUN_STATE_PREFIX}.prev-sha"
+            if [ -n "$PREV_IMAGE_ID" ]; then
+              printf '%s\n%s\n' "$PREV_IMAGE_ID" "$PREV_IMAGE_REF" > "${RUN_STATE_PREFIX}.prev-image"
+            fi
             git checkout ${{ github.sha }}
             yq -iy 'del(.services.backend.command)' prod.backend.docker-compose.yml
             yq -iy '.services.backend |= ({"command": "--maintenance"} + .)' prod.backend.docker-compose.yml
@@ -154,15 +159,19 @@ jobs:
             set +vx
             set -e
             cd zenao
-            git restore prod.backend.docker-compose.yml
-            if [ -s .deploy-prev-sha ]; then
-              git checkout "$(cat .deploy-prev-sha)"
+            RUN_STATE_PREFIX=".deploy-${{ github.run_id }}"
+            if [ ! -s "${RUN_STATE_PREFIX}.prev-sha" ]; then
+              echo "No maintenance snapshot recorded for this run; skipping rollback."
+              exit 0
             fi
-            if [ -s .deploy-prev-image ]; then
-              PREV_IMAGE_ID=$(sed -n '1p' .deploy-prev-image)
-              PREV_IMAGE_REF=$(sed -n '2p' .deploy-prev-image)
+            git restore prod.backend.docker-compose.yml
+            git checkout "$(cat "${RUN_STATE_PREFIX}.prev-sha")"
+            if [ -s "${RUN_STATE_PREFIX}.prev-image" ]; then
+              PREV_IMAGE_ID=$(sed -n '1p' "${RUN_STATE_PREFIX}.prev-image")
+              PREV_IMAGE_REF=$(sed -n '2p' "${RUN_STATE_PREFIX}.prev-image")
               if [ -n "$PREV_IMAGE_ID" ] && [ -n "$PREV_IMAGE_REF" ]; then
                 docker tag "$PREV_IMAGE_ID" "$PREV_IMAGE_REF"
               fi
             fi
             docker compose -f prod.backend.docker-compose.yml up -d --no-build backend
+            rm -f "${RUN_STATE_PREFIX}.prev-sha" "${RUN_STATE_PREFIX}.prev-image"
