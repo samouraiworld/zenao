@@ -3,6 +3,10 @@ name: Deploy Prod
 on:
   workflow_dispatch:
 
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
 jobs:
   deploy-prod:
     runs-on: ubuntu-latest
@@ -32,67 +36,111 @@ jobs:
         id: date
         run: echo "::set-output name=date::$(date +'%Y-%m-%d-%s')"
 
+      - name: Validate Stripe credential
+        shell: bash
+        env:
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_LIVE_SECRET_KEY }}
+        run: |
+          set +vx
+          if ! awk 'BEGIN {
+              value = ENVIRON["STRIPE_SECRET_KEY"]
+              if (value == "" || index(value, "\r") || index(value, "\n")) exit 1
+          }' </dev/null; then
+              printf '%s\n' 'Stripe credential must be a nonempty single line' >&2
+              exit 1
+          fi
+
       - name: Enable maintenance mode
+        id: maintenance
         uses: appleboy/ssh-action@v1
         with:
           host: 62.210.92.144
           username: root
           key: ${{ secrets.PROD_SSH_KEY }}
+          debug: false
+          allenvs: false
           script: |
-            set -xe
+            set +vx
+            set -e
             cd zenao
+            RUN_STATE_PREFIX=".deploy-${{ github.run_id }}-${{ github.run_attempt }}"
+            rm -f .deploy-*.prev-sha .deploy-*.prev-image .deploy-prev-sha .deploy-prev-image
+            PREV_SHA=$(git rev-parse HEAD)
+            CID=$(docker compose -f prod.backend.docker-compose.yml ps -q backend)
+            PREV_IMAGE_ID=""
+            PREV_IMAGE_REF=""
+            if [ -n "$CID" ]; then
+              PREV_IMAGE_ID=$(docker inspect --format='{{.Image}}' "$CID")
+              PREV_IMAGE_REF=$(docker inspect --format='{{.Config.Image}}' "$CID")
+              test -n "$PREV_IMAGE_ID"
+              test -n "$PREV_IMAGE_REF"
+              docker tag "$PREV_IMAGE_ID" zenao-backend:rollback
+            fi
             git fetch
+            printf '%s\n' "$PREV_SHA" > "${RUN_STATE_PREFIX}.prev-sha"
+            if [ -n "$PREV_IMAGE_ID" ]; then
+              printf '%s\n%s\n' "$PREV_IMAGE_ID" "$PREV_IMAGE_REF" > "${RUN_STATE_PREFIX}.prev-image"
+            fi
             git checkout ${{ github.sha }}
             yq -iy 'del(.services.backend.command)' prod.backend.docker-compose.yml
             yq -iy '.services.backend |= ({"command": "--maintenance"} + .)' prod.backend.docker-compose.yml
-            docker compose -f prod.backend.docker-compose.yml up -d backend
+            if [ -n "$PREV_IMAGE_ID" ]; then
+              docker compose -f prod.backend.docker-compose.yml up -d --no-build backend
+            else
+              docker compose -f prod.backend.docker-compose.yml up -d backend
+            fi
 
       - name: Backup DB
+        id: backup
         shell: bash
+        env:
+          TURSO_API_TOKEN: ${{ secrets.TURSO_API_TOKEN }}
         run: |
-          RESPONSE=$(curl -s -f -X POST \
-            -H "Authorization: Bearer ${{ secrets.TURSO_API_TOKEN }}" \
-            -H "Content-Type: application/json" \
+          set +vx
+          if ! printf 'Authorization: Bearer %s\nContent-Type: application/json\n' "$TURSO_API_TOKEN" | \
+            curl -q -s -f -X POST --header @- --output /dev/null \
             -d '{"name": "zenao-prod-backup-${{ steps.date.outputs.date }}", "group": "zenao", "seed": {"type": "database", "name": "zenao-prod"} }' \
-                "https://api.turso.tech/v1/organizations/samourai-coop/databases")
-
-          if [ $? -ne 0 ]; then
+                "https://api.turso.tech/v1/organizations/samourai-coop/databases"; then
             echo "API call failed"
             exit 1
           fi
 
       - name: Migrate DB
         id: migrate
-        run: TURSO_TOKEN=${{ secrets.PROD_TURSO_TOKEN }} atlas migrate apply --dir "file://migrations" --env prod
-
-      - name: Rollback maintenance on migration failure
-        if: failure() && steps.migrate.outcome == 'failure'
-        uses: appleboy/ssh-action@v1
-        with:
-          host: 62.210.92.144
-          username: root
-          key: ${{ secrets.PROD_SSH_KEY }}
-          script: |
-            set -xe
-            cd zenao
-            git restore prod.backend.docker-compose.yml
-            docker compose -f prod.backend.docker-compose.yml up -d --build backend
+        env:
+          TURSO_TOKEN: ${{ secrets.PROD_TURSO_TOKEN }}
+        run: |
+          set +vx
+          # Atlas errors can include the credential-bearing libsql URL.
+          if ! atlas migrate apply --dir "file://migrations" --env prod >/dev/null 2>&1; then
+            echo "Database migration failed; credential-bearing output withheld" >&2
+            exit 1
+          fi
 
       - name: Upgrade backend
+        id: upgrade
         uses: appleboy/ssh-action@v1
+        env:
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_LIVE_SECRET_KEY }}
         with:
           host: 62.210.92.144
           username: root
           key: ${{ secrets.PROD_SSH_KEY }}
+          debug: false
+          allenvs: false
+          envs: STRIPE_SECRET_KEY
+          # Disable remote startup tracing before the credential export itself.
+          envs_format: |
+            set +vx
+            export {NAME}={VALUE}
           # git restore is there to disable maintenance mode
           script: |
-            set -xe
+            set +vx
+            set -e
             cd zenao
 
-            # Inject Stripe env vars into backend.env (idempotent)
-            grep -q '^ZENAO_STRIPE_SECRET_KEY=' backend.env 2>/dev/null && \
-              sed -i 's|^ZENAO_STRIPE_SECRET_KEY=.*|ZENAO_STRIPE_SECRET_KEY=${{ secrets.STRIPE_LIVE_SECRET_KEY }}|' backend.env || \
-              echo 'ZENAO_STRIPE_SECRET_KEY=${{ secrets.STRIPE_LIVE_SECRET_KEY }}' >> backend.env
+            # The helper reads the credential from its environment, never argv.
+            sh scripts/update-stripe-env.sh
 
             grep -q '^ZENAO_PAID_EVENTS_ENABLED=' backend.env 2>/dev/null && \
               sed -i 's|^ZENAO_PAID_EVENTS_ENABLED=.*|ZENAO_PAID_EVENTS_ENABLED=true|' backend.env || \
@@ -101,3 +149,38 @@ jobs:
             docker compose -f prod.backend.docker-compose.yml up -d --wait otel-collector jaeger
             git restore prod.backend.docker-compose.yml
             docker compose -f prod.backend.docker-compose.yml up -d --build backend
+
+      - name: Rollback maintenance on deployment failure
+        if: ${{ (failure() || cancelled()) && steps.maintenance.outcome != 'skipped' }}
+        uses: appleboy/ssh-action@v1
+        with:
+          host: 62.210.92.144
+          username: root
+          key: ${{ secrets.PROD_SSH_KEY }}
+          debug: false
+          allenvs: false
+          script: |
+            set +vx
+            set -e
+            cd zenao
+            RUN_STATE_PREFIX=".deploy-${{ github.run_id }}-${{ github.run_attempt }}"
+            if [ ! -s "${RUN_STATE_PREFIX}.prev-sha" ]; then
+              echo "No maintenance snapshot recorded for this run; skipping rollback."
+              exit 0
+            fi
+            git restore prod.backend.docker-compose.yml
+            git checkout "$(cat "${RUN_STATE_PREFIX}.prev-sha")"
+            PREV_IMAGE_ID=""
+            if [ -s "${RUN_STATE_PREFIX}.prev-image" ]; then
+              PREV_IMAGE_ID=$(sed -n '1p' "${RUN_STATE_PREFIX}.prev-image")
+              PREV_IMAGE_REF=$(sed -n '2p' "${RUN_STATE_PREFIX}.prev-image")
+              if [ -n "$PREV_IMAGE_ID" ] && [ -n "$PREV_IMAGE_REF" ]; then
+                docker tag "$PREV_IMAGE_ID" "$PREV_IMAGE_REF"
+              fi
+            fi
+            if [ -n "$PREV_IMAGE_ID" ]; then
+              docker compose -f prod.backend.docker-compose.yml up -d --no-build backend
+            else
+              docker compose -f prod.backend.docker-compose.yml up -d --build backend
+            fi
+            rm -f "${RUN_STATE_PREFIX}.prev-sha" "${RUN_STATE_PREFIX}.prev-image"
