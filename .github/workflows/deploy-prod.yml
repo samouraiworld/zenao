@@ -51,6 +51,7 @@ jobs:
           fi
 
       - name: Enable maintenance mode
+        id: maintenance
         uses: appleboy/ssh-action@v1
         with:
           host: 62.210.92.144
@@ -63,9 +64,12 @@ jobs:
             set -e
             cd zenao
             git rev-parse HEAD > .deploy-prev-sha
-            PREV_IMAGE_ID=$(docker inspect --format='{{.Image}}' backend 2>/dev/null || true)
-            PREV_IMAGE_REF=$(docker inspect --format='{{.Config.Image}}' backend 2>/dev/null || true)
-            if [ -n "$PREV_IMAGE_ID" ] && [ -n "$PREV_IMAGE_REF" ]; then
+            CID=$(docker compose -f prod.backend.docker-compose.yml ps -q backend)
+            if [ -n "$CID" ]; then
+              PREV_IMAGE_ID=$(docker inspect --format='{{.Image}}' "$CID")
+              PREV_IMAGE_REF=$(docker inspect --format='{{.Config.Image}}' "$CID")
+              test -n "$PREV_IMAGE_ID"
+              test -n "$PREV_IMAGE_REF"
               printf '%s\n%s\n' "$PREV_IMAGE_ID" "$PREV_IMAGE_REF" > .deploy-prev-image
               docker tag "$PREV_IMAGE_ID" zenao-backend:rollback
             else
@@ -138,7 +142,7 @@ jobs:
             docker compose -f prod.backend.docker-compose.yml up -d --build backend
 
       - name: Rollback maintenance on deployment failure
-        if: failure() && (steps.backup.outcome == 'failure' || steps.migrate.outcome == 'failure' || steps.upgrade.outcome == 'failure')
+        if: ${{ (failure() || cancelled()) && steps.maintenance.outcome != 'skipped' }}
         uses: appleboy/ssh-action@v1
         with:
           host: 62.210.92.144

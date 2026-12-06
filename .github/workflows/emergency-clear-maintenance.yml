@@ -12,6 +12,10 @@ on:
           - prod
           - staging
 
+concurrency:
+  group: deploy-${{ inputs.target }}
+  cancel-in-progress: false
+
 jobs:
   clear-maintenance:
     runs-on: ubuntu-latest
@@ -23,8 +27,11 @@ jobs:
           host: 62.210.92.144
           username: root
           key: ${{ secrets.PROD_SSH_KEY }}
+          debug: false
+          allenvs: false
           script: |
-            set -xe
+            set +vx
+            set -e
             cd zenao
             echo "=== Before restore ==="
             grep -n "maintenance\|command" prod.backend.docker-compose.yml || true
@@ -42,8 +49,11 @@ jobs:
           host: 51.159.98.163
           username: root
           key: ${{ secrets.STAGING_SSH_KEY }}
+          debug: false
+          allenvs: false
           script: |
-            set -xe
+            set +vx
+            set -e
             cd zenao
             echo "=== Before restore ==="
             grep -n "maintenance\|command" staging.docker-compose.yml || true
