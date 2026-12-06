@@ -107,21 +107,16 @@ func extractIP(addr string) string {
 	return host
 }
 
-// readOnlyProcedures lists strictly unauthenticated, side-effect-free DB read RPCs
+// readOnlyProcedures lists strictly bounded, unauthenticated, side-effect-free DB read RPCs
 // eligible for the higher read rate limit.
 // Any RPC that calls GetActor/GetOptionalActor/EnsureUserExists, carries an Authorization
-// header (authenticated path calling Clerk), external APIs (Clerk/Stripe), password checks,
-// heavy exports, mutations, or unknown procedures intentionally remains on the strict mutation limiter.
+// header (authenticated path calling Clerk), runs unbounded/N+1 queries, external APIs (Clerk/Stripe),
+// password checks, heavy exports, mutations, or unknown procedures intentionally remains on the strict mutation limiter.
 var readOnlyProcedures = map[string]struct{}{
-	"/zenao.v1.ZenaoService/EntityRoles":                {},
-	"/zenao.v1.ZenaoService/EntitiesWithRoles":          {},
-	"/zenao.v1.ZenaoService/GetCommunity":               {},
-	"/zenao.v1.ZenaoService/ListCommunities":            {},
-	"/zenao.v1.ZenaoService/ListCommunitiesByEvent":     {},
-	"/zenao.v1.ZenaoService/ListCommunitiesByUserRoles": {},
-	"/zenao.v1.ZenaoService/GetEvent":                   {},
-	"/zenao.v1.ZenaoService/ListEvents":                 {},
-	"/zenao.v1.ZenaoService/GetUsersProfile":            {},
+	"/zenao.v1.ZenaoService/EntityRoles":  {},
+	"/zenao.v1.ZenaoService/GetCommunity": {},
+	"/zenao.v1.ZenaoService/GetEvent":     {},
+	"/zenao.v1.ZenaoService/ListEvents":   {},
 }
 
 // withConnectRateLimit creates an HTTP middleware that enforces tiered per-IP rate limiting

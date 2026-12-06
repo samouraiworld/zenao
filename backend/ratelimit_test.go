@@ -84,6 +84,11 @@ func TestRateLimitMiddlewareMutationsAndSensitiveFailClosed(t *testing.T) {
 		"/zenao.v1.ZenaoService/GetFeedPosts",
 		"/zenao.v1.ZenaoService/GetChildrenPosts",
 		"/zenao.v1.ZenaoService/GetPoll",
+		"/zenao.v1.ZenaoService/EntitiesWithRoles",
+		"/zenao.v1.ZenaoService/ListCommunities",
+		"/zenao.v1.ZenaoService/ListCommunitiesByEvent",
+		"/zenao.v1.ZenaoService/ListCommunitiesByUserRoles",
+		"/zenao.v1.ZenaoService/GetUsersProfile",
 		"/zenao.v1.ZenaoService/UnknownRPC",
 	}
 
@@ -141,9 +146,9 @@ func TestRateLimitMiddlewareReadOnlyIsolation(t *testing.T) {
 	readProcs := []string{
 		"/zenao.v1.ZenaoService/GetEvent",
 		"/zenao.v1.ZenaoService/ListEvents",
-		"/zenao.v1.ZenaoService/ListCommunities",
 		"/zenao.v1.ZenaoService/GetCommunity",
-		"/zenao.v1.ZenaoService/GetUsersProfile",
+		"/zenao.v1.ZenaoService/EntityRoles",
+		"/zenao.v1.ZenaoService/GetEvent",
 	}
 
 	for i, proc := range readProcs {
