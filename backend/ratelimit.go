@@ -87,21 +87,55 @@ func extractIP(addr string) string {
 	return host
 }
 
+// readOnlyProcedures lists safe read-only query RPCs eligible for the higher read rate limit.
+// Sensitive reads (e.g. GetCommunityPayoutStatus calling Stripe, ValidatePassword, ExportParticipants)
+// and all mutation or unknown RPCs intentionally stay on the strict mutation limiter (fail-closed).
+var readOnlyProcedures = map[string]struct{}{
+	"/zenao.v1.ZenaoService/GetUserInfo":                {},
+	"/zenao.v1.ZenaoService/GetEventGatekeepers":        {},
+	"/zenao.v1.ZenaoService/GetEventTickets":            {},
+	"/zenao.v1.ZenaoService/GetUserOrders":              {},
+	"/zenao.v1.ZenaoService/GetOrderDetails":            {},
+	"/zenao.v1.ZenaoService/GetCommunityAdministrators": {},
+	"/zenao.v1.ZenaoService/GetUserTeams":               {},
+	"/zenao.v1.ZenaoService/GetTeamMembers":             {},
+	"/zenao.v1.ZenaoService/EntityRoles":                {},
+	"/zenao.v1.ZenaoService/EntitiesWithRoles":          {},
+	"/zenao.v1.ZenaoService/GetCommunity":               {},
+	"/zenao.v1.ZenaoService/ListCommunities":            {},
+	"/zenao.v1.ZenaoService/ListCommunitiesByEvent":     {},
+	"/zenao.v1.ZenaoService/ListCommunitiesByUserRoles": {},
+	"/zenao.v1.ZenaoService/GetEvent":                   {},
+	"/zenao.v1.ZenaoService/ListEvents":                 {},
+	"/zenao.v1.ZenaoService/ListEventsByUserRoles":      {},
+	"/zenao.v1.ZenaoService/GetPost":                    {},
+	"/zenao.v1.ZenaoService/GetFeedPosts":               {},
+	"/zenao.v1.ZenaoService/GetChildrenPosts":           {},
+	"/zenao.v1.ZenaoService/GetPoll":                    {},
+	"/zenao.v1.ZenaoService/GetUsersProfile":            {},
+}
+
 // NewRateLimitInterceptor creates a ConnectRPC unary interceptor that enforces
-// per-IP rate limiting. Requests exceeding the limit receive a ResourceExhausted error.
-func NewRateLimitInterceptor(limiter *RateLimiter) connect.UnaryInterceptorFunc {
+// tiered per-IP rate limiting across read-only queries and mutation/sensitive RPCs.
+// Any procedure not explicitly allowlisted in readOnlyProcedures defaults to mutationLimiter.
+func NewRateLimitInterceptor(mutationLimiter, readLimiter *RateLimiter) connect.UnaryInterceptorFunc {
 	interceptor := func(next connect.UnaryFunc) connect.UnaryFunc {
 		return connect.UnaryFunc(func(
 			ctx context.Context,
 			req connect.AnyRequest,
 		) (connect.AnyResponse, error) {
-			// Skip rate limiting for health checks
-			if req.Spec().Procedure == "/zenao.v1.ZenaoService/Health" {
+			proc := req.Spec().Procedure
+			if proc == "/zenao.v1.ZenaoService/Health" {
 				return next(ctx, req)
 			}
 
+			activeLimiter := mutationLimiter
+			if _, isReadOnly := readOnlyProcedures[proc]; isReadOnly && readLimiter != nil {
+				activeLimiter = readLimiter
+			}
+
 			ip := extractIP(req.Peer().Addr)
-			if !limiter.getLimiter(ip).Allow() {
+			if activeLimiter == nil || !activeLimiter.getLimiter(ip).Allow() {
 				return nil, connect.NewError(
 					connect.CodeResourceExhausted,
 					nil,

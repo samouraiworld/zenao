@@ -94,10 +94,25 @@ export default async function ProfilePageLayout({
     notFound();
   }
 
-  queryClient.prefetchQuery(profileOptions(userId));
+  try {
+    await queryClient.prefetchQuery(profileOptions(userId));
+  } catch {
+    // Backend unreachable during SSR — client-side query will retry
+  }
+
+  let dehydratedState;
+  try {
+    dehydratedState = dehydrate(queryClient);
+  } catch (err) {
+    console.error(
+      "Failed to dehydrate query client on /profile/[userId]:",
+      err,
+    );
+    dehydratedState = { queries: [], mutations: [] };
+  }
 
   return (
-    <HydrationBoundary state={dehydrate(queryClient)}>
+    <HydrationBoundary state={dehydratedState}>
       <ScreenContainer>
         <ProfileInfoLayout userId={userId}>{children}</ProfileInfoLayout>
       </ScreenContainer>

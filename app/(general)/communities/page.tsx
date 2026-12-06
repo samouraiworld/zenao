@@ -1,8 +1,9 @@
 "use client";
 
-import { useSuspenseInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { Suspense, useMemo } from "react";
 import Link from "next/link";
+import CommunitiesLoadingPage from "./loading";
 import {
   communitiesList,
   DEFAULT_COMMUNITIES_LIMIT,
@@ -11,13 +12,17 @@ import CommunityCard from "@/components/community/community-card";
 import CommunityCardSkeleton from "@/components/community/community-card-skeleton";
 
 function CommunitiesListPage() {
-  const { data: communitiesPages } = useSuspenseInfiniteQuery(
+  const { data: communitiesPages, isPending } = useInfiniteQuery(
     communitiesList(DEFAULT_COMMUNITIES_LIMIT),
   );
   const communities = useMemo(
-    () => communitiesPages.pages.flat(),
+    () => communitiesPages?.pages.flat() ?? [],
     [communitiesPages],
   );
+
+  if (isPending) {
+    return <CommunitiesLoadingPage />;
+  }
 
   return (
     <div className="flex flex-col gap-2">
