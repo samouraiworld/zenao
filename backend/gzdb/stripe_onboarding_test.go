@@ -220,3 +220,28 @@ func TestStripeLegacyRequiresDispositionButKnownMappingCanBeVerifiedAdopted(t *t
 	require.Equal(t, "acct_existing", c.AccountID)
 	require.Nil(t, c.FirstAttemptAt)
 }
+
+func TestStripeDuplicateLegacyAccountIsRejected(t *testing.T) {
+	db, _, scopeA := operationFixture(t)
+	now := time.Now().UTC()
+	uB, e := db.CreateUser("op-admin-b")
+	require.NoError(t, e)
+	cB, e := db.CreateCommunity(uB.ID, []string{uB.ID}, nil, nil, &zenaov1.CreateCommunityRequest{DisplayName: "Operations B"})
+	require.NoError(t, e)
+	scopeB := zeni.StripeOnboardingScope{CommunityID: cB.ID, ActorID: uB.ID, PlatformAccountID: "acct_owner", LiveMode: true}
+
+	pA, e := db.UpsertPaymentAccount(&zeni.PaymentAccount{CommunityID: scopeA.CommunityID, PlatformType: zeni.PaymentPlatformStripeConnect, PlatformAccountID: "acct_shared", StartedAt: now, OnboardingState: zeni.PaymentOnboardingStateStarted})
+	require.NoError(t, e)
+	pB, e := db.UpsertPaymentAccount(&zeni.PaymentAccount{CommunityID: scopeB.CommunityID, PlatformType: zeni.PaymentPlatformStripeConnect, PlatformAccountID: "acct_shared", StartedAt: now, OnboardingState: zeni.PaymentOnboardingStateStarted})
+	require.NoError(t, e)
+
+	_, e = db.ClaimStripeOnboarding(scopeA, "acct_shared", now)
+	require.ErrorIs(t, e, zeni.ErrOnboardingReconciliation)
+	_, e = db.ClaimStripeOnboarding(scopeB, "acct_shared", now)
+	require.ErrorIs(t, e, zeni.ErrOnboardingReconciliation)
+
+	_, e = db.BeginPaymentAccountVerification(pA, scopeA, now)
+	require.ErrorIs(t, e, zeni.ErrOnboardingReconciliation)
+	_, e = db.BeginPaymentAccountVerification(pB, scopeB, now)
+	require.ErrorIs(t, e, zeni.ErrOnboardingReconciliation)
+}

@@ -12,6 +12,22 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+// hasDuplicateStripeAccount reports whether another community already holds
+// the same Stripe connected account ID (including soft-deleted rows) so two
+// communities can never adopt or operate the same seller account.
+func hasDuplicateStripeAccount(tx *gorm.DB, communityID uint, accountID string) (bool, error) {
+	if accountID == "" {
+		return false, nil
+	}
+	var dup int64
+	if err := tx.Unscoped().Model(&PaymentAccount{}).
+		Where("platform_type = ? AND platform_account_id = ? AND community_id != ?", zeni.PaymentPlatformStripeConnect, accountID, communityID).
+		Count(&dup).Error; err != nil {
+		return false, err
+	}
+	return dup > 0, nil
+}
+
 // This explicit transaction starts with a write to serialize SQLite claims.
 // TxWithSpan is a tracing helper, not a transaction.
 func (g *gormZenaoDB) ClaimStripeOnboarding(scope zeni.StripeOnboardingScope, verifiedExistingID string, now time.Time) (*zeni.StripeOnboardingOperation, error) {
@@ -45,6 +61,13 @@ func (g *gormZenaoDB) ClaimStripeOnboarding(scope zeni.StripeOnboardingScope, ve
 		}
 		if e == nil {
 			if existing.DeletedAt.Valid || existing.PlatformAccountID == "" || verifiedExistingID != existing.PlatformAccountID || (out.AccountID != "" && out.AccountID != existing.PlatformAccountID) {
+				return zeni.ErrOnboardingReconciliation
+			}
+			dup, err := hasDuplicateStripeAccount(tx, uint(id), existing.PlatformAccountID)
+			if err != nil {
+				return err
+			}
+			if dup {
 				return zeni.ErrOnboardingReconciliation
 			}
 			out.AccountID = existing.PlatformAccountID
@@ -114,6 +137,13 @@ func (g *gormZenaoDB) CompleteStripeOnboardingAccount(c *zeni.StripeOnboardingOp
 		if r.RowsAffected != 1 {
 			return zeni.ErrOnboardingFence
 		}
+		dup, err := hasDuplicateStripeAccount(tx, c.CommunityID, accountID)
+		if err != nil {
+			return err
+		}
+		if dup {
+			return zeni.ErrOnboardingReconciliation
+		}
 		p := PaymentAccount{CommunityID: c.CommunityID, PlatformType: c.PlatformType, PlatformAccountID: accountID, OnboardingState: zeni.PaymentOnboardingStateStarted, StartedAt: now, VerificationState: zeni.PaymentVerificationStatePending}
 		if e := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&p).Error; e != nil {
 			return e
@@ -163,6 +193,13 @@ func (g *gormZenaoDB) BeginPaymentAccountVerification(account *zeni.PaymentAccou
 			return e
 		}
 		if e == nil && head.PlatformAccountID != "" && (head.PlatformAccountID != scope.PlatformAccountID || head.LiveMode != scope.LiveMode || head.AccountID != account.PlatformAccountID) {
+			return zeni.ErrOnboardingReconciliation
+		}
+		dup, e := hasDuplicateStripeAccount(tx, uint(id), account.PlatformAccountID)
+		if e != nil {
+			return e
+		}
+		if dup {
 			return zeni.ErrOnboardingReconciliation
 		}
 		claim.HeadFence = head.Fence

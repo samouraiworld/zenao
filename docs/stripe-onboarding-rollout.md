@@ -81,6 +81,15 @@ SELECT
       AND p.deleted_at IS NOT NULL
   ) THEN 1 ELSE 0 END) AS legacy_with_deleted_mapping
 FROM communities c;
+
+SELECT count(*) AS duplicate_seller_mappings
+FROM (
+  SELECT platform_type, platform_account_id
+  FROM payment_accounts
+  WHERE platform_type='stripe_connect' AND platform_account_id<>''
+  GROUP BY platform_type, platform_account_id
+  HAVING count(*) > 1
+);
 ```
 
 After the isolated rehearsal, compare those counts with:
@@ -105,5 +114,8 @@ or replay a key outside the bounded window. No request handler authorizes accoun
 replacement.
 
 The schema changes are additive. Retain the operation history and payment rows.
-If reverting to an old binary, keep onboarding disabled first: old binaries do
-not honor these guards. Do not drop the ledger as a rollback shortcut.
+If the database migration has already succeeded and upgrading the backend binary fails,
+`deploy-prod.yml` and `deploy-staging.yml` intentionally stay in `--maintenance` mode
+rather than rolling back to an older pre-migration binary (old binaries do not honor
+these guards). Keep onboarding disabled before any manual binary revert and do not
+drop the ledger as a rollback shortcut.

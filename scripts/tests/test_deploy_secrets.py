@@ -184,6 +184,14 @@ class DeploymentSecretsTest(unittest.TestCase):
                     result = self.execute(script, env=failed)
                     self.assertNotEqual(result.returncode, 0)
 
+    def test_post_migration_rollback_stays_fail_closed(self):
+        for file in ("deploy-prod.yml", "deploy-staging.yml"):
+            with self.subTest(file=file):
+                migrate = step(file, "Migrate DB")
+                self.assertIn("        id: migrate\n", migrate)
+                rollback = step(file, "Rollback maintenance on deployment failure")
+                self.assertIn("steps.migrate.outcome != 'success'", rollback)
+
 
 if __name__ == "__main__":
     unittest.main()

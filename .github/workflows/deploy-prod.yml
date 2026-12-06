@@ -151,7 +151,7 @@ jobs:
             docker compose -f prod.backend.docker-compose.yml up -d --build backend
 
       - name: Rollback maintenance on deployment failure
-        if: ${{ (failure() || cancelled()) && steps.maintenance.outcome != 'skipped' }}
+        if: ${{ (failure() || cancelled()) && steps.maintenance.outcome != 'skipped' && steps.migrate.outcome != 'success' }}
         uses: appleboy/ssh-action@v1
         with:
           host: 62.210.92.144
