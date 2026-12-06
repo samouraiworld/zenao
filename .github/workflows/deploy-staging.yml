@@ -179,6 +179,6 @@ jobs:
             if [ -n "$PREV_IMAGE_ID" ]; then
               docker compose -f staging.docker-compose.yml up -d --no-build backend
             else
-              docker compose -f staging.docker-compose.yml up -d backend
+              docker compose -f staging.docker-compose.yml up -d --build backend
             fi
             rm -f "${RUN_STATE_PREFIX}.prev-sha" "${RUN_STATE_PREFIX}.prev-image"
