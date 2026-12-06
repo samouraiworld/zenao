@@ -109,8 +109,8 @@ func extractIP(addr string) string {
 
 // readOnlyProcedures lists strictly unauthenticated, side-effect-free DB read RPCs
 // eligible for the higher read rate limit.
-// Any RPC that calls GetActor/EnsureUserExists, external APIs (Clerk/Stripe), password checks,
-// heavy exports, mutations, or unknown procedures intentionally remains on the strict mutation limiter.
+// Any RPC that calls GetActor/GetOptionalActor/EnsureUserExists, external APIs (Clerk/Stripe),
+// password checks, heavy exports, mutations, or unknown procedures intentionally remains on the strict mutation limiter.
 var readOnlyProcedures = map[string]struct{}{
 	"/zenao.v1.ZenaoService/EntityRoles":                {},
 	"/zenao.v1.ZenaoService/EntitiesWithRoles":          {},
@@ -120,10 +120,6 @@ var readOnlyProcedures = map[string]struct{}{
 	"/zenao.v1.ZenaoService/ListCommunitiesByUserRoles": {},
 	"/zenao.v1.ZenaoService/GetEvent":                   {},
 	"/zenao.v1.ZenaoService/ListEvents":                 {},
-	"/zenao.v1.ZenaoService/GetPost":                    {},
-	"/zenao.v1.ZenaoService/GetFeedPosts":               {},
-	"/zenao.v1.ZenaoService/GetChildrenPosts":           {},
-	"/zenao.v1.ZenaoService/GetPoll":                    {},
 	"/zenao.v1.ZenaoService/GetUsersProfile":            {},
 }
 

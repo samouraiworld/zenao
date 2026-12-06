@@ -67,6 +67,10 @@ func TestRateLimitInterceptorMutationsAndSensitiveFailClosed(t *testing.T) {
 		"/zenao.v1.ZenaoService/GetUserInfo",
 		"/zenao.v1.ZenaoService/GetUserOrders",
 		"/zenao.v1.ZenaoService/ListEventsByUserRoles",
+		"/zenao.v1.ZenaoService/GetPost",
+		"/zenao.v1.ZenaoService/GetFeedPosts",
+		"/zenao.v1.ZenaoService/GetChildrenPosts",
+		"/zenao.v1.ZenaoService/GetPoll",
 		"/zenao.v1.ZenaoService/UnknownRPC",
 	}
 
