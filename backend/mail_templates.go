@@ -8,6 +8,7 @@ import (
 	texttemplate "text/template"
 	"time"
 
+	"github.com/microcosm-cc/bluemonday"
 	"github.com/russross/blackfriday/v2"
 	"github.com/samouraiworld/zenao/backend/zeni"
 )
@@ -237,11 +238,28 @@ type eventBroadcast struct {
 	EventURL  string
 }
 
+// broadcastHTMLPolicy sanitizes organizer-authored markdown once rendered to
+// HTML. blackfriday passes raw HTML through untouched, so without this an
+// organizer could inject scripts, forms, event handlers or javascript: links
+// into emails sent to every participant. Policies are safe for concurrent use.
+var broadcastHTMLPolicy = func() *bluemonday.Policy {
+	p := bluemonday.UGCPolicy()
+	p.RequireNoReferrerOnLinks(true)
+	p.AddTargetBlankToFullyQualifiedLinks(true)
+	return p
+}()
+
+// renderBroadcastMarkdown converts organizer markdown to sanitized HTML that is
+// safe to embed in an email template.
+func renderBroadcastMarkdown(message string) template.HTML {
+	return template.HTML(broadcastHTMLPolicy.SanitizeBytes(blackfriday.Run([]byte(message))))
+}
+
 func eventBroadcastMailContent(event *zeni.Event, message string) (string, string, error) {
 	data := eventBroadcast{
 		ImageURL:  web2URL(event.ImageURI) + "?img-width=960&img-height=540&img-fit=cover&dpr=2",
 		EventName: event.Title,
-		Message:   template.HTML(blackfriday.Run([]byte(message))),
+		Message:   renderBroadcastMarkdown(message),
 		EventURL:  eventPublicURL(event.ID),
 	}
 

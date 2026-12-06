@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-ARG GO_VERSION="1.25"
+ARG GO_VERSION="1.25.8"
 ARG RUNNER_IMAGE="debian:bookworm"
 
 # --------------------------------------------------------
@@ -43,12 +43,27 @@ FROM ${RUNNER_IMAGE}
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive \
     apt-get install --no-install-recommends --assume-yes \
-      libsqlite3-dev \
-      ca-certificates
+      libsqlite3-0 \
+      ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+# Run as an unprivileged user
+RUN groupadd --system --gid 10001 zenao \
+ && useradd --system --uid 10001 --gid zenao --home-dir /app --no-create-home --shell /usr/sbin/nologin zenao \
+ && mkdir -p /app \
+ && chown zenao:zenao /app
 
 COPY --from=builder /app/build/zenao-backend /bin/zenao-backend
 
 ENV HOME=/app
 WORKDIR $HOME
+
+USER zenao
+
+EXPOSE 4242
+
+# Calls the Health RPC, which also checks database reachability.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD ["/bin/zenao-backend", "healthcheck", "--addr", "127.0.0.1:4242", "--timeout", "4s"]
 
 ENTRYPOINT ["/bin/zenao-backend", "start", "--bind-addr", "0.0.0.0:4242"]

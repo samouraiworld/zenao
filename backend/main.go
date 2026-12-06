@@ -48,6 +48,7 @@ func main() {
 		newGenPdfTicketCmd(),
 		newConvertEvtToComCmd(),
 		newPinIPFSCIDsCmd(),
+		newHealthcheckCmd(),
 	)
 
 	cmd.Execute(context.Background(), os.Args[1:])
@@ -57,6 +58,7 @@ type config struct {
 	appBaseURL          string
 	allowedOrigins      string
 	clerkSecretKey      string
+	clerkAuthParties    string
 	bindAddr            string
 	dbPath              string
 	mailSender          string
@@ -72,6 +74,7 @@ func (conf *config) RegisterFlags(flset *flag.FlagSet) {
 	flset.StringVar(&conf.appBaseURL, "app-base-url", "https://zenao.io/", "App base URL")
 	flset.StringVar(&conf.allowedOrigins, "allowed-origins", "*", "CORS allowed origin")
 	flset.StringVar(&conf.clerkSecretKey, "clerk-secret-key", "", "Clerk secret key")
+	flset.StringVar(&conf.clerkAuthParties, "clerk-authorized-parties", "", "Comma-separated allowed 'azp' claims (frontend origins); empty disables the check")
 	flset.StringVar(&conf.bindAddr, "bind-addr", "localhost:4242", "Address to bind to")
 	flset.StringVar(&conf.dbPath, "db", "dev.db", "DB, can be a file or a libsql dsn")
 	flset.StringVar(&conf.mailSender, "mail-sender", "contact@mail.zenao.io", "Mail sender address")
@@ -101,15 +104,16 @@ func newStartCmd() *commands.Command {
 
 func injectStartEnv() {
 	mappings := map[string]*string{
-		"ZENAO_APP_BASE_URL":          &conf.appBaseURL,
-		"ZENAO_RESEND_SECRET_KEY":     &conf.resendSecretKey,
-		"ZENAO_CLERK_SECRET_KEY":      &conf.clerkSecretKey,
-		"ZENAO_DB":                    &conf.dbPath,
-		"ZENAO_ALLOWED_ORIGINS":       &conf.allowedOrigins,
-		"ZENAO_MAIL_SENDER":           &conf.mailSender,
-		"DISCORD_TOKEN":               &conf.discordtoken,
-		"ZENAO_STRIPE_WEBHOOK_SECRET": &conf.stripeWebhookSecret,
-		"ZENAO_STRIPE_SECRET_KEY":     &conf.stripeSecretKey,
+		"ZENAO_APP_BASE_URL":             &conf.appBaseURL,
+		"ZENAO_RESEND_SECRET_KEY":        &conf.resendSecretKey,
+		"ZENAO_CLERK_SECRET_KEY":         &conf.clerkSecretKey,
+		"ZENAO_CLERK_AUTHORIZED_PARTIES": &conf.clerkAuthParties,
+		"ZENAO_DB":                       &conf.dbPath,
+		"ZENAO_ALLOWED_ORIGINS":          &conf.allowedOrigins,
+		"ZENAO_MAIL_SENDER":              &conf.mailSender,
+		"DISCORD_TOKEN":                  &conf.discordtoken,
+		"ZENAO_STRIPE_WEBHOOK_SECRET":    &conf.stripeWebhookSecret,
+		"ZENAO_STRIPE_SECRET_KEY":        &conf.stripeSecretKey,
 	}
 
 	for key, ps := range mappings {
@@ -141,7 +145,8 @@ func execStart(ctx context.Context) (retErr error) {
 		retErr = errors.Join(retErr, otelShutdown(ctx))
 	}()
 
-	auth, err := czauth.SetupAuth(conf.clerkSecretKey, logger)
+	auth, err := czauth.SetupAuth(conf.clerkSecretKey, logger,
+		czauth.WithAuthorizedParties(strings.Split(conf.clerkAuthParties, ",")...))
 	if err != nil {
 		return err
 	}
@@ -209,11 +214,21 @@ func execStart(ctx context.Context) (retErr error) {
 
 	logger.Info("Starting server", zap.String("addr", conf.bindAddr))
 
-	return http.ListenAndServe(
-		conf.bindAddr,
+	return newHTTPServer(conf.bindAddr, mux).ListenAndServe()
+}
+
+// newHTTPServer builds the API server with timeouts so slow or idle clients
+// cannot hold connections (and goroutines) open indefinitely.
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr: addr,
 		// Use h2c so we can serve HTTP/2 without TLS.
-		h2c.NewHandler(mux, &http2.Server{}),
-	)
+		Handler:           h2c.NewHandler(handler, &http2.Server{}),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
 }
 
 func middlewares(base http.Handler, ms ...func(http.Handler) http.Handler) http.Handler {

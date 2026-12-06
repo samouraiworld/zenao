@@ -21,8 +21,8 @@ type Order struct {
 	AmountMinor       int64  `gorm:"not null"`
 	Status            string `gorm:"not null"`
 	PaymentProvider   string
-	PaymentAccountID  uint `gorm:"index;not null"`
-	PaymentSessionID  string
+	PaymentAccountID  uint   `gorm:"not null"`
+	PaymentSessionID  string `gorm:"index"`
 	PaymentIntentID   string
 	ConfirmedAt       *int64
 	InvoiceID         string
@@ -30,6 +30,7 @@ type Order struct {
 	TicketIssueStatus string
 	TicketIssueError  string
 	Event             *Event          `gorm:"foreignKey:EventID"`
+	Buyer             *User           `gorm:"foreignKey:BuyerID"`
 	PaymentAccount    *PaymentAccount `gorm:"foreignKey:PaymentAccountID"`
 }
 
@@ -45,6 +46,7 @@ type OrderAttendee struct {
 	Order        *Order      `gorm:"foreignKey:OrderID"`
 	Price        *Price      `gorm:"foreignKey:PriceID"`
 	PriceGroup   *PriceGroup `gorm:"foreignKey:PriceGroupID"`
+	User         *User       `gorm:"foreignKey:UserID"`
 }
 
 type TicketHold struct {

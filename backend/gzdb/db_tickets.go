@@ -3,7 +3,6 @@ package gzdb
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -242,45 +241,94 @@ func (g *gormZenaoDB) GetEventUserOrBuyerTickets(eventID string, userID string) 
 	return res, nil
 }
 
+var (
+	errTicketPubkeyNotFound = errors.New("ticket pubkey not found")
+	errTicketAlreadyChecked = errors.New("ticket already checked-in")
+	errNotEventGatekeeper   = errors.New("user is not gatekeeper or organizer for this event")
+)
+
 // Checkin implements zeni.DB.
 func (g *gormZenaoDB) Checkin(pubkey string, gatekeeperID string, signature string) (*zeni.Event, error) {
+	return g.CheckinWithSigner(pubkey, gatekeeperID, gatekeeperID, signature)
+}
+
+// CheckinWithSigner implements zeni.DB.
+//
+// The signature must be the ticket key's Ed25519 signature over signerID
+// (unpadded base64url, see zeni.Ticket.Signature and the frontend scanner).
+// Holding the ticket secret is what proves the attendee presented the ticket,
+// so a signature that does not verify is rejected before anything is written.
+func (g *gormZenaoDB) CheckinWithSigner(pubkey string, gatekeeperID string, signerID string, signature string) (*zeni.Event, error) {
 	g, span := g.trace("gzdb.Checkin")
 	defer span.End()
 
 	gatekeeperIDint, err := strconv.ParseUint(gatekeeperID, 10, 64)
 	if err != nil {
+		return nil, fmt.Errorf("parse gatekeeper id: %w", err)
+	}
+
+	if err := zeni.VerifyTicketSignature(pubkey, signerID, signature); err != nil {
 		return nil, err
 	}
 
-	tickets := []*SoldTicket{}
-	if err := g.db.Model(&SoldTicket{}).Preload("Checkin").Limit(1).Find(&tickets, "pubkey = ?", pubkey).Error; err != nil {
-		return nil, err
-	}
-	if len(tickets) == 0 {
-		return nil, errors.New("ticket pubkey not found")
-	}
-	dbTicket := tickets[0]
+	var eventID uint
+	err = g.db.Transaction(func(tx *gorm.DB) error {
+		var ticket SoldTicket
+		res := tx.Model(&SoldTicket{}).Select("id", "event_id").Where("pubkey = ?", pubkey).Limit(1).Find(&ticket)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return errTicketPubkeyNotFound
+		}
+		eventID = ticket.EventID
 
-	if dbTicket.Checkin != nil {
-		return nil, errors.New("ticket already checked-in")
-	}
+		// Authorize before revealing whether the ticket was already used.
+		var roleCount int64
+		if err := tx.Model(&EntityRole{}).
+			Where("entity_type = ? AND entity_id = ? AND org_type = ? AND org_id = ? AND role IN ?",
+				zeni.EntityTypeUser, gatekeeperIDint, zeni.EntityTypeEvent, ticket.EventID,
+				[]string{zeni.RoleGatekeeper, zeni.RoleOrganizer}).
+			Count(&roleCount).Error; err != nil {
+			return err
+		}
+		if roleCount == 0 {
+			return errNotEventGatekeeper
+		}
 
-	roles, err := g.EntityRoles(zeni.EntityTypeUser, gatekeeperID, zeni.EntityTypeEvent, fmt.Sprint(dbTicket.EventID))
+		// sold_ticket_id is the primary key of checkins: the insert is the
+		// single source of truth, so concurrent scans of the same ticket
+		// cannot both succeed.
+		res = tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&Checkin{
+			SoldTicketID: ticket.ID,
+			GatekeeperID: uint(gatekeeperIDint),
+			Signature:    signature,
+		})
+		if res.Error != nil {
+			if isUniqueConstraintError(res.Error) {
+				return errTicketAlreadyChecked
+			}
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return errTicketAlreadyChecked
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	if !slices.Contains(roles, zeni.RoleGatekeeper) && !slices.Contains(roles, zeni.RoleOrganizer) {
-		return nil, errors.New("user is not gatekeeper or organizer for this event")
-	}
 
-	dbTicket.Checkin = &Checkin{
-		GatekeeperID: uint(gatekeeperIDint),
-		Signature:    signature,
-	}
+	return g.GetEvent(fmt.Sprint(eventID))
+}
 
-	if err := g.db.Save(dbTicket).Error; err != nil {
-		return nil, err
+func isUniqueConstraintError(err error) bool {
+	if err == nil {
+		return false
 	}
-
-	return g.GetEvent(fmt.Sprint(dbTicket.EventID))
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "UNIQUE constraint failed") || strings.Contains(msg, "PRIMARY KEY constraint failed")
 }

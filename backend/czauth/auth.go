@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"connectrpc.com/authn"
 	"github.com/clerk/clerk-sdk-go/v2"
@@ -21,19 +23,43 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
+	"golang.org/x/sync/singleflight"
 )
 
 // czauth means clerk zenao auth and is a clerk client wrapper implementing the zeni.Auth interface
 
 type clerkZenaoAuth struct {
-	logger     *zap.Logger
-	client     *user.Client
-	jwksClient *jwks.Client
-	store      JWKStore
+	logger            *zap.Logger
+	client            *user.Client
+	store             *JWKStore
+	authorizedParties map[string]struct{}
 }
 
-func SetupAuth(clerkSecretKey string, logger *zap.Logger) (zeni.Auth, error) {
+// Option customizes the clerk auth setup.
+type Option func(*clerkZenaoAuth)
+
+// WithAuthorizedParties restricts accepted session tokens to the given 'azp'
+// (authorized party) values, typically the frontend origins such as
+// "https://zenao.io". When no party is configured the 'azp' claim is not
+// checked, which preserves the historical behavior.
+func WithAuthorizedParties(parties ...string) Option {
+	return func(c *clerkZenaoAuth) {
+		for _, p := range parties {
+			p = strings.TrimRight(strings.TrimSpace(p), "/")
+			if p == "" {
+				continue
+			}
+			if c.authorizedParties == nil {
+				c.authorizedParties = make(map[string]struct{})
+			}
+			c.authorizedParties[p] = struct{}{}
+		}
+	}
+}
+
+func SetupAuth(clerkSecretKey string, logger *zap.Logger, opts ...Option) (zeni.Auth, error) {
 	httpClient := &http.Client{
+		Timeout:   30 * time.Second,
 		Transport: otelhttp.NewTransport(http.DefaultTransport),
 	}
 
@@ -42,12 +68,16 @@ func SetupAuth(clerkSecretKey string, logger *zap.Logger) (zeni.Auth, error) {
 	config.HTTPClient = httpClient
 	client := user.NewClient(config)
 	jwksClient := jwks.NewClient(config)
-	return &clerkZenaoAuth{
-		logger:     logger,
-		client:     client,
-		jwksClient: jwksClient,
-		store:      NewJWKStore(),
-	}, nil
+	auth := &clerkZenaoAuth{
+		logger: logger,
+		client: client,
+		store:  NewJWKStore(ClerkJWKSFetcher(jwksClient), DefaultJWKTTL),
+	}
+	for _, opt := range opts {
+		opt(auth)
+	}
+	auth.store.logger = logger
+	return auth, nil
 }
 
 // GetUser implements zeni.Auth.
@@ -231,34 +261,7 @@ func (c *clerkZenaoAuth) WithAuth() func(http.Handler) http.Handler {
 
 		sessionToken := strings.TrimPrefix(authHeader, "Bearer ")
 
-		// Attempt to get the JSON Web Key from your store.
-		jwk := c.store.GetJWK()
-		if jwk == nil {
-			// Decode the session JWT to find the key ID.
-			unsafeClaims, err := jwt.Decode(ctx, &jwt.DecodeParams{
-				Token: sessionToken,
-			})
-			if err != nil {
-				return nil, errors.New("unauthorized")
-			}
-
-			// Fetch the JSON Web Key
-			jwk, err = jwt.GetJSONWebKey(ctx, &jwt.GetJSONWebKeyParams{
-				KeyID:      unsafeClaims.KeyID,
-				JWKSClient: c.jwksClient,
-			})
-			if err != nil {
-				return nil, errors.New("unauthorized")
-			}
-		}
-		// Write the JSON Web Key to your store, so that next time
-		// you can use the cached value.
-		c.store.SetJWK(jwk)
-
-		claims, err := jwt.Verify(ctx, &jwt.VerifyParams{
-			Token: sessionToken,
-			JWK:   jwk,
-		})
+		claims, err := c.verifySessionToken(ctx, sessionToken)
 		if err != nil {
 			return nil, err
 		}
@@ -270,6 +273,46 @@ func (c *clerkZenaoAuth) WithAuth() func(http.Handler) http.Handler {
 		return usr, nil
 	}).Wrap
 }
+
+// verifySessionToken resolves the signing key from the token's 'kid' header
+// (fetching the JWKS on cache miss or expiry) and verifies the token.
+func (c *clerkZenaoAuth) verifySessionToken(ctx context.Context, sessionToken string) (*clerk.SessionClaims, error) {
+	// Decode (without verifying) only to learn which key signed the token.
+	unsafeClaims, err := jwt.Decode(ctx, &jwt.DecodeParams{Token: sessionToken})
+	if err != nil {
+		return nil, errUnauthorized
+	}
+	if unsafeClaims.KeyID == "" {
+		return nil, errUnauthorized
+	}
+
+	jwk, err := c.store.Get(ctx, unsafeClaims.KeyID)
+	if err != nil {
+		if c.logger != nil {
+			c.logger.Warn("jwk-lookup-failed", zap.String("kid", unsafeClaims.KeyID), zap.Error(err))
+		}
+		return nil, errUnauthorized
+	}
+
+	params := &jwt.VerifyParams{
+		Token: sessionToken,
+		JWK:   jwk,
+	}
+	if len(c.authorizedParties) > 0 {
+		params.AuthorizedPartyHandler = func(azp string) bool {
+			_, ok := c.authorizedParties[strings.TrimRight(azp, "/")]
+			return ok
+		}
+	}
+
+	claims, err := jwt.Verify(ctx, params)
+	if err != nil {
+		return nil, errUnauthorized
+	}
+	return claims, nil
+}
+
+var errUnauthorized = errors.New("unauthorized")
 
 func toAuthUser(clerkUser *clerk.User) *zeni.AuthUser {
 	email := ""
@@ -288,28 +331,169 @@ func toAuthUser(clerkUser *clerk.User) *zeni.AuthUser {
 	return &zeni.AuthUser{ID: clerkUser.ID, Banned: clerkUser.Banned, Email: email}
 }
 
-// Sample interface for JSON Web Key storage.
-// Implementation may vary.
-type JWKStore interface {
-	GetJWK() *clerk.JSONWebKey
-	SetJWK(*clerk.JSONWebKey)
+const (
+	// DefaultJWKTTL is how long a fetched JSON Web Key is trusted before the
+	// JWKS is fetched again.
+	DefaultJWKTTL = 15 * time.Minute
+
+	// defaultMinRefreshInterval bounds how often a cache miss can trigger a
+	// JWKS fetch, so tokens carrying random/unknown 'kid' values cannot be
+	// used to hammer the Clerk API.
+	defaultMinRefreshInterval = 10 * time.Second
+
+	// jwksFetchTimeout bounds a single JWKS fetch. The fetch is detached from
+	// the triggering request's cancellation because concurrent callers share it.
+	jwksFetchTimeout = 10 * time.Second
+)
+
+// JWKSFetcher returns the full current JSON Web Key Set.
+type JWKSFetcher func(ctx context.Context) ([]*clerk.JSONWebKey, error)
+
+// ClerkJWKSFetcher fetches the JSON Web Key Set from the Clerk API.
+func ClerkJWKSFetcher(client *jwks.Client) JWKSFetcher {
+	return func(ctx context.Context) ([]*clerk.JSONWebKey, error) {
+		set, err := client.Get(ctx, &jwks.GetParams{})
+		if err != nil {
+			return nil, err
+		}
+		if set == nil {
+			return nil, errors.New("no jwks found")
+		}
+		return set.Keys, nil
+	}
 }
 
-// Implementation may vary. This can be an
-// in-memory store, database, caching layer, etc.
-// This example uses an in-memory store.
-type InMemoryJWKStore struct {
-	jwk *clerk.JSONWebKey
+type cachedJWK struct {
+	jwk       *clerk.JSONWebKey
+	expiresAt time.Time
 }
 
-func (s *InMemoryJWKStore) GetJWK() *clerk.JSONWebKey {
-	return s.jwk
+// JWKStore is a concurrency-safe JSON Web Key cache keyed by 'kid'.
+//
+// A lookup that misses (unknown kid, e.g. after a Clerk key rotation) or hits
+// an expired entry triggers a JWKS refresh. Concurrent refreshes are collapsed
+// into a single upstream call, and refreshes caused by unknown kids are rate
+// limited by minRefreshInterval.
+type JWKStore struct {
+	fetch              JWKSFetcher
+	ttl                time.Duration
+	minRefreshInterval time.Duration
+	now                func() time.Time
+	logger             *zap.Logger
+
+	mu          sync.RWMutex
+	keys        map[string]cachedJWK
+	lastRefresh time.Time
+
+	group singleflight.Group
 }
 
-func (s *InMemoryJWKStore) SetJWK(j *clerk.JSONWebKey) {
-	s.jwk = j
+// NewJWKStore builds a JWK cache that uses fetch to load the key set.
+// A non-positive ttl falls back to DefaultJWKTTL.
+func NewJWKStore(fetch JWKSFetcher, ttl time.Duration) *JWKStore {
+	if ttl <= 0 {
+		ttl = DefaultJWKTTL
+	}
+	return &JWKStore{
+		fetch:              fetch,
+		ttl:                ttl,
+		minRefreshInterval: defaultMinRefreshInterval,
+		now:                time.Now,
+		keys:               make(map[string]cachedJWK),
+	}
 }
 
-func NewJWKStore() JWKStore {
-	return &InMemoryJWKStore{}
+var errUnknownKID = errors.New("unknown jwk kid")
+
+// Get returns the JSON Web Key for kid, refreshing the key set when needed.
+func (s *JWKStore) Get(ctx context.Context, kid string) (*clerk.JSONWebKey, error) {
+	if kid == "" {
+		return nil, errors.New("missing jwt kid header")
+	}
+
+	if jwk, fresh := s.lookup(kid); jwk != nil && fresh {
+		return jwk, nil
+	}
+
+	// All refreshes share one flight key: the whole set is fetched at once, so
+	// concurrent misses for different kids (e.g. during a rotation) collapse
+	// into a single upstream call. The flight returns no value because callers
+	// may be waiting on different kids; each re-reads the cache afterwards.
+	// A caller that joined a flight led for another kid (which may have
+	// short-circuited without fetching) gets one more attempt of its own.
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		_, err, _ := s.group.Do("jwks", func() (any, error) {
+			// Another flight may have refreshed the set while we were waiting.
+			if jwk, fresh := s.lookup(kid); jwk != nil && fresh {
+				return nil, nil
+			}
+			return nil, s.refresh(ctx, kid)
+		})
+		if jwk, fresh := s.lookup(kid); jwk != nil && fresh {
+			return jwk, nil
+		}
+		lastErr = err
+	}
+
+	if lastErr != nil && !errors.Is(lastErr, errUnknownKID) {
+		// Upstream unavailable: keep serving a previously trusted key rather
+		// than locking every user out during a Clerk JWKS outage.
+		if jwk, _ := s.lookup(kid); jwk != nil {
+			if s.logger != nil {
+				s.logger.Warn("jwks-refresh-failed-serving-stale-key", zap.String("kid", kid), zap.Error(lastErr))
+			}
+			return jwk, nil
+		}
+		return nil, lastErr
+	}
+	return nil, errUnknownKID
+}
+
+// lookup returns the cached key for kid (nil when absent) and whether it is
+// still within its TTL.
+func (s *JWKStore) lookup(kid string) (*clerk.JSONWebKey, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	entry, ok := s.keys[kid]
+	if !ok {
+		return nil, false
+	}
+	return entry.jwk, s.now().Before(entry.expiresAt)
+}
+
+// refresh replaces the cached key set with the upstream one. Must only be
+// called from within the singleflight group.
+func (s *JWKStore) refresh(ctx context.Context, kid string) error {
+	s.mu.RLock()
+	_, known := s.keys[kid]
+	recentlyRefreshed := !s.lastRefresh.IsZero() && s.now().Sub(s.lastRefresh) < s.minRefreshInterval
+	s.mu.RUnlock()
+	if !known && recentlyRefreshed {
+		// The set was just fetched and does not contain this kid.
+		return errUnknownKID
+	}
+
+	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jwksFetchTimeout)
+	defer cancel()
+	keys, err := s.fetch(fetchCtx)
+	if err != nil {
+		return fmt.Errorf("fetch jwks: %w", err)
+	}
+
+	now := s.now()
+	next := make(map[string]cachedJWK, len(keys))
+	for _, k := range keys {
+		if k == nil || k.KeyID == "" {
+			continue
+		}
+		next[k.KeyID] = cachedJWK{jwk: k, expiresAt: now.Add(s.ttl)}
+	}
+
+	s.mu.Lock()
+	// Keys absent from the new set (revoked/rotated out) are dropped.
+	s.keys = next
+	s.lastRefresh = now
+	s.mu.Unlock()
+	return nil
 }

@@ -10,7 +10,7 @@ import (
 
 type PaymentAccount struct {
 	gorm.Model
-	CommunityID            uint      `gorm:"not null;index:idx_payment_accounts_community_platform,unique"`
+	CommunityID            uint      `gorm:"not null;index:idx_payment_accounts_community_platform,unique;index:idx_payment_accounts_community_id"`
 	Community              Community `gorm:"foreignKey:CommunityID"`
 	PlatformType           string    `gorm:"not null;index:idx_payment_accounts_community_platform,unique"`
 	PlatformAccountID      string    `gorm:"not null"`

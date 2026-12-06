@@ -439,6 +439,9 @@ table "payment_accounts" {
     on_update   = NO_ACTION
     on_delete   = NO_ACTION
   }
+  index "idx_payment_accounts_community_id" {
+    columns = [column.community_id]
+  }
   index "idx_payment_accounts_community_platform" {
     unique  = true
     columns = [column.community_id, column.platform_type]
@@ -516,6 +519,12 @@ table "orders" {
   primary_key {
     columns = [column.id]
   }
+  foreign_key "fk_orders_buyer" {
+    columns     = [column.buyer_id]
+    ref_columns = [table.users.column.id]
+    on_update   = NO_ACTION
+    on_delete   = NO_ACTION
+  }
   foreign_key "fk_orders_event" {
     columns     = [column.event_id]
     ref_columns = [table.events.column.id]
@@ -528,8 +537,8 @@ table "orders" {
     on_update   = NO_ACTION
     on_delete   = NO_ACTION
   }
-  index "idx_orders_payment_account_id" {
-    columns = [column.payment_account_id]
+  index "idx_orders_payment_session_id" {
+    columns = [column.payment_session_id]
   }
   index "idx_orders_buyer_id" {
     columns = [column.buyer_id]
@@ -558,7 +567,7 @@ table "price_groups" {
     type = datetime
   }
   column "event_id" {
-    null = true
+    null = false
     type = integer
   }
   column "capacity" {
@@ -567,6 +576,12 @@ table "price_groups" {
   }
   primary_key {
     columns = [column.id]
+  }
+  foreign_key "fk_price_groups_event" {
+    columns     = [column.event_id]
+    ref_columns = [table.events.column.id]
+    on_update   = NO_ACTION
+    on_delete   = NO_ACTION
   }
   index "idx_price_groups_event_id" {
     columns = [column.event_id]
@@ -595,7 +610,7 @@ table "prices" {
     type = datetime
   }
   column "price_group_id" {
-    null = true
+    null = false
     type = integer
   }
   column "amount_minor" {
@@ -613,15 +628,15 @@ table "prices" {
   primary_key {
     columns = [column.id]
   }
-  foreign_key "fk_price_groups_prices" {
-    columns     = [column.price_group_id]
-    ref_columns = [table.price_groups.column.id]
-    on_update   = NO_ACTION
-    on_delete   = NO_ACTION
-  }
   foreign_key "fk_prices_payment_account" {
     columns     = [column.payment_account_id]
     ref_columns = [table.payment_accounts.column.id]
+    on_update   = NO_ACTION
+    on_delete   = NO_ACTION
+  }
+  foreign_key "fk_prices_price_group" {
+    columns     = [column.price_group_id]
+    ref_columns = [table.price_groups.column.id]
     on_update   = NO_ACTION
     on_delete   = NO_ACTION
   }
@@ -687,6 +702,12 @@ table "order_attendees" {
   foreign_key "fk_order_attendees_price_group" {
     columns     = [column.price_group_id]
     ref_columns = [table.price_groups.column.id]
+    on_update   = NO_ACTION
+    on_delete   = NO_ACTION
+  }
+  foreign_key "fk_order_attendees_user" {
+    columns     = [column.user_id]
+    ref_columns = [table.users.column.id]
     on_update   = NO_ACTION
     on_delete   = NO_ACTION
   }
@@ -1043,6 +1064,30 @@ table "sold_tickets" {
   primary_key {
     columns = [column.id]
   }
+  foreign_key "fk_sold_tickets_order" {
+    columns     = [column.order_id]
+    ref_columns = [table.orders.column.id]
+    on_update   = NO_ACTION
+    on_delete   = NO_ACTION
+  }
+  foreign_key "fk_sold_tickets_order_attendee" {
+    columns     = [column.order_attendee_id]
+    ref_columns = [table.order_attendees.column.id]
+    on_update   = NO_ACTION
+    on_delete   = NO_ACTION
+  }
+  foreign_key "fk_sold_tickets_price" {
+    columns     = [column.price_id]
+    ref_columns = [table.prices.column.id]
+    on_update   = NO_ACTION
+    on_delete   = NO_ACTION
+  }
+  foreign_key "fk_sold_tickets_price_group" {
+    columns     = [column.price_group_id]
+    ref_columns = [table.price_groups.column.id]
+    on_update   = NO_ACTION
+    on_delete   = NO_ACTION
+  }
   foreign_key "fk_sold_tickets_user" {
     columns     = [column.user_id]
     ref_columns = [table.users.column.id]
@@ -1058,6 +1103,7 @@ table "sold_tickets" {
     columns = [column.secret]
   }
   index "idx_sold_tickets_order_attendee_id" {
+    unique  = true
     columns = [column.order_attendee_id]
   }
   index "idx_sold_tickets_price_group_id" {

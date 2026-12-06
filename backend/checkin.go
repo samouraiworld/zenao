@@ -17,7 +17,10 @@ func (s *ZenaoServer) Checkin(ctx context.Context, req *connect.Request[zenaov1.
 
 	s.Logger.Info("checkin", zap.String("gatekeeper", actor.ID()), zap.String("pubkey", req.Msg.TicketPubkey), zap.Bool("acting-as-team", actor.IsTeam()))
 	if err := s.DB.TxWithSpan(ctx, "db.Checkin", func(db zeni.DB) error {
-		_, err = db.Checkin(req.Msg.TicketPubkey, actor.ID(), req.Msg.Signature)
+		// The scanner signs the logged-in user's ID (GetUserInfo.UserId) even
+		// when acting as a team, while the gatekeeper role is held by the
+		// actor (the team in that case).
+		_, err = db.CheckinWithSigner(req.Msg.TicketPubkey, actor.ID(), actor.UserID(), req.Msg.Signature)
 		return err
 	}); err != nil {
 		return nil, err
