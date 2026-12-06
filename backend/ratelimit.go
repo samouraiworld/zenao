@@ -132,13 +132,14 @@ func withConnectRateLimit(mutationLimiter, readLimiter *RateLimiter) func(http.H
 	errWriter := connect.NewErrorWriter()
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/zenao.v1.ZenaoService/Health" {
+			hasAuth := r.Header.Get("Authorization") != ""
+			if r.URL.Path == "/zenao.v1.ZenaoService/Health" && !hasAuth {
 				next.ServeHTTP(w, r)
 				return
 			}
 
 			activeLimiter := mutationLimiter
-			if r.Header.Get("Authorization") == "" {
+			if !hasAuth {
 				if _, isReadOnly := readOnlyProcedures[r.URL.Path]; isReadOnly && readLimiter != nil {
 					activeLimiter = readLimiter
 				}

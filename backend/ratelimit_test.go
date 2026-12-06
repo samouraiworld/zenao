@@ -123,6 +123,9 @@ func TestRateLimitMiddlewareAuthenticatedReadsUseStrictAndShortCircuitAuth(t *te
 	if code := callRateLimitedMiddleware(t, mw, "/zenao.v1.ZenaoService/GetEvent", "198.51.100.25:5555", "Bearer test-token", &authCalls); code != http.StatusTooManyRequests {
 		t.Fatalf("authenticated GetEvent 3rd call expected 429 on strict limiter, got %d", code)
 	}
+	if code := callRateLimitedMiddleware(t, mw, "/zenao.v1.ZenaoService/Health", "198.51.100.25:5555", "Bearer test-token", &authCalls); code != http.StatusTooManyRequests {
+		t.Fatalf("authenticated Health call expected 429 on strict limiter, got %d", code)
+	}
 	if authCalls != 2 {
 		t.Fatalf("expected auth middleware called only twice (rate-limited request must short-circuit before WithAuth), got %d", authCalls)
 	}
