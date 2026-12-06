@@ -4,9 +4,14 @@ import (
 	"bytes"
 	"context"
 	"embed"
+	"errors"
 	"flag"
 	"fmt"
-	"io"
+	"image"
+	"image/draw"
+	_ "image/gif"
+	"image/jpeg"
+	_ "image/png"
 	"net/http"
 	"os"
 	"time"
@@ -126,7 +131,11 @@ func GeneratePDFTicket(event *zeni.Event, ticketSecret string, DisplayName strin
 	if event.ImageURI != "" {
 		imageURL := web2URL(event.ImageURI)
 		if err := embedImageURL(pdf, imageURL, imgX, imgY, imgWidth, imgHeight); err != nil {
-			logger.Error("failed to embed image", zap.Error(err))
+			if errors.Is(err, errImageURLBlocked) {
+				logger.Warn("event image refused by fetch policy", zap.String("event-id", event.ID), zap.Error(err))
+			} else {
+				logger.Error("failed to embed image", zap.String("event-id", event.ID), zap.Error(err))
+			}
 			drawImagePlaceholder(pdf, imgX, imgY, imgWidth, imgHeight)
 		}
 	} else {
@@ -260,49 +269,76 @@ func drawImagePlaceholder(pdf *fpdf.Fpdf, x, y, width, height float64) {
 	pdf.Cell(0, 10, "Event Image")
 }
 
+// ticketImageQuery asks the gateway for a resized image. The image fetch
+// policy accepts only these parameters on the gateway.
+const ticketImageQuery = "img-width=1280&img-height=720&img-quality=75&img-fit=cover"
+
+// ticketImageURL returns the URL that ticket PDFs request for an image.
+func ticketImageURL(imageURI string) string {
+	return imageURI + "?" + ticketImageQuery
+}
+
+const (
+	maxTicketImageSide   = 4096
+	maxTicketImagePixels = 16_000_000
+)
+
 func embedImageURL(pdf *fpdf.Fpdf, imageURI string, x, y, width, height float64) error {
-	optimizedURL := fmt.Sprintf("%s?img-width=1280&img-height=720&img-quality=75&img-fit=cover", imageURI)
-	resp, err := http.Get(optimizedURL)
-	if err != nil {
-		return fmt.Errorf("failed to download image: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("failed to download image: %d", resp.StatusCode)
-	}
-	defer resp.Body.Close()
+	return embedImageWithFetcher(pdf, ticketImageFetcher, imageURI, x, y, width, height)
+}
 
-	bodyStart, err := io.ReadAll(io.LimitReader(resp.Body, 512))
+func embedImageWithFetcher(pdf *fpdf.Fpdf, fetcher *imageFetcher, imageURI string, x, y, width, height float64) error {
+	data, err := fetcher.fetch(context.Background(), ticketImageURL(imageURI))
 	if err != nil {
-		return fmt.Errorf("failed to read image data: %w", err)
+		return err
 	}
 
-	var fileExt string
-	contentType := http.DetectContentType(bodyStart)
+	return embedImageBytes(pdf, data, x, y, width, height)
+}
+
+func embedImageBytes(pdf *fpdf.Fpdf, data []byte, x, y, width, height float64) error {
+	contentType := http.DetectContentType(data)
 	switch contentType {
-	case "image/jpeg":
-		fileExt = ".jpg"
-	case "image/png":
-		fileExt = ".png"
-	case "image/gif":
-		fileExt = ".gif"
+	case "image/jpeg", "image/png", "image/gif":
 	default:
 		return fmt.Errorf("unsupported image type: %s", contentType)
 	}
 
-	imgFile, err := os.CreateTemp("", "event-image-*"+fileExt)
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("decode image config: %w", err)
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 ||
+		cfg.Width > maxTicketImageSide || cfg.Height > maxTicketImageSide ||
+		int64(cfg.Width)*int64(cfg.Height) > maxTicketImagePixels {
+		return fmt.Errorf("image dimensions %dx%d exceed limit", cfg.Width, cfg.Height)
+	}
+
+	// Decode and re-encode to baseline JPEG on a white background so fpdf never
+	// invokes unbounded PNG/zlib decompression paths on untrusted inputs.
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("decode image: %w", err)
+	}
+	bounds := img.Bounds()
+	opaque := image.NewRGBA(bounds)
+	draw.Draw(opaque, bounds, image.White, image.Point{}, draw.Src)
+	draw.Draw(opaque, bounds, img, bounds.Min, draw.Over)
+
+	var cleanBuf bytes.Buffer
+	if err := jpeg.Encode(&cleanBuf, opaque, &jpeg.Options{Quality: 85}); err != nil {
+		return fmt.Errorf("encode image: %w", err)
+	}
+
+	imgFile, err := os.CreateTemp("", "event-image-*.jpg")
 	if err != nil {
 		return fmt.Errorf("failed to create temporary file: %w", err)
 	}
 	defer os.Remove(imgFile.Name())
 	defer imgFile.Close()
 
-	_, err = imgFile.Write(bodyStart)
-	if err != nil {
+	if _, err := imgFile.Write(cleanBuf.Bytes()); err != nil {
 		return fmt.Errorf("failed to write image data: %w", err)
-	}
-	_, err = io.Copy(imgFile, resp.Body)
-	if err != nil {
-		return fmt.Errorf("failed to copy image data: %w", err)
 	}
 
 	pdf.ImageOptions(imgFile.Name(), x, y, width, height, false, fpdf.ImageOptions{
