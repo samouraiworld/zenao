@@ -4,13 +4,32 @@ import (
 	"context"
 
 	"connectrpc.com/connect"
-	"github.com/samouraiworld/zenao/backend/mapsl"
 	zenaov1 "github.com/samouraiworld/zenao/backend/zenao/v1"
 	"github.com/samouraiworld/zenao/backend/zeni"
 )
 
+const (
+	// defaultListEventsLimit is used when the client does not specify a limit.
+	defaultListEventsLimit = 20
+	// maxListEventsLimit caps the page size so a single request cannot load
+	// the whole events table.
+	maxListEventsLimit = 100
+)
+
+// clampListEventsLimit normalizes the client page size: zero falls back to the
+// default and anything above the cap is clamped to it.
+func clampListEventsLimit(limit uint32) int {
+	switch {
+	case limit == 0:
+		return defaultListEventsLimit
+	case limit > maxListEventsLimit:
+		return maxListEventsLimit
+	default:
+		return int(limit)
+	}
+}
+
 func (s *ZenaoServer) ListEvents(ctx context.Context, req *connect.Request[zenaov1.ListEventsRequest]) (*connect.Response[zenaov1.ListEventsResponse], error) {
-	var evts []*zeni.Event
 	var infos []*zenaov1.EventInfo
 
 	// Extract location filter parameters
@@ -23,55 +42,48 @@ func (s *ZenaoServer) ListEvents(ctx context.Context, req *connect.Request[zenao
 		}
 	}
 
+	limit := clampListEventsLimit(req.Msg.Limit)
+	offset := int(req.Msg.Offset)
+
 	if err := s.DB.TxWithSpan(ctx, "ListEvents", func(tx zeni.DB) error {
-		var err error
-		evts, err = tx.ListEvents(int(req.Msg.Limit), int(req.Msg.Offset), req.Msg.From, req.Msg.To, req.Msg.DiscoverableFilter, locFilter)
+		evts, err := tx.ListEvents(limit, offset, req.Msg.From, req.Msg.To, req.Msg.DiscoverableFilter, locFilter)
 		if err != nil {
 			return err
 		}
-		// XXX: find a way to this efficiently ? (one TX)
+		if len(evts) == 0 {
+			return nil
+		}
+
+		ids := make([]string, 0, len(evts))
 		for _, evt := range evts {
-			organizers, err := tx.GetOrgUsersWithRoles(zeni.EntityTypeEvent, evt.ID, []string{zeni.RoleOrganizer})
-			if err != nil {
-				return err
-			}
-			gatekeepers, err := tx.GetOrgUsersWithRoles(zeni.EntityTypeEvent, evt.ID, []string{zeni.RoleGatekeeper})
-			if err != nil {
-				return err
-			}
-			participants, err := tx.CountEntities(zeni.EntityTypeEvent, evt.ID, zeni.EntityTypeUser, zeni.RoleParticipant)
-			if err != nil {
-				return err
-			}
-			checkedIn, err := tx.CountCheckedIn(evt.ID)
-			if err != nil {
-				return err
-			}
+			ids = append(ids, evt.ID)
+		}
+		stats, err := tx.GetEventsListStats(ids)
+		if err != nil {
+			return err
+		}
 
-			orgIDs := mapsl.Map(organizers, func(u *zeni.User) string {
-				return u.ID
-			})
-
-			gkpIDs := mapsl.Map(gatekeepers, func(u *zeni.User) string {
-				return u.ID
-			})
-
-			info := zenaov1.EventInfo{
+		infos = make([]*zenaov1.EventInfo, 0, len(evts))
+		for _, evt := range evts {
+			st := stats[evt.ID]
+			if st == nil {
+				st = &zeni.EventListStats{}
+			}
+			infos = append(infos, &zenaov1.EventInfo{
 				Id:           evt.ID,
 				Title:        evt.Title,
 				Description:  evt.Description,
 				ImageUri:     evt.ImageURI,
-				Organizers:   orgIDs,
-				Gatekeepers:  gkpIDs,
+				Organizers:   st.OrganizerIDs,
+				Gatekeepers:  st.GatekeeperIDs,
 				StartDate:    evt.StartDate.Unix(),
 				EndDate:      evt.EndDate.Unix(),
 				Capacity:     evt.Capacity,
 				Location:     evt.Location,
-				Participants: participants,
-				CheckedIn:    checkedIn,
+				Participants: st.Participants,
+				CheckedIn:    st.CheckedIn,
 				Discoverable: evt.Discoverable,
-			}
-			infos = append(infos, &info)
+			})
 		}
 		return nil
 	}); err != nil {

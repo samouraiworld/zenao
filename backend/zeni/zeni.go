@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ringsaturn/tzf"
@@ -217,6 +218,14 @@ type LocationFilter struct {
 	RadiusKm float64 // radius in kilometers
 }
 
+// EventListStats aggregates the per-event data shown in event listings.
+type EventListStats struct {
+	OrganizerIDs  []string
+	GatekeeperIDs []string
+	Participants  uint32
+	CheckedIn     uint32
+}
+
 type EventWithRoles struct {
 	Event *Event
 	Roles []string
@@ -337,14 +346,17 @@ type Checkin struct {
 	Signature    string
 }
 
-var tzFinder tzf.F
+var (
+	tzFinderOnce sync.Once
+	tzFinder     tzf.F
+	tzFinderErr  error
+)
 
-func init() {
-	var err error
-	tzFinder, err = tzf.NewDefaultFinder()
-	if err != nil {
-		panic(err)
-	}
+func getTZFinder() (tzf.F, error) {
+	tzFinderOnce.Do(func() {
+		tzFinder, tzFinderErr = tzf.NewDefaultFinder()
+	})
+	return tzFinder, tzFinderErr
 }
 
 func (e *Event) Timezone() (*time.Location, error) {
@@ -356,7 +368,11 @@ func (e *Event) Timezone() (*time.Location, error) {
 		return time.LoadLocation(val.Custom.GetTimezone())
 
 	case *zenaov1.EventLocation_Geo:
-		name := tzFinder.GetTimezoneName(float64(val.Geo.Lng), float64(val.Geo.Lat))
+		finder, err := getTZFinder()
+		if err != nil {
+			return nil, err
+		}
+		name := finder.GetTimezoneName(float64(val.Geo.Lng), float64(val.Geo.Lat))
 		return time.LoadLocation(name)
 
 	default:
@@ -426,8 +442,20 @@ type DB interface {
 	GetEventCommunity(eventID string) (*Community, error)
 	GetEventUserTicket(eventID string, userID string) (*SoldTicket, error)
 	GetEventUserOrBuyerTickets(eventID string, userID string) ([]*SoldTicket, error)
+	// Checkin verifies that signature is the ticket key's signature of
+	// gatekeeperID, that gatekeeperID is gatekeeper/organizer of the event and
+	// records the check-in at most once.
 	Checkin(pubkey string, gatekeeperID string, signature string) (*Event, error)
+	// CheckinWithSigner is Checkin where the signed message (signerID) differs
+	// from the role holder (gatekeeperID), e.g. a user scanning on behalf of a
+	// team: the scanner signs the user ID while the team holds the role.
+	CheckinWithSigner(pubkey string, gatekeeperID string, signerID string, signature string) (*Event, error)
 	RemoveUserGatekeeperRoles(userID string) error
+	// GetEventsListStats returns organizers, gatekeepers, participant and
+	// check-in counts for many events using a constant number of queries.
+	GetEventsListStats(eventIDs []string) (map[string]*EventListStats, error)
+	// Ping checks that the database is reachable.
+	Ping(ctx context.Context) error
 
 	AddEventToCommunity(eventID string, communityID string) error
 	RemoveEventFromCommunity(eventID string, communityID string) error

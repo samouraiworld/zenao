@@ -102,7 +102,12 @@ func (s *ZenaoServer) BroadcastEvent(
 			for i, ticket := range tickets[authParticipant.ID] {
 				pdfData, err := GeneratePDFTicket(evt, ticket.Ticket.Secret(), ticket.User.DisplayName, authParticipant.Email, ticket.CreatedAt, nil, s.Logger)
 				if err != nil {
-					s.Logger.Error("generate-ticket-pdf", zap.Error(err), zap.String("ticket-id", ticket.Ticket.Secret()))
+					// Never log the ticket secret: it is the Ed25519 seed that
+					// grants check-in. The pubkey identifies the ticket safely.
+					s.Logger.Error("generate-ticket-pdf", zap.Error(err),
+						zap.String("ticket-pubkey", ticket.Ticket.Pubkey()),
+						zap.String("buyer-id", ticket.BuyerID),
+						zap.String("event-id", evt.ID))
 					return nil, err
 				}
 				attachments = append(attachments, &resend.Attachment{

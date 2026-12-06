@@ -9,14 +9,16 @@ import (
 
 type PriceGroup struct {
 	gorm.Model
-	EventID  uint `gorm:"index"`
+	EventID  uint   `gorm:"index;not null"`
+	Event    *Event `gorm:"foreignKey:EventID"`
 	Capacity uint32
-	Prices   []Price `gorm:"foreignKey:PriceGroupID"`
+	// Constraint name matches migration 20260112190000.
+	Prices []Price `gorm:"foreignKey:PriceGroupID;constraint:fk_prices_price_group,"`
 }
 
 type Price struct {
 	gorm.Model
-	PriceGroupID     uint  `gorm:"index"`
+	PriceGroupID     uint  `gorm:"index;not null"`
 	AmountMinor      int64 `gorm:"not null"`
 	CurrencyCode     string
 	PaymentAccountID *uint           `gorm:"index"`

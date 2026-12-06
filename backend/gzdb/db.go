@@ -58,13 +58,19 @@ type SoldTicket struct {
 	OrderID         *string `gorm:"index"`
 	PriceID         *uint   `gorm:"index"`
 	PriceGroupID    *uint   `gorm:"index"`
-	OrderAttendeeID *string `gorm:"index"`
-	User            *User
-	AmountMinor     *int64
-	CurrencyCode    string
-	Secret          string `gorm:"uniqueIndex;not null"`
-	Pubkey          string `gorm:"uniqueIndex;not null"`
-	Checkin         *Checkin
+	OrderAttendeeID *string `gorm:"uniqueIndex"` // one ticket per paid attendee (migration 20260121190000)
+	// Belongs-to associations declared for the foreign keys created by
+	// migration 20260116120000; they are never loaded or saved implicitly.
+	Order         *Order         `gorm:"foreignKey:OrderID"`
+	Price         *Price         `gorm:"foreignKey:PriceID"`
+	PriceGroup    *PriceGroup    `gorm:"foreignKey:PriceGroupID"`
+	OrderAttendee *OrderAttendee `gorm:"foreignKey:OrderAttendeeID"`
+	User          *User
+	AmountMinor   *int64
+	CurrencyCode  string
+	Secret        string `gorm:"uniqueIndex;not null"`
+	Pubkey        string `gorm:"uniqueIndex;not null"`
+	Checkin       *Checkin
 }
 
 type Checkin struct {
