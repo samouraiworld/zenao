@@ -23,8 +23,10 @@ Turso backup headers travel through curl stdin; curl configuration and response
 body output are disabled. Atlas reads its token through the existing
 `TURSO_TOKEN` environment contract. Its stdout/stderr are intentionally withheld
 because a failed migration can include the libsql URL's authentication query.
-The step retains a generic failure and the existing maintenance rollback
-condition. This trades raw migration diagnostics for a bounded logging surface;
+The step retains a generic failure and triggers maintenance rollback (restoring the
+previous checked-out SHA and existing backend image without rebuilding) on backup,
+migration, or upgrade failure, after pre-validating the Stripe credential before entering
+maintenance. This trades raw migration diagnostics for a bounded logging surface;
 do not recover those diagnostics by enabling trace or printing credentials.
 
 Hosts, SSH trust configuration, credentials, action versions, manual dispatch
@@ -33,8 +35,9 @@ No SSH trust is certified: the known production host-key mismatch, provider
 rescue-mode observation, current backend/DB/platform identity, legacy onboarding
 disposition and deliberate rollout review remain blockers. Do not dispatch any
 deployment/configuration workflow just to test this source fix. Standalone
-staging configuration still has its existing authorized-key addition and
-backend restart behavior; it is not a read-only diagnostic.
+staging configuration no longer adds a persistent `authorized_keys` entry and retains its
+backend restart behavior; it is not a read-only diagnostic (any previously installed server
+keys must still be audited and revoked separately on the host).
 
 Run `python3 -B -m unittest discover -s scripts/tests -p 'test_deploy_secrets.py' -v`
 for offline dummy-secret fixtures. They execute the real shell blocks with

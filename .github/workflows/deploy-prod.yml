@@ -58,11 +58,12 @@ jobs:
             set +vx
             set -e
             cd zenao
+            git rev-parse HEAD > .deploy-prev-sha
             git fetch
             git checkout ${{ github.sha }}
             yq -iy 'del(.services.backend.command)' prod.backend.docker-compose.yml
             yq -iy '.services.backend |= ({"command": "--maintenance"} + .)' prod.backend.docker-compose.yml
-            docker compose -f prod.backend.docker-compose.yml up -d backend
+            docker compose -f prod.backend.docker-compose.yml up -d --no-build backend
 
       - name: Backup DB
         id: backup
@@ -138,4 +139,7 @@ jobs:
             set -e
             cd zenao
             git restore prod.backend.docker-compose.yml
-            docker compose -f prod.backend.docker-compose.yml up -d --build backend
+            if [ -s .deploy-prev-sha ]; then
+              git checkout "$(cat .deploy-prev-sha)"
+            fi
+            docker compose -f prod.backend.docker-compose.yml up -d --no-build backend
