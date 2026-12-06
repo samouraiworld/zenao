@@ -76,6 +76,6 @@ func TestNewHTTPServerTimeouts(t *testing.T) {
 	srv := newHTTPServer("127.0.0.1:0", http.NewServeMux())
 	require.Equal(t, 10*time.Second, srv.ReadHeaderTimeout)
 	require.Equal(t, 30*time.Second, srv.ReadTimeout)
-	require.Equal(t, 60*time.Second, srv.WriteTimeout)
+	require.Equal(t, 5*time.Minute, srv.WriteTimeout)
 	require.Equal(t, 120*time.Second, srv.IdleTimeout)
 }

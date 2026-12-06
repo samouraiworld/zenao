@@ -228,7 +228,7 @@ func newHTTPServer(addr string, handler http.Handler) *http.Server {
 		Handler:           http.MaxBytesHandler(h2c.NewHandler(handler, &http2.Server{}), maxRequestBodyBytes),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      60 * time.Second,
+		WriteTimeout:      5 * time.Minute,
 		IdleTimeout:       120 * time.Second,
 	}
 }
