@@ -34,7 +34,7 @@ func (s *ZenaoServer) GetOrderDetails(
 	if err != nil {
 		return nil, err
 	}
-	if order == nil || actor.ID() != order.BuyerID {
+	if order == nil || (actor.ID() != order.BuyerID && actor.UserID() != order.BuyerID) {
 		return nil, errors.New("order not found")
 	}
 

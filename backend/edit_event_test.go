@@ -43,6 +43,8 @@ func TestEditEventUpdatesPriceGroupCapacity(t *testing.T) {
 			db, _ := ztesting.SetupTestDB(t)
 			auth := &priceStubAuth{user: &zeni.AuthUser{ID: "auth-user"}}
 			server := &ZenaoServer{
+				PaidEventsEnabled: true,
+
 				Logger: zap.NewNop(),
 				Auth:   auth,
 				DB:     db,
@@ -177,6 +179,8 @@ func TestEditEventDoesNotDeletePriceGroups(t *testing.T) {
 	db, _ := ztesting.SetupTestDB(t)
 	auth := &priceStubAuth{user: &zeni.AuthUser{ID: "auth-user"}}
 	server := &ZenaoServer{
+		PaidEventsEnabled: true,
+
 		Logger: zap.NewNop(),
 		Auth:   auth,
 		DB:     db,

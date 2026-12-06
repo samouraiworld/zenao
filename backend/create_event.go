@@ -36,7 +36,11 @@ func (s *ZenaoServer) CreateEvent(
 		return nil, fmt.Errorf("invalid price groups: %w", err)
 	}
 
-	if hasPaidPrices(req.Msg.PricesGroups) && req.Msg.CommunityId == "" {
+	paid := hasPaidPrices(req.Msg.PricesGroups)
+	if paid && !s.PaidEventsEnabled {
+		return nil, errors.New("paid events are disabled")
+	}
+	if paid && req.Msg.CommunityId == "" {
 		return nil, errors.New("community is required for paid events")
 	}
 
@@ -121,10 +125,13 @@ func (s *ZenaoServer) CreateEvent(
 				paymentAccount   *zeni.PaymentAccount
 				paymentAccountID string
 			)
-			if hasPaidPrices(req.Msg.PricesGroups) {
+			if paid {
 				paymentAccount, err = db.GetPaymentAccountByCommunityPlatform(req.Msg.CommunityId, zeni.PaymentPlatformStripeConnect)
 				if err != nil {
 					return errors.New("payment account is required for paid events")
+				}
+				if paymentAccount == nil || paymentAccount.VerificationState != zeni.PaymentVerificationStateVerified {
+					return errors.New("payment account is not verified")
 				}
 				paymentAccountID = paymentAccount.ID
 			}

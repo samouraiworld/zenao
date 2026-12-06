@@ -43,6 +43,8 @@ func TestCreateEventCreatesPriceGroups(t *testing.T) {
 			db, _ := ztesting.SetupTestDB(t)
 			auth := &priceStubAuth{user: &zeni.AuthUser{ID: "auth-user"}}
 			server := &ZenaoServer{
+				PaidEventsEnabled: true,
+
 				Logger: zap.NewNop(),
 				Auth:   auth,
 				DB:     db,
@@ -127,6 +129,8 @@ func TestCreateEventRejectsPaidPriceWithoutPaymentAccount(t *testing.T) {
 	db, _ := ztesting.SetupTestDB(t)
 	auth := &priceStubAuth{user: &zeni.AuthUser{ID: "auth-user"}}
 	server := &ZenaoServer{
+		PaidEventsEnabled: true,
+
 		Logger: zap.NewNop(),
 		Auth:   auth,
 		DB:     db,

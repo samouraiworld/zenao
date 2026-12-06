@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -131,4 +132,47 @@ func TestParticipateThenGuestRegistersReconciles(t *testing.T) {
 	var count int
 	require.NoError(t, sqlDB.QueryRow("SELECT COUNT(*) FROM users WHERE email = ? OR auth_id = ?", "dave@example.com", authUser.ID).Scan(&count))
 	require.Equal(t, 1, count)
+}
+
+func TestParticipatePaidEventRequiresCheckout(t *testing.T) {
+	db, sqlDB, orderID, _, auth := setupPaymentConfirmationFixture(t)
+	eventID := fetchEventIDForOrder(t, sqlDB, orderID)
+	server := &ZenaoServer{DB: db, Auth: auth, Logger: zap.NewNop()}
+	_, err := server.Participate(context.Background(), connect.NewRequest(&zenaov1.ParticipateRequest{EventId: eventID}))
+	require.ErrorContains(t, err, "paid events require checkout")
+	tickets, err := db.GetEventTickets(eventID)
+	require.NoError(t, err)
+	require.Empty(t, tickets)
+}
+
+func TestParticipateGuestLimit(t *testing.T) {
+	guests := make([]string, 21)
+	for i := range guests {
+		guests[i] = fmt.Sprintf("guest%d@example.com", i)
+	}
+	require.NoError(t, validateEmailList(guests[:20]))
+	server := &ZenaoServer{}
+	_, err := server.Participate(context.Background(), connect.NewRequest(&zenaov1.ParticipateRequest{Guests: guests}))
+	require.ErrorContains(t, err, "at most 20 guests")
+}
+
+func TestParticipateGuardedEventRequiresAuthenticatedOrganizer(t *testing.T) {
+	db, _ := ztesting.SetupTestDB(t)
+	auth := &ticketPaymentStubAuth{}
+	org := auth.ensureAuthUser("organizer@example.com")
+	organizer, err := db.CreateUser(org.ID)
+	require.NoError(t, err)
+	event, err := db.CreateEvent(organizer.ID, []string{organizer.ID}, nil, &zenaov1.CreateEventRequest{
+		Capacity: 1, Password: "guarded", Location: &zenaov1.EventLocation{Address: &zenaov1.EventLocation_Virtual{Virtual: &zenaov1.AddressVirtual{Uri: "https://example.com"}}},
+	})
+	require.NoError(t, err)
+	server := &ZenaoServer{DB: db, Auth: auth, Logger: zap.NewNop()}
+	_, err = server.Participate(context.Background(), connect.NewRequest(&zenaov1.ParticipateRequest{EventId: event.ID, Email: org.Email}))
+	require.ErrorContains(t, err, "invalid password")
+	tickets, err := db.GetEventTickets(event.ID)
+	require.NoError(t, err)
+	require.Empty(t, tickets)
+	auth.user = org
+	_, err = server.Participate(context.Background(), connect.NewRequest(&zenaov1.ParticipateRequest{EventId: event.ID}))
+	require.NoError(t, err)
 }

@@ -21,8 +21,13 @@ func TestGetOrderDetailsBuyerAccess(t *testing.T) {
 	originalStripeGet := zpstripe.CheckoutSessionGet
 	zpstripe.CheckoutSessionGet = func(id string, params *stripe.CheckoutSessionParams) (*stripe.CheckoutSession, error) {
 		return &stripe.CheckoutSession{
-			PaymentStatus: stripe.CheckoutSessionPaymentStatusPaid,
-			PaymentIntent: &stripe.PaymentIntent{ID: "pi_test_123"},
+			ID:                id,
+			Metadata:          map[string]string{"order_id": orderID},
+			ClientReferenceID: orderID,
+			AmountTotal:       5000,
+			Currency:          stripe.CurrencyEUR,
+			PaymentStatus:     stripe.CheckoutSessionPaymentStatusPaid,
+			PaymentIntent:     &stripe.PaymentIntent{ID: "pi_test_123"},
 		}, nil
 	}
 	t.Cleanup(func() { zpstripe.CheckoutSessionGet = originalStripeGet })
@@ -64,8 +69,13 @@ func TestGetOrderDetailsRejectsNonBuyer(t *testing.T) {
 	originalStripeGet := zpstripe.CheckoutSessionGet
 	zpstripe.CheckoutSessionGet = func(id string, params *stripe.CheckoutSessionParams) (*stripe.CheckoutSession, error) {
 		return &stripe.CheckoutSession{
-			PaymentStatus: stripe.CheckoutSessionPaymentStatusPaid,
-			PaymentIntent: &stripe.PaymentIntent{ID: "pi_test_456"},
+			ID:                id,
+			Metadata:          map[string]string{"order_id": orderID},
+			ClientReferenceID: orderID,
+			AmountTotal:       2500,
+			Currency:          stripe.CurrencyEUR,
+			PaymentStatus:     stripe.CheckoutSessionPaymentStatusPaid,
+			PaymentIntent:     &stripe.PaymentIntent{ID: "pi_test_456"},
 		}, nil
 	}
 	t.Cleanup(func() { zpstripe.CheckoutSessionGet = originalStripeGet })
@@ -107,4 +117,18 @@ func TestGetOrderDetailsRejectsNonBuyer(t *testing.T) {
 		connect.NewRequest(&zenaov1.GetOrderDetailsRequest{OrderId: orderID}),
 	)
 	require.Error(t, err)
+}
+
+func TestGetOrderDetailsTeamActorCanReadBuyerOrder(t *testing.T) {
+	db, _, orderID, _, auth := setupPaymentConfirmationFixture(t)
+	order, err := db.GetOrder(orderID)
+	require.NoError(t, err)
+	team, err := db.CreateTeam(order.BuyerID, "Ticket buyers")
+	require.NoError(t, err)
+	server := &ZenaoServer{DB: db, Auth: auth, Logger: zap.NewNop()}
+	req := connect.NewRequest(&zenaov1.GetOrderDetailsRequest{OrderId: orderID})
+	req.Header().Set(TeamActorHeader, team.ID)
+	resp, err := server.GetOrderDetails(context.Background(), req)
+	require.NoError(t, err)
+	require.Equal(t, order.BuyerID, resp.Msg.Order.BuyerId)
 }

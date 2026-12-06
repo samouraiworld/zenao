@@ -18,6 +18,9 @@ func validatePasswordLength(password string) error {
 }
 
 func validateEmailList(emails []string) error {
+	if len(emails) > 20 {
+		return errors.New("at most 20 guests are allowed")
+	}
 	for _, email := range emails {
 		if err := validateEmailAddress(email); err != nil {
 			return err

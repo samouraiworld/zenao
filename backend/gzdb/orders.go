@@ -190,42 +190,6 @@ func (g *gormZenaoDB) createOrderAttendees(orderID string, attendees []*zeni.Ord
 	return g.db.Create(&dbAttendees).Error
 }
 
-// GetPendingOrderByBuyerAndEvent implements zeni.DB.
-func (g *gormZenaoDB) GetPendingOrderByBuyerAndEvent(buyerID string, eventID string) (*zeni.Order, error) {
-	g, span := g.trace("gzdb.GetPendingOrderByBuyerAndEvent")
-	defer span.End()
-
-	buyerIDInt, err := strconv.ParseUint(buyerID, 10, 64)
-	if err != nil {
-		return nil, fmt.Errorf("parse buyer id: %w", err)
-	}
-	eventIDInt, err := strconv.ParseUint(eventID, 10, 64)
-	if err != nil {
-		return nil, fmt.Errorf("parse event id: %w", err)
-	}
-
-	var order Order
-	err = g.db.
-		Where("buyer_id = ? AND event_id = ? AND status != ?", buyerIDInt, eventIDInt, string(zeni.OrderStatusSuccess)).
-		Order("created_at DESC, id DESC").
-		First(&order).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return dbOrderToZeniOrder(&order), nil
-}
-
-// ReplaceOrderAttendees implements zeni.DB.
-func (g *gormZenaoDB) ReplaceOrderAttendees(orderID string, attendees []*zeni.OrderAttendee) error {
-	if err := g.db.Where("order_id = ?", orderID).Delete(&OrderAttendee{}).Error; err != nil {
-		return err
-	}
-	return g.createOrderAttendees(orderID, attendees)
-}
-
 // GetOrder implements zeni.DB.
 func (g *gormZenaoDB) GetOrder(orderID string) (*zeni.Order, error) {
 	g, span := g.trace("gzdb.GetOrder")
@@ -338,9 +302,8 @@ func (g *gormZenaoDB) GetOrderPaymentAccount(orderID string) (*zeni.PaymentAccou
 
 	var account PaymentAccount
 	err := g.db.Model(&PaymentAccount{}).
-		Joins("JOIN prices ON prices.payment_account_id = payment_accounts.id").
-		Joins("JOIN order_attendees ON order_attendees.price_id = prices.id").
-		Where("order_attendees.order_id = ?", orderID).
+		Joins("JOIN orders ON orders.payment_account_id = payment_accounts.id").
+		Where("orders.id = ?", orderID).
 		First(&account).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -354,7 +317,7 @@ func (g *gormZenaoDB) GetOrderPaymentAccount(orderID string) (*zeni.PaymentAccou
 
 // UpdateOrderPaymentSession implements zeni.DB.
 func (g *gormZenaoDB) UpdateOrderSetPaymentSession(orderID string, provider string, sessionID string) error {
-	res := g.db.Model(&Order{}).Where("id = ?", orderID).Updates(map[string]any{
+	res := g.db.Model(&Order{}).Where("id = ? AND status = ? AND COALESCE(payment_session_id, '') = ''", orderID, zeni.OrderStatusPending).Updates(map[string]any{
 		"payment_provider":   provider,
 		"payment_session_id": sessionID,
 	})
@@ -413,6 +376,14 @@ func (g *gormZenaoDB) UpdateOrderConfirmationOnce(orderID string, status zeni.Or
 		return false, nil
 	}
 	return true, nil
+}
+
+// ClaimOrderTicketIssue runs as the first write in the issuance transaction.
+func (g *gormZenaoDB) ClaimOrderTicketIssue(orderID string) (bool, error) {
+	result := g.db.Model(&Order{}).
+		Where("id = ? AND COALESCE(ticket_issue_status, '') NOT IN ?", orderID, []zeni.TicketIssueStatus{zeni.TicketIssueStatusIssuing, zeni.TicketIssueStatusIssued}).
+		Update("ticket_issue_status", zeni.TicketIssueStatusIssuing)
+	return result.RowsAffected == 1, result.Error
 }
 
 // UpdateOrderTicketIssue implements zeni.DB.
@@ -500,41 +471,34 @@ func (g *gormZenaoDB) DeleteExpiredTicketHolds(eventID string, nowUnix int64) er
 	return g.db.Where("event_id = ? AND expires_at <= ?", eventIDInt, nowUnix).Delete(&TicketHold{}).Error
 }
 
+func (g *gormZenaoDB) EventHasTicketsForUsers(eventID string, userIDs []string) (bool, error) {
+	var exists bool
+	query := g.db.Model(&SoldTicket{}).Select("1").Where("event_id = ? AND user_id IN ?", eventID, userIDs)
+	err := g.db.Raw("SELECT EXISTS (?)", query).Scan(&exists).Error
+	return exists, err
+}
+
 // CountEventSoldTickets implements zeni.DB.
 func (g *gormZenaoDB) CountEventSoldTickets(eventID string, priceGroupID string) (uint32, error) {
-	eventIDInt, err := strconv.ParseUint(eventID, 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("parse event id: %w", err)
-	}
-	priceGroupIDInt, err := strconv.ParseUint(priceGroupID, 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("parse price group id: %w", err)
+	query := g.db.Model(&SoldTicket{}).Where("event_id = ?", eventID)
+	if priceGroupID != "" {
+		query = query.Where("price_group_id = ?", priceGroupID)
 	}
 	var count int64
-	if err := g.db.Model(&SoldTicket{}).
-		Where("sold_tickets.event_id = ? AND sold_tickets.price_group_id = ?", eventIDInt, priceGroupIDInt).
-		Count(&count).Error; err != nil {
+	if err := query.Count(&count).Error; err != nil {
 		return 0, err
 	}
 	return uint32(count), nil
 }
 
-// CountActiveTicketHolds implements zeni.DB.
+// An empty priceGroupID counts holds across the entire event.
 func (g *gormZenaoDB) CountActiveTicketHolds(eventID string, priceGroupID string, nowUnix int64) (uint32, error) {
-	eventIDInt, err := strconv.ParseUint(eventID, 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("parse event id: %w", err)
-	}
-	priceGroupIDInt, err := strconv.ParseUint(priceGroupID, 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("parse price group id: %w", err)
+	query := g.db.Model(&TicketHold{}).Where("event_id = ? AND expires_at > ?", eventID, nowUnix)
+	if priceGroupID != "" {
+		query = query.Where("price_group_id = ?", priceGroupID)
 	}
 	var total int64
-	row := g.db.Model(&TicketHold{}).
-		Select("COALESCE(SUM(quantity), 0)").
-		Where("event_id = ? AND price_group_id = ? AND expires_at > ?", eventIDInt, priceGroupIDInt, nowUnix).
-		Row()
-	if err := row.Scan(&total); err != nil {
+	if err := query.Select("COALESCE(SUM(quantity), 0)").Row().Scan(&total); err != nil {
 		return 0, err
 	}
 	return uint32(total), nil

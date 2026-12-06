@@ -18,6 +18,7 @@ type ZenaoServer struct {
 	MailSender              string
 	DiscordToken            string
 	Maintenance             bool
+	StripeWebhookSecret     string
 	StripeSecretKey         string
 	StripeOnboardingGateway stripeOnboardingGateway
 	StripeOnboardingClock   func() time.Time

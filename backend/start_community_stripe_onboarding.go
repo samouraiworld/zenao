@@ -61,6 +61,9 @@ func (s *ZenaoServer) StartCommunityStripeOnboarding(
 	ctx context.Context,
 	req *connect.Request[zenaov1.StartCommunityStripeOnboardingRequest],
 ) (*connect.Response[zenaov1.StartCommunityStripeOnboardingResponse], error) {
+	if !s.PaidEventsEnabled {
+		return nil, errors.New("paid events are disabled")
+	}
 	actor, err := s.GetActor(ctx, req.Header())
 	if err != nil {
 		return nil, err

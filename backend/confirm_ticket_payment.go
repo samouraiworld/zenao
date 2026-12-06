@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -25,138 +26,135 @@ func (s *ZenaoServer) ConfirmTicketPayment(
 		return nil, err
 	}
 
-	orderID := strings.TrimSpace(req.Msg.OrderId)
-	order, err := s.DB.WithContext(ctx).GetOrder(orderID)
+	order, err := s.confirmAndIssueOrder(ctx, strings.TrimSpace(req.Msg.OrderId), strings.TrimSpace(req.Msg.CheckoutSessionId))
 	if err != nil {
-		s.Logger.Error("confirm-ticket-payment", zap.Error(err), zap.String("order-id", orderID))
+		return nil, err
+	}
+	return connect.NewResponse(order), nil
+}
+
+func (s *ZenaoServer) confirmAndIssueOrder(ctx context.Context, orderID, requestedSession string) (*zenaov1.ConfirmTicketPaymentResponse, error) {
+	db := s.DB.WithContext(ctx)
+	order, err := db.GetOrder(orderID)
+	if err != nil {
 		return nil, err
 	}
 	if order == nil {
 		return nil, errors.New("order not found")
 	}
-
-	sessionID := strings.TrimSpace(req.Msg.CheckoutSessionId)
-	if sessionID == "" {
-		sessionID = strings.TrimSpace(order.PaymentSessionID)
+	if strings.TrimSpace(order.PaymentSessionID) == "" {
+		return nil, errors.New("order has no checkout session")
 	}
-	if sessionID == "" {
-		return nil, errors.New("checkout session id is required")
-	}
-	if strings.TrimSpace(req.Msg.CheckoutSessionId) != "" &&
-		strings.TrimSpace(order.PaymentSessionID) != "" &&
-		sessionID != strings.TrimSpace(order.PaymentSessionID) {
+	if requestedSession != "" && requestedSession != order.PaymentSessionID {
 		return nil, errors.New("checkout session mismatch")
 	}
-
-	if order.Status == zeni.OrderStatusSuccess && order.ConfirmedAt != nil && *order.ConfirmedAt > 0 {
-		s.issueTicketsAfterConfirmation(ctx, order)
-		return connect.NewResponse(&zenaov1.ConfirmTicketPaymentResponse{
-			OrderId:          order.ID,
-			Status:           string(order.Status),
-			ReceiptReference: order.PaymentIntentID,
-		}), nil
+	if order.Status == zeni.OrderStatusSuccess && order.TicketIssueStatus == zeni.TicketIssueStatusIssued {
+		return &zenaov1.ConfirmTicketPaymentResponse{OrderId: order.ID, Status: string(order.Status), ReceiptReference: order.PaymentIntentID}, nil
 	}
 
-	account, err := s.DB.WithContext(ctx).GetOrderPaymentAccount(orderID)
+	account, err := db.GetOrderPaymentAccount(orderID)
 	if err != nil {
-		s.Logger.Error("confirm-ticket-payment", zap.Error(err), zap.String("order-id", orderID))
 		return nil, err
 	}
-	if account == nil || strings.TrimSpace(account.PlatformType) == "" || strings.TrimSpace(account.PlatformAccountID) == "" {
-		return nil, errors.New("payment account not found")
+	if account == nil || account.PlatformAccountID == "" || account.PlatformType != order.PaymentProvider {
+		return nil, errors.New("payment account mismatch")
 	}
-
-	provider, ok := s.PaymentProviders[account.PlatformType]
-	if !ok {
-		return nil, errors.New("payment provider not found")
-	}
-
-	sessionFetcher, ok := provider.(payment.CheckoutSessionFetcher)
+	provider, ok := s.PaymentProviders[order.PaymentProvider].(payment.CheckoutSessionFetcher)
 	if !ok {
 		return nil, errors.New("payment provider does not support checkout session lookup")
 	}
-
-	session, err := sessionFetcher.GetCheckoutSession(ctx, sessionID, account.PlatformAccountID)
+	session, err := provider.GetCheckoutSession(ctx, order.PaymentSessionID, account.PlatformAccountID)
 	if err != nil {
-		s.Logger.Error("confirm-ticket-payment", zap.Error(err), zap.String("order-id", orderID), zap.String("session-id", sessionID))
 		return nil, err
 	}
-
-	status := mapCheckoutPaymentStatus(session.PaymentStatus)
-	response := &zenaov1.ConfirmTicketPaymentResponse{
-		OrderId:          order.ID,
-		Status:           string(status),
-		ReceiptReference: session.PaymentIntentID,
+	if session == nil {
+		return nil, errors.New("checkout session not found")
+	}
+	response := &zenaov1.ConfirmTicketPaymentResponse{OrderId: order.ID, Status: string(zeni.OrderStatusPending), ReceiptReference: session.PaymentIntentID}
+	if session.PaymentStatus != payment.PaymentStatusPaid {
+		return response, nil
 	}
 
-	if status == zeni.OrderStatusSuccess {
-		confirmedAt := time.Now().Unix()
-		updated, err := s.DB.WithContext(ctx).UpdateOrderConfirmationOnce(order.ID, status, session.PaymentIntentID, confirmedAt)
+	var confirmed, issued bool
+	var issueErr error
+	err = db.TxWithSpan(ctx, "db.ConfirmAndIssueOrder", func(tx zeni.DB) error {
+		claimed, err := tx.ClaimOrderTicketIssue(order.ID)
 		if err != nil {
-			s.Logger.Error("confirm-ticket-payment", zap.Error(err), zap.String("order-id", orderID))
-			return nil, err
+			return err
 		}
-		if updated {
-			if err := s.sendPurchaseConfirmationEmail(ctx, order); err != nil {
-				s.Logger.Error("confirm-ticket-payment", zap.Error(err), zap.String("order-id", orderID))
+		if !claimed {
+			current, err := tx.GetOrder(order.ID)
+			if err != nil {
+				return err
 			}
+			if current == nil || current.Status != zeni.OrderStatusSuccess || current.TicketIssueStatus != zeni.TicketIssueStatusIssued {
+				return errors.New("ticket issuance incomplete")
+			}
+			return nil
 		}
-		s.issueTicketsAfterConfirmation(ctx, order)
-	} else if status == zeni.OrderStatusPending && order.Status != zeni.OrderStatusSuccess && order.Status != zeni.OrderStatusPending {
-		if err := s.DB.WithContext(ctx).UpdateOrderSetStatus(order.ID, status); err != nil {
-			s.Logger.Error("confirm-ticket-payment", zap.Error(err), zap.String("order-id", orderID))
+		attendees, err := tx.GetOrderAttendees(order.ID)
+		if err != nil {
+			return err
+		}
+		if err := verifyCheckoutTotal(order, attendees, session); err != nil {
+			return err
+		}
+
+		// A savepoint restores this order's holds and any partial tickets on failure.
+		issueErr = tx.Tx(func(issueTx zeni.DB) error {
+			return issueOrderTickets(issueTx, order, attendees)
+		})
+		if issueErr != nil {
+			return tx.UpdateOrderTicketIssue(order.ID, zeni.TicketIssueStatusFailed, trimTicketIssueError(issueErr))
+		}
+		confirmed, err = tx.UpdateOrderConfirmationOnce(order.ID, zeni.OrderStatusSuccess, session.PaymentIntentID, time.Now().Unix())
+		if err != nil {
+			return err
+		}
+		issued = true
+		return tx.UpdateOrderTicketIssue(order.ID, zeni.TicketIssueStatusIssued, "")
+	})
+	if err != nil {
+		return nil, err
+	}
+	if issueErr != nil {
+		return nil, issueErr
+	}
+	if confirmed {
+		if err := s.sendPurchaseConfirmationEmail(ctx, order); err != nil {
+			s.Logger.Error("send-purchase-confirmation-email", zap.Error(err), zap.String("order-id", order.ID))
 		}
 	}
-
-	return connect.NewResponse(response), nil
+	if issued && s.MailClient != nil {
+		emailCtx := context.WithoutCancel(ctx)
+		go func() {
+			if err := s.sendOrderTicketsEmail(emailCtx, order); err != nil {
+				s.Logger.Error("send-order-tickets-email", zap.Error(err), zap.String("order-id", order.ID))
+			}
+		}()
+	}
+	response.Status = string(zeni.OrderStatusSuccess)
+	return response, nil
 }
 
-func (s *ZenaoServer) issueTicketsAfterConfirmation(ctx context.Context, order *zeni.Order) {
-	if order == nil || s.DB == nil || s.Logger == nil {
-		return
+func verifyCheckoutTotal(order *zeni.Order, attendees []*zeni.OrderAttendee, session *payment.CheckoutSessionStatus) error {
+	if session.OrderID != order.ID || (session.ClientReferenceID != "" && session.ClientReferenceID != order.ID) {
+		return errors.New("checkout order mismatch")
 	}
-
-	if order.TicketIssueStatus == zeni.TicketIssueStatusIssued {
-		return
+	if order.CurrencyCode == "" || !strings.EqualFold(session.Currency, order.CurrencyCode) {
+		return errors.New("checkout currency mismatch")
 	}
-
-	tracer := otel.Tracer("ticketing")
-	issueCtx, span := tracer.Start(ctx, "tickets.IssueAfterPayment", trace.WithSpanKind(trace.SpanKindInternal))
-	defer span.End()
-
-	issuedCount, err := s.issueOrderTickets(issueCtx, order)
-	if err != nil {
-		s.Logger.Error("ticket-issuance-failed", zap.Error(err), zap.String("order-id", order.ID))
-		if updateErr := s.DB.WithContext(issueCtx).UpdateOrderTicketIssue(order.ID, zeni.TicketIssueStatusFailed, trimTicketIssueError(err)); updateErr != nil {
-			s.Logger.Error("ticket-issuance-update-failed", zap.Error(updateErr), zap.String("order-id", order.ID))
+	var total int64
+	for _, attendee := range attendees {
+		if attendee == nil || attendee.AmountMinor <= 0 || !strings.EqualFold(attendee.CurrencyCode, order.CurrencyCode) || attendee.AmountMinor > math.MaxInt64-total {
+			return errors.New("invalid order attendee price")
 		}
-		return
+		total += attendee.AmountMinor
 	}
-
-	if err := s.DB.WithContext(issueCtx).UpdateOrderTicketIssue(order.ID, zeni.TicketIssueStatusIssued, ""); err != nil {
-		s.Logger.Error("ticket-issuance-update-failed", zap.Error(err), zap.String("order-id", order.ID))
-		return
+	if total <= 0 || total != order.AmountMinor || total != session.AmountTotal {
+		return errors.New("checkout amount mismatch")
 	}
-
-	s.Logger.Info("ticket-issuance-complete",
-		zap.String("order-id", order.ID),
-		zap.Int("issued-count", issuedCount),
-	)
-
-	// Tickets just transitioned to "issued": this block runs exactly once per
-	// order (the early-return above guards re-entry), so it is safe to deliver
-	// the ticket email here without resending it on every confirm poll.
-	//
-	// Building the email generates a PDF per ticket and can be slow for large
-	// orders, so it runs off the request path. The issued transition is already
-	// committed, so the confirm endpoint can return immediately. A detached
-	// context keeps the send alive after the request context is cancelled.
-	emailCtx := context.WithoutCancel(issueCtx)
-	go func() {
-		if err := s.sendOrderTicketsEmail(emailCtx, order); err != nil {
-			s.Logger.Error("send-order-tickets-email", zap.Error(err), zap.String("order-id", order.ID))
-		}
-	}()
+	return nil
 }
 
 // sendOrderTicketsEmail delivers a single email to the buyer with every ticket
@@ -317,77 +315,71 @@ func (s *ZenaoServer) userEmail(ctx context.Context, userID string) (string, err
 	return authUsers[0].Email, nil
 }
 
-func (s *ZenaoServer) issueOrderTickets(ctx context.Context, order *zeni.Order) (int, error) {
-	if order == nil {
-		return 0, errors.New("order is required")
+func issueOrderTickets(tx zeni.DB, order *zeni.Order, attendees []*zeni.OrderAttendee) error {
+	existingIDs, err := tx.ListOrderAttendeeTicketIDs(order.ID)
+	if err != nil {
+		return err
+	}
+	existing := map[string]struct{}{}
+	for _, id := range existingIDs {
+		existing[id] = struct{}{}
 	}
 
-	issuedCount := 0
-	tracer := otel.Tracer("ticketing")
-	txCtx, span := tracer.Start(ctx, "db.IssueOrderTickets", trace.WithSpanKind(trace.SpanKindClient))
-	defer span.End()
+	newTickets := make([]*zeni.SoldTicket, 0)
+	quantities := map[string]int{}
+	for _, attendee := range attendees {
+		if attendee == nil {
+			return errors.New("order attendee is nil")
+		}
+		attendeeID := attendee.ID
+		if attendeeID == "" {
+			return errors.New("order attendee id is required")
+		}
+		if _, ok := existing[attendeeID]; ok {
+			continue
+		}
 
-	err := s.DB.WithContext(txCtx).Tx(func(tx zeni.DB) error {
-		attendees, err := tx.GetOrderAttendees(order.ID)
+		ticket, err := zeni.NewTicket()
 		if err != nil {
 			return err
 		}
-		if len(attendees) == 0 {
-			return errors.New("order attendees not found")
-		}
 
-		existingIDs, err := tx.ListOrderAttendeeTicketIDs(order.ID)
-		if err != nil {
-			return err
-		}
-		existing := map[string]struct{}{}
-		for _, id := range existingIDs {
-			existing[id] = struct{}{}
-		}
+		quantities[attendee.PriceGroupID]++
+		newTickets = append(newTickets, &zeni.SoldTicket{
+			Ticket:          ticket,
+			EventID:         order.EventID,
+			BuyerID:         order.BuyerID,
+			UserID:          attendee.UserID,
+			OrderID:         order.ID,
+			PriceID:         attendee.PriceID,
+			PriceGroupID:    attendee.PriceGroupID,
+			OrderAttendeeID: attendeeID,
+			AmountMinor:     attendee.AmountMinor,
+			CurrencyCode:    attendee.CurrencyCode,
+		})
+	}
 
-		newTickets := make([]*zeni.SoldTicket, 0)
-		for _, attendee := range attendees {
-			if attendee == nil {
-				return errors.New("order attendee is nil")
-			}
-			attendeeID := attendee.ID
-			if attendeeID == "" {
-				return errors.New("order attendee id is required")
-			}
-			if _, ok := existing[attendeeID]; ok {
-				continue
-			}
-
-			ticket, err := zeni.NewTicket()
-			if err != nil {
-				return err
-			}
-
-			newTickets = append(newTickets, &zeni.SoldTicket{
-				Ticket:          ticket,
-				EventID:         order.EventID,
-				BuyerID:         order.BuyerID,
-				UserID:          attendee.UserID,
-				OrderID:         order.ID,
-				PriceID:         attendee.PriceID,
-				PriceGroupID:    attendee.PriceGroupID,
-				OrderAttendeeID: attendeeID,
-				AmountMinor:     attendee.AmountMinor,
-				CurrencyCode:    attendee.CurrencyCode,
-			})
-		}
-
-		if len(newTickets) == 0 {
-			return nil
-		}
-
-		if err := tx.CreateSoldTickets(newTickets); err != nil {
-			return err
-		}
-		issuedCount = len(newTickets)
+	if err := tx.DeleteTicketHoldsByOrderID(order.ID); err != nil {
+		return err
+	}
+	if len(newTickets) == 0 {
 		return nil
-	})
-	return issuedCount, err
+	}
+	event, err := tx.GetEvent(order.EventID)
+	if err != nil {
+		return err
+	}
+	if event == nil {
+		return errors.New("order event not found")
+	}
+	groups, err := tx.GetPriceGroupsByEvent(event.ID)
+	if err != nil {
+		return err
+	}
+	if err := ensureTicketCapacity(tx, event, mapPriceGroups(groups), quantities, time.Now().Unix()); err != nil {
+		return err
+	}
+	return tx.CreateSoldTickets(newTickets)
 }
 
 func trimTicketIssueError(err error) string {
@@ -413,17 +405,6 @@ func validateConfirmTicketPaymentRequest(req *connect.Request[zenaov1.ConfirmTic
 		return errors.New("order id is required")
 	}
 	return nil
-}
-
-func mapCheckoutPaymentStatus(status payment.PaymentStatus) zeni.OrderStatus {
-	switch status {
-	case payment.PaymentStatusPaid, payment.PaymentStatusNoPaymentRequired:
-		return zeni.OrderStatusSuccess
-	case payment.PaymentStatusUnpaid:
-		return zeni.OrderStatusPending
-	default:
-		return zeni.OrderStatusPending
-	}
 }
 
 func (s *ZenaoServer) sendPurchaseConfirmationEmail(ctx context.Context, order *zeni.Order) error {
