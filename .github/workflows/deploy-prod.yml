@@ -64,9 +64,15 @@ jobs:
             set -e
             cd zenao
             RUN_STATE_PREFIX=".deploy-${{ github.run_id }}-${{ github.run_attempt }}"
-            rm -f .deploy-*.prev-sha .deploy-*.prev-image .deploy-prev-sha .deploy-prev-image
+            rm -f .deploy-*.prev-sha .deploy-*.prev-image .deploy-*.prev-maintenance .deploy-prev-sha .deploy-prev-image
             PREV_SHA=$(git rev-parse HEAD)
             CID=$(docker compose -f prod.backend.docker-compose.yml ps -q backend)
+            PREV_MAINTENANCE=0
+            if grep -q -- '--maintenance' prod.backend.docker-compose.yml 2>/dev/null; then
+              PREV_MAINTENANCE=1
+            elif [ -n "$CID" ] && docker inspect --format='{{.Config.Cmd}} {{.Args}}' "$CID" | grep -q -- '--maintenance'; then
+              PREV_MAINTENANCE=1
+            fi
             PREV_IMAGE_ID=""
             PREV_IMAGE_REF=""
             if [ -n "$CID" ]; then
@@ -81,6 +87,10 @@ jobs:
             if [ -n "$PREV_IMAGE_ID" ]; then
               printf '%s\n%s\n' "$PREV_IMAGE_ID" "$PREV_IMAGE_REF" > "${RUN_STATE_PREFIX}.prev-image"
             fi
+            if [ "$PREV_MAINTENANCE" -eq 1 ]; then
+              printf '1\n' > "${RUN_STATE_PREFIX}.prev-maintenance"
+            fi
+            git restore prod.backend.docker-compose.yml
             git checkout ${{ github.sha }}
             yq -iy 'del(.services.backend.command)' prod.backend.docker-compose.yml
             yq -iy '.services.backend |= ({"command": "--maintenance"} + .)' prod.backend.docker-compose.yml
@@ -170,6 +180,10 @@ jobs:
             fi
             git restore prod.backend.docker-compose.yml
             git checkout "$(cat "${RUN_STATE_PREFIX}.prev-sha")"
+            if [ -s "${RUN_STATE_PREFIX}.prev-maintenance" ]; then
+              yq -iy 'del(.services.backend.command)' prod.backend.docker-compose.yml
+              yq -iy '.services.backend |= ({"command": "--maintenance"} + .)' prod.backend.docker-compose.yml
+            fi
             PREV_IMAGE_ID=""
             if [ -s "${RUN_STATE_PREFIX}.prev-image" ]; then
               PREV_IMAGE_ID=$(sed -n '1p' "${RUN_STATE_PREFIX}.prev-image")
@@ -183,4 +197,4 @@ jobs:
             else
               docker compose -f prod.backend.docker-compose.yml up -d --build backend
             fi
-            rm -f "${RUN_STATE_PREFIX}.prev-sha" "${RUN_STATE_PREFIX}.prev-image"
+            rm -f "${RUN_STATE_PREFIX}.prev-sha" "${RUN_STATE_PREFIX}.prev-image" "${RUN_STATE_PREFIX}.prev-maintenance"
