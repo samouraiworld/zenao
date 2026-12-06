@@ -169,13 +169,52 @@ func TestCheckoutOrdersAreImmutable(t *testing.T) {
 			require.Len(t, tickets, 1)
 		}
 	}
-	// Once an unpaid hold expires, the same attendee can start a fresh checkout.
-	retryOrder, err := server.StartTicketPayment(context.Background(), testCheckoutRequest(eventID, price.ID, "retry@example.com"))
+	// Once an unpaid hold expires, a replacement checkout reserves the attendee and late confirmation of the stale order cannot steal it.
+	staleOrder, err := server.StartTicketPayment(context.Background(), testCheckoutRequest(eventID, price.ID, "retry@example.com"))
 	require.NoError(t, err)
-	_, err = sqlDB.Exec("UPDATE ticket_holds SET expires_at = 0 WHERE order_id = ?", retryOrder.Msg.OrderId)
+	staleRec, err := db.GetOrder(staleOrder.Msg.OrderId)
 	require.NoError(t, err)
-	_, err = server.StartTicketPayment(context.Background(), testCheckoutRequest(eventID, price.ID, "retry@example.com"))
+	_, err = sqlDB.Exec("UPDATE ticket_holds SET expires_at = 0 WHERE order_id = ?", staleRec.ID)
 	require.NoError(t, err)
+	replacementOrder, err := server.StartTicketPayment(context.Background(), testCheckoutRequest(eventID, other.ID, "retry@example.com"))
+	require.NoError(t, err)
+	replacementRec, err := db.GetOrder(replacementOrder.Msg.OrderId)
+	require.NoError(t, err)
+	sessions[staleRec.PaymentSessionID] = &stripe.CheckoutSession{
+		ID:                staleRec.PaymentSessionID,
+		Metadata:          map[string]string{"order_id": staleRec.ID},
+		ClientReferenceID: staleRec.ID,
+		Currency:          stripe.CurrencyEUR,
+		AmountTotal:       price.AmountMinor,
+		PaymentStatus:     stripe.CheckoutSessionPaymentStatusPaid,
+		PaymentIntent:     &stripe.PaymentIntent{ID: "pi_" + staleRec.PaymentSessionID},
+	}
+	sessions[replacementRec.PaymentSessionID] = &stripe.CheckoutSession{
+		ID:                replacementRec.PaymentSessionID,
+		Metadata:          map[string]string{"order_id": replacementRec.ID},
+		ClientReferenceID: replacementRec.ID,
+		Currency:          stripe.CurrencyUSD,
+		AmountTotal:       other.AmountMinor,
+		PaymentStatus:     stripe.CheckoutSessionPaymentStatusPaid,
+		PaymentIntent:     &stripe.PaymentIntent{ID: "pi_" + replacementRec.PaymentSessionID},
+	}
+	_, err = server.confirmAndIssueOrder(context.Background(), staleRec.ID, staleRec.PaymentSessionID)
+	require.ErrorContains(t, err, "active checkout reservation")
+	failedStale, err := db.GetOrder(staleRec.ID)
+	require.NoError(t, err)
+	require.Equal(t, zeni.OrderStatusSuccess, failedStale.Status)
+	require.Equal(t, zeni.TicketIssueStatusFailed, failedStale.TicketIssueStatus)
+	_, err = server.confirmAndIssueOrder(context.Background(), replacementRec.ID, replacementRec.PaymentSessionID)
+	require.NoError(t, err)
+	issuedReplacement, err := db.GetOrder(replacementRec.ID)
+	require.NoError(t, err)
+	require.Equal(t, zeni.OrderStatusSuccess, issuedReplacement.Status)
+	require.Equal(t, zeni.TicketIssueStatusIssued, issuedReplacement.TicketIssueStatus)
+	// A stale failure update cannot overwrite an already issued order.
+	require.NoError(t, db.UpdateOrderTicketIssue(replacementRec.ID, zeni.TicketIssueStatusFailed, "stale failure"))
+	stillIssued, err := db.GetOrder(replacementRec.ID)
+	require.NoError(t, err)
+	require.Equal(t, zeni.TicketIssueStatusIssued, stillIssued.TicketIssueStatus)
 }
 
 func TestConfirmRejectsSessionMismatch(t *testing.T) {

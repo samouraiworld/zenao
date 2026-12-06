@@ -396,11 +396,26 @@ func (g *gormZenaoDB) UpdateOrderTicketIssue(orderID string, status zeni.TicketI
 		"ticket_issue_error":  errMsg,
 	}
 
-	res := g.db.Model(&Order{}).Where("id = ?", orderID).Updates(updates)
+	query := g.db.Model(&Order{}).Where("id = ?", orderID)
+	if status == zeni.TicketIssueStatusFailed {
+		query = query.Where("COALESCE(ticket_issue_status, '') != ?", zeni.TicketIssueStatusIssued)
+	}
+	res := query.Updates(updates)
 	if res.Error != nil {
 		return res.Error
 	}
 	if res.RowsAffected == 0 {
+		if status == zeni.TicketIssueStatusFailed {
+			var issuedCount int64
+			if err := g.db.Model(&Order{}).
+				Where("id = ? AND ticket_issue_status = ?", orderID, zeni.TicketIssueStatusIssued).
+				Count(&issuedCount).Error; err != nil {
+				return err
+			}
+			if issuedCount > 0 {
+				return nil
+			}
+		}
 		return gorm.ErrRecordNotFound
 	}
 	return nil

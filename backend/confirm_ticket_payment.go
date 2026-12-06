@@ -375,6 +375,21 @@ func issueOrderTickets(tx zeni.DB, order *zeni.Order, attendees []*zeni.OrderAtt
 	if len(newTickets) == 0 {
 		return nil
 	}
+	nowUnix := time.Now().Unix()
+	if err := tx.DeleteExpiredTicketHolds(order.EventID, nowUnix); err != nil {
+		return err
+	}
+	userIDs := make([]string, len(newTickets))
+	for i, ticket := range newTickets {
+		userIDs[i] = ticket.UserID
+	}
+	hasOtherHolds, err := tx.EventHasActiveHoldsForUsers(order.EventID, userIDs, nowUnix)
+	if err != nil {
+		return err
+	}
+	if hasOtherHolds {
+		return errors.New("attendee already has an active checkout reservation for this event")
+	}
 	event, err := tx.GetEvent(order.EventID)
 	if err != nil {
 		return err
@@ -386,7 +401,7 @@ func issueOrderTickets(tx zeni.DB, order *zeni.Order, attendees []*zeni.OrderAtt
 	if err != nil {
 		return err
 	}
-	if err := ensureTicketCapacity(tx, event, mapPriceGroups(groups), quantities, time.Now().Unix()); err != nil {
+	if err := ensureTicketCapacity(tx, event, mapPriceGroups(groups), quantities, nowUnix); err != nil {
 		return err
 	}
 	return tx.CreateSoldTickets(newTickets)
