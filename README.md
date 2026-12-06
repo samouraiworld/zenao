@@ -174,11 +174,13 @@ The backend reads these from the environment (prefixed with `ZENAO_`), not from 
 ```bash
 # Optional overrides (backend has sensible defaults):
 ZENAO_CLERK_SECRET_KEY=sk_test_...                    # Default: sk_test_...
+ZENAO_CLERK_AUTHORIZED_PARTIES=                       # Default: empty (comma-separated allowed 'azp' origins; set in production)
 ZENAO_DB=dev.db                                       # Default: dev.db
 ZENAO_ALLOWED_ORIGINS=*                               # Default: * (all origins)
 ZENAO_MAIL_SENDER=contact@mail.zenao.io               # Default: contact@mail.zenao.io
 ZENAO_RESEND_SECRET_KEY=                              # Default: empty (emails disabled)
 ZENAO_STRIPE_SECRET_KEY=sk_test_...                   # Default: empty (stripe disabled)
+ZENAO_STRIPE_WEBHOOK_SECRET=                          # Default: empty (signing secret for POST /webhooks/stripe)
 ZENAO_PAID_EVENTS_ENABLED=false                       # Default: false (paid events disabled)
 ZENAO_APP_BASE_URL=                                   # Default: https://zenao.io/
 DISCORD_TOKEN=                                        # Default: empty (Discord disabled)
@@ -549,7 +551,7 @@ Get test keys from [Stripe Dashboard → Developers → API keys](https://dashbo
 **3. (For payment confirmation) Start the Stripe webhook listener:**
 ```bash
 # Install the Stripe CLI: https://stripe.com/docs/stripe-cli
-stripe listen --forward-to localhost:4242/webhook/stripe
+stripe listen --forward-to localhost:4242/webhooks/stripe
 ```
 
 This forwards Stripe webhook events (e.g., `checkout.session.completed`) to your local backend for order confirmation and ticket issuance.
@@ -583,7 +585,7 @@ Use the **Configure Staging Stripe** GitHub Actions workflow to configure Stripe
 
 ### Rate Limiting
 
-The backend includes per-IP rate limiting (10 requests/second, burst of 20) on all mutation endpoints. This protects against abuse of payment, event creation, and participation endpoints.
+The backend enforces pre-auth per-IP rate limiting (10 requests/second, burst of 20) across ConnectRPC endpoints before token verification, keeping only anonymous `Health` probes exempt. This protects payment, event, authentication lookup, and database endpoints against abuse.
 
 ## Development Workflows
 
@@ -724,9 +726,11 @@ The database is created at `dev.db` in the project root after running `make migr
 | `make test` | Run Go backend unit tests |
 | `make test-e2e` | Run Cypress E2E tests in headless mode |
 | `make generate` | Regenerate protobuf code and email templates |
+| `make lint-buf` | Lint protobuf definitions with buf |
 | `make migrate-local` | Apply database migrations to local dev.db |
 | `make update-schema` | Update Atlas schema from GORM models |
 | `make lint-fix` | Run ESLint with auto-fix |
+| `make pre-push` | Run frontend type-check/lint/build, Go race tests, linter, and schema check |
 
 ## Project Structure
 
