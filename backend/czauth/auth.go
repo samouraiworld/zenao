@@ -263,6 +263,9 @@ func (c *clerkZenaoAuth) WithAuth() func(http.Handler) http.Handler {
 
 		claims, err := c.verifySessionToken(ctx, sessionToken)
 		if err != nil {
+			if errors.Is(err, errUnauthorized) {
+				return nil, authn.Errorf("unauthorized")
+			}
 			return nil, err
 		}
 

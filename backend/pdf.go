@@ -51,6 +51,9 @@ func newGenPdfTicketCmd() *commands.Command {
 		},
 		&genPdfTicketConf,
 		func(ctx context.Context, args []string) error {
+			if err := useIPFSGatewayURLFromEnv(); err != nil {
+				return err
+			}
 			return execGenPdfTicket(&genPdfTicketConf)
 		},
 	)
@@ -278,13 +281,29 @@ func ticketImageURL(imageURI string) string {
 	return imageURI + "?" + ticketImageQuery
 }
 
-const (
-	maxTicketImageSide   = 4096
-	maxTicketImagePixels = 16_000_000
-)
+const maxTicketImageSide = 4096
 
 func embedImageURL(pdf *fpdf.Fpdf, imageURI string, x, y, width, height float64) error {
-	return embedImageWithFetcher(pdf, ticketImageFetcher, imageURI, x, y, width, height)
+	img, err := ticketImage(imageURI)
+	if err != nil {
+		return err
+	}
+
+	if pdf.Err() {
+		// An earlier error is not ours to clear.
+		return fmt.Errorf("pdf already failed: %w", pdf.Error())
+	}
+	opts := fpdf.ImageOptions{ImageType: "JPG"}
+	info := pdf.RegisterImageOptionsReader(imageURI, opts, bytes.NewReader(img))
+	if pdf.Err() || info == nil {
+		err := pdf.Error()
+		// fpdf ignores every call after an error: clear it so that the caller
+		// can still draw the placeholder.
+		pdf.ClearError()
+		return fmt.Errorf("failed to register image: %v", err)
+	}
+	pdf.ImageOptions(imageURI, x, y, width, height, false, opts, 0, "")
+	return nil
 }
 
 func embedImageWithFetcher(pdf *fpdf.Fpdf, fetcher *imageFetcher, imageURI string, x, y, width, height float64) error {
@@ -341,10 +360,26 @@ func embedImageBytes(pdf *fpdf.Fpdf, data []byte, x, y, width, height float64) e
 		return fmt.Errorf("failed to write image data: %w", err)
 	}
 
-	pdf.ImageOptions(imgFile.Name(), x, y, width, height, false, fpdf.ImageOptions{
-		ReadDpi:               true,
-		AllowNegativePosition: false,
-	}, 0, "")
+	opts := fpdf.ImageOptions{
+		ReadDpi: true,
+		// The cropped image may start left of the page edge; the clip hides it.
+		AllowNegativePosition: true,
+	}
+	info := pdf.RegisterImageOptions(imgFile.Name(), opts)
+	if pdf.Err() {
+		return fmt.Errorf("failed to register image: %w", pdf.Error())
+	}
+	if info == nil || info.Width() <= 0 || info.Height() <= 0 {
+		return fmt.Errorf("failed to register image: invalid size")
+	}
 
+	drawW := info.Width()
+	drawH := info.Height()
+	scale := max(width/drawW, height/drawH)
+	drawW *= scale
+	drawH *= scale
+	pdf.ClipRect(x, y, width, height, false)
+	pdf.ImageOptions(imgFile.Name(), x+(width-drawW)/2, y+(height-drawH)/2, drawW, drawH, false, opts, 0, "")
+	pdf.ClipEnd()
 	return nil
 }

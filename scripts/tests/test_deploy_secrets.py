@@ -97,9 +97,9 @@ class DeploymentSecretsTest(unittest.TestCase):
         return result
 
     def test_actual_remote_upgrades_keep_value_data_and_deploy_order(self):
-        for file, name, compose in [
-            ("deploy-prod.yml", "Upgrade backend", "prod.backend.docker-compose.yml"),
-            ("deploy-staging.yml", "Upgrade services", "staging.docker-compose.yml"),
+        for file, name, compose, gateway in [
+            ("deploy-prod.yml", "Upgrade backend", "prod.backend.docker-compose.yml", "https://ipfs.zenao.io"),
+            ("deploy-staging.yml", "Upgrade services", "staging.docker-compose.yml", "https://ipfs.staging.zenao.io"),
         ]:
             with self.subTest(file=file):
                 target = self.repo / "backend.env"
@@ -112,7 +112,10 @@ class DeploymentSecretsTest(unittest.TestCase):
                 script = transferred_script(block, literal(block, "script", 10), {"STRIPE_SECRET_KEY": SECRET})
                 result = self.execute(script)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(target.read_text(), f"UNRELATED=retained\nZENAO_STRIPE_SECRET_KEY={SECRET}\nZENAO_PAID_EVENTS_ENABLED=true\n")
+                self.assertEqual(
+                    target.read_text(),
+                    f"UNRELATED=retained\nZENAO_STRIPE_SECRET_KEY={SECRET}\nZENAO_PAID_EVENTS_ENABLED=true\nZENAO_IPFS_GATEWAY_URL={gateway}\n",
+                )
                 self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o640)
                 commands = self.log.read_text()
                 self.assertNotIn(SECRET, commands)
@@ -120,6 +123,7 @@ class DeploymentSecretsTest(unittest.TestCase):
                     f"docker compose -f {compose} up -d --wait otel-collector jaeger",
                     f"git restore {compose}",
                     f"docker compose -f {compose} up -d --build backend",
+                    f"docker compose -f {compose} up -d --wait ipfs",
                 ]
                 self.assertEqual([line.split("/bin/")[1] for line in commands.splitlines()], expected)
 

@@ -154,9 +154,21 @@ jobs:
               sed -i 's|^ZENAO_PAID_EVENTS_ENABLED=.*|ZENAO_PAID_EVENTS_ENABLED=true|' backend.env || \
               echo 'ZENAO_PAID_EVENTS_ENABLED=true' >> backend.env
 
+            # Public IPFS gateway for the links in mails and ticket PDFs. Set
+            # only when missing or empty (the backend ignores an empty value):
+            # moving back to Pinata sets another value here.
+            grep -q '^ZENAO_IPFS_GATEWAY_URL=[^[:space:]]' backend.env 2>/dev/null || {
+              sed -i '/^ZENAO_IPFS_GATEWAY_URL=/d' backend.env 2>/dev/null || true
+              echo 'ZENAO_IPFS_GATEWAY_URL=https://ipfs.staging.zenao.io' >> backend.env
+            }
+
             docker compose -f staging.docker-compose.yml up -d --wait otel-collector jaeger
             git restore staging.docker-compose.yml
             docker compose -f staging.docker-compose.yml up -d --build backend
+
+            # IPFS node for file uploads, started after the backend leaves
+            # maintenance mode: if it fails, only uploads are affected.
+            docker compose -f staging.docker-compose.yml up -d --wait ipfs
 
       - name: Rollback maintenance on deployment failure
         if: ${{ (failure() || cancelled()) && steps.maintenance.outcome != 'skipped' && steps.migrate.outcome != 'success' }}
@@ -194,5 +206,8 @@ jobs:
               docker compose -f staging.docker-compose.yml up -d --no-build backend
             else
               docker compose -f staging.docker-compose.yml up -d --build backend
+            fi
+            if [ ! -s "${RUN_STATE_PREFIX}.prev-maintenance" ] && docker compose -f staging.docker-compose.yml config --services | grep -qx ipfs; then
+              docker compose -f staging.docker-compose.yml up -d --wait ipfs
             fi
             rm -f "${RUN_STATE_PREFIX}.prev-sha" "${RUN_STATE_PREFIX}.prev-image" "${RUN_STATE_PREFIX}.prev-maintenance"
