@@ -4,8 +4,11 @@ import (
 	"context"
 	_ "embed"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"html/template"
+	"net"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -28,6 +31,9 @@ func newMailCmd() *commands.Command {
 		},
 		commands.NewEmptyConfig(),
 		func(ctx context.Context, args []string) error {
+			if err := useIPFSGatewayURLFromEnv(); err != nil {
+				return err
+			}
 			return execMail()
 		},
 	)
@@ -110,8 +116,63 @@ func web2URL(uri string) string {
 		return uri
 	}
 	withoutScheme := strings.TrimPrefix(uri, "ipfs://")
-	res := fmt.Sprintf(`https://%s/ipfs/%s`, gatewayDomain, withoutScheme)
+	res := fmt.Sprintf(`%s/ipfs/%s`, ipfsGatewayURL, withoutScheme)
 	return res
 }
 
-const gatewayDomain = `pinata.zenao.io`
+// defaultIPFSGatewayURL is the gateway of the local kubo node started by
+// dev.docker-compose.yml. Production and staging set ZENAO_IPFS_GATEWAY_URL in
+// backend.env.
+const defaultIPFSGatewayURL = "http://127.0.0.1:8080"
+
+// ipfsGatewayURL is the public IPFS gateway used to render ipfs:// URIs in
+// mails and PDFs. The start command sets it from its configuration.
+var ipfsGatewayURL = defaultIPFSGatewayURL
+
+// useIPFSGatewayURLFromEnv applies ZENAO_IPFS_GATEWAY_URL in the commands that
+// render ipfs:// URIs without the configuration of the start command.
+func useIPFSGatewayURLFromEnv() error {
+	if val := os.Getenv("ZENAO_IPFS_GATEWAY_URL"); val != "" {
+		return setIPFSGatewayURL(val)
+	}
+	return nil
+}
+
+func setIPFSGatewayURL(rawURL string) error {
+	trimmed := strings.TrimSuffix(strings.TrimSpace(rawURL), "/")
+	if strings.ContainsAny(trimmed, "?#") {
+		return errors.New("invalid IPFS gateway URL: query and fragment are not allowed")
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return errors.New("invalid IPFS gateway URL: malformed URL")
+	}
+	if u.User != nil {
+		return errors.New("invalid IPFS gateway URL: userinfo is not allowed")
+	}
+	if u.Path != "" {
+		return errors.New("invalid IPFS gateway URL: path is not allowed")
+	}
+	policy, err := newImageFetchPolicy(trimmed)
+	if err != nil {
+		return errors.New("invalid IPFS gateway URL: scheme must be http or https with an ASCII host")
+	}
+	ipfsGatewayURL = trimmed
+	ticketImageFetcher = newImageFetcher(policy)
+	return nil
+}
+
+// isPublicHTTPSURL reports whether rawURL is an https URL that mail
+// recipients can reach: a dotted host name or a public IP address, not
+// localhost, a Docker service name or a private address.
+func isPublicHTTPSURL(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme != "https" {
+		return false
+	}
+	host := u.Hostname()
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsGlobalUnicast() && !ip.IsPrivate()
+	}
+	return strings.Contains(host, ".") && !strings.HasSuffix(host, ".localhost")
+}

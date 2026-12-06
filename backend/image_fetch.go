@@ -63,10 +63,11 @@ func isSupportedImageContentType(contentType string) bool {
 
 // ticketImageFetcher fetches the event image embedded in ticket PDFs. The
 // trusted gateway is the one web2URL renders ipfs:// URIs with.
-var ticketImageFetcher = newImageFetcher(mustNewImageFetchPolicy("https://" + gatewayDomain))
+var ticketImageFetcher = newImageFetcher(mustNewImageFetchPolicy(defaultIPFSGatewayURL))
 
 // imageFetchPolicy decides which URLs and addresses an imageFetcher reaches.
 type imageFetchPolicy struct {
+	gatewayURL string
 	// gatewayScheme and gatewayHost (lower-case host:port) identify the IPFS
 	// gateway. It is trusted for /ipfs/ paths only, whatever address it
 	// resolves to: it can run on a private network. gatewayHostname is the
@@ -93,6 +94,7 @@ func newImageFetchPolicy(gatewayURL string) (imageFetchPolicy, error) {
 		return imageFetchPolicy{}, fmt.Errorf("gateway URL host must be non-empty ASCII: %q", gatewayURL)
 	}
 	return imageFetchPolicy{
+		gatewayURL:      strings.TrimSuffix(gatewayURL, "/"),
 		gatewayScheme:   u.Scheme,
 		gatewayHost:     canonicalHostPort(u),
 		gatewayHostname: strings.ToLower(u.Hostname()),

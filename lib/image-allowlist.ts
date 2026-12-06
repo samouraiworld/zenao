@@ -5,7 +5,8 @@ const STATIC_ALLOWED_HOSTNAMES = new Set([
 ]);
 
 export function getGatewayHostname(
-  gatewayValue = process.env.NEXT_PUBLIC_GATEWAY_URL,
+  gatewayValue = process.env.NEXT_PUBLIC_IPFS_GATEWAY_URL ||
+    process.env.NEXT_PUBLIC_GATEWAY_URL,
 ): string | null {
   const trimmed = gatewayValue?.trim();
   if (!trimmed) {

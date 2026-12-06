@@ -45,7 +45,7 @@ func main() {
 		newGenticketCmd(),
 		newGenPdfTicketCmd(),
 		newConvertEvtToComCmd(),
-		newPinIPFSCIDsCmd(),
+		newCopyIPFSFilesCmd(),
 		newHealthcheckCmd(),
 	)
 
@@ -66,6 +66,11 @@ type config struct {
 	stripeWebhookSecret string
 	stripeSecretKey     string
 	paidEventsEnabled   bool
+	fileStore           string
+	ipfsAPIURL          string
+	ipfsGatewayURL      string
+	pinataJWT           string
+	pinataGroup         string
 }
 
 func (conf *config) RegisterFlags(flset *flag.FlagSet) {
@@ -82,6 +87,11 @@ func (conf *config) RegisterFlags(flset *flag.FlagSet) {
 	flset.StringVar(&conf.stripeSecretKey, "stripe-secret-key", "", "Stripe secret key")
 	flset.StringVar(&conf.stripeWebhookSecret, "stripe-webhook-secret", "", "Stripe webhook signing secret")
 	flset.BoolVar(&conf.paidEventsEnabled, "paid-events", false, "Enable paid events feature")
+	flset.StringVar(&conf.fileStore, "file-store", fileStoreKubo, "Where uploaded files are stored: kubo or pinata")
+	flset.StringVar(&conf.ipfsAPIURL, "ipfs-api-url", defaultIPFSAPIURL, "kubo RPC API URL, never exposed publicly (file-store kubo)")
+	flset.StringVar(&conf.ipfsGatewayURL, "ipfs-gateway-url", defaultIPFSGatewayURL, "Public IPFS gateway URL used to render ipfs:// URIs")
+	flset.StringVar(&conf.pinataJWT, "pinata-jwt", "", "Pinata API JWT (file-store pinata)")
+	flset.StringVar(&conf.pinataGroup, "pinata-group", "", "Optional Pinata group ID (file-store pinata)")
 }
 
 var conf config
@@ -112,6 +122,11 @@ func injectStartEnv() {
 		"DISCORD_TOKEN":                  &conf.discordtoken,
 		"ZENAO_STRIPE_WEBHOOK_SECRET":    &conf.stripeWebhookSecret,
 		"ZENAO_STRIPE_SECRET_KEY":        &conf.stripeSecretKey,
+		"ZENAO_FILE_STORE":               &conf.fileStore,
+		"ZENAO_IPFS_API_URL":             &conf.ipfsAPIURL,
+		"ZENAO_IPFS_GATEWAY_URL":         &conf.ipfsGatewayURL,
+		"ZENAO_PINATA_JWT":               &conf.pinataJWT,
+		"ZENAO_PINATA_GROUP":             &conf.pinataGroup,
 	}
 
 	for key, ps := range mappings {
@@ -203,8 +218,27 @@ func execStart(ctx context.Context) (retErr error) {
 			NewMaintenanceInterceptor(conf.maintenance),
 		),
 	)
-	mux.HandleFunc("POST /webhooks/stripe", zenao.handleStripeWebhook)
-	mux.Handle(path, middlewares(handler,
+	mux.Handle("POST /webhooks/stripe", http.MaxBytesHandler(http.HandlerFunc(zenao.handleStripeWebhook), maxRequestBodyBytes))
+	mux.Handle(path, http.MaxBytesHandler(middlewares(handler,
+		withTracing(),
+		withConnectCORS(allowedOrigins...),
+		auth.WithAuth(),
+	), maxRequestBodyBytes))
+
+	if err := setIPFSGatewayURL(conf.ipfsGatewayURL); err != nil {
+		return err
+	}
+	if mailClient != nil && !isPublicHTTPSURL(ipfsGatewayURL) {
+		logger.Warn("mails are enabled but the IPFS gateway URL is not a public https URL: mail and ticket images will not load; set ZENAO_IPFS_GATEWAY_URL",
+			zap.String("ipfs-gateway-url", ipfsGatewayURL))
+	}
+
+	fileStore, err := newFileStore(conf.fileStore, conf.ipfsAPIURL, conf.pinataJWT, conf.pinataGroup)
+	if err != nil {
+		return err
+	}
+	logger.Info("file store initialized", zap.String("kind", conf.fileStore))
+	mux.Handle(uploadFilePath, middlewares(newUploadFileHandler(logger, auth, fileStore, conf.maintenance),
 		withTracing(),
 		withConnectCORS(allowedOrigins...),
 		auth.WithAuth(),
@@ -227,8 +261,10 @@ func newHTTPServer(addr string, handler http.Handler) *http.Server {
 
 	return &http.Server{
 		Addr: addr,
-		// Cap request body sizes before HTTP parsing/buffering.
-		Handler:           http.MaxBytesHandler(handler, maxRequestBodyBytes),
+		// Cap request body sizes before HTTP parsing/buffering; /files enforces
+		// its own multipart cap within maxUploadRequestSize, while RPC/webhook
+		// handlers remain capped at maxRequestBodyBytes.
+		Handler:           http.MaxBytesHandler(handler, maxUploadRequestSize),
 		Protocols:         protocols,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,

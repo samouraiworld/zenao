@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -432,4 +434,25 @@ func TestVerifySessionTokenConcurrent(t *testing.T) {
 	wg.Wait()
 	require.Zero(t, failures.Load())
 	require.Equal(t, int32(1), f.fetches.Load())
+}
+
+func TestWithAuthInvalidTokenReturns401(t *testing.T) {
+	key := newTestKey(t, "kid-A")
+	f := &fakeJWKS{}
+	f.set(key.jwk)
+	a := newTestAuth(f)
+
+	called := false
+	handler := a.WithAuth()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req := httptest.NewRequest(http.MethodPost, "/files", nil)
+	req.Header.Set("Authorization", "Bearer not-a-jwt")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	require.False(t, called)
+	require.Equal(t, http.StatusUnauthorized, rec.Code)
 }
