@@ -12,7 +12,7 @@ import (
 )
 
 func (s *ZenaoServer) handleStripeWebhook(w http.ResponseWriter, r *http.Request) {
-	if strings.TrimSpace(s.StripeWebhookSecret) == "" {
+	if s.Maintenance || strings.TrimSpace(s.StripeWebhookSecret) == "" {
 		http.Error(w, "webhook unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -21,7 +21,12 @@ func (s *ZenaoServer) handleStripeWebhook(w http.ResponseWriter, r *http.Request
 		http.Error(w, "invalid webhook payload", http.StatusBadRequest)
 		return
 	}
-	event, err := webhook.ConstructEvent(payload, r.Header.Get("Stripe-Signature"), s.StripeWebhookSecret)
+	event, err := webhook.ConstructEventWithOptions(
+		payload,
+		r.Header.Get("Stripe-Signature"),
+		s.StripeWebhookSecret,
+		webhook.ConstructEventOptions{IgnoreAPIVersionMismatch: true},
+	)
 	if err != nil {
 		http.Error(w, "invalid webhook", http.StatusBadRequest)
 		return
@@ -29,8 +34,13 @@ func (s *ZenaoServer) handleStripeWebhook(w http.ResponseWriter, r *http.Request
 	switch event.Type {
 	case stripe.EventTypeCheckoutSessionCompleted, stripe.EventTypeCheckoutSessionAsyncPaymentSucceeded:
 		var session stripe.CheckoutSession
-		if event.Data == nil || json.Unmarshal(event.Data.Raw, &session) != nil || session.ID == "" || session.Metadata["order_id"] == "" {
+		if event.Data == nil || json.Unmarshal(event.Data.Raw, &session) != nil || session.ID == "" {
 			http.Error(w, "invalid checkout session", http.StatusBadRequest)
+			return
+		}
+		if session.Metadata["order_id"] == "" {
+			// Connected accounts are Standard and may run checkout sessions unrelated to Zenao.
+			w.WriteHeader(http.StatusOK)
 			return
 		}
 		// Retrieve the session under the order's persisted connected account.

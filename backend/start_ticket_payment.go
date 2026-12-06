@@ -251,6 +251,8 @@ func failOrderAndReleaseHolds(ctx context.Context, db zeni.DB, orderID string) e
 	})
 }
 
+const maxCheckoutLineItems = 20
+
 func validateStartTicketPaymentRequest(
 	s *ZenaoServer,
 	req *connect.Request[zenaov1.StartTicketPaymentRequest],
@@ -263,6 +265,9 @@ func validateStartTicketPaymentRequest(
 	}
 	if len(req.Msg.LineItems) == 0 {
 		return errors.New("line items are required")
+	}
+	if len(req.Msg.LineItems) > maxCheckoutLineItems {
+		return fmt.Errorf("cannot exceed %d line items", maxCheckoutLineItems)
 	}
 	if err := validatePasswordLength(req.Msg.Password); err != nil {
 		return err

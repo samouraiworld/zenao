@@ -121,9 +121,11 @@ func (s *ZenaoServer) confirmAndIssueOrder(ctx context.Context, orderID, request
 		return nil, issueErr
 	}
 	if confirmed {
-		if err := s.sendPurchaseConfirmationEmail(ctx, order); err != nil {
+		purchaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		if err := s.sendPurchaseConfirmationEmail(purchaseCtx, order); err != nil {
 			s.Logger.Error("send-purchase-confirmation-email", zap.Error(err), zap.String("order-id", order.ID))
 		}
+		cancel()
 	}
 	if issued && s.MailClient != nil {
 		emailCtx := context.WithoutCancel(ctx)

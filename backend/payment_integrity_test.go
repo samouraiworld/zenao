@@ -269,4 +269,34 @@ func TestCheckoutFeatureAndVerificationGates(t *testing.T) {
 	require.NoError(t, err)
 	_, err = server.StartTicketPayment(context.Background(), req)
 	require.ErrorContains(t, err, "payment account is not verified")
+
+	tooMany := make([]*zenaov1.StartTicketPaymentLineItem, maxCheckoutLineItems+1)
+	for i := range tooMany {
+		tooMany[i] = &zenaov1.StartTicketPaymentLineItem{PriceId: price.ID, AttendeeEmail: "buyer@example.com"}
+	}
+	_, err = server.StartTicketPayment(context.Background(), connect.NewRequest(&zenaov1.StartTicketPaymentRequest{
+		EventId: eventID, LineItems: tooMany, SuccessPath: "/ok", CancelPath: "/cancel",
+	}))
+	require.ErrorContains(t, err, "cannot exceed")
+}
+
+func TestStripeWebhookMaintenanceAPIVersionAndNonOrderNoop(t *testing.T) {
+	const secret = "whsec_fixture"
+	server := &ZenaoServer{Logger: zap.NewNop(), StripeWebhookSecret: secret, Maintenance: true}
+	otherPayload, err := json.Marshal(map[string]any{
+		"id": "evt_other", "object": "event", "type": "checkout.session.completed", "api_version": "2020-08-27",
+		"data": map[string]any{"object": map[string]any{"id": "cs_external", "metadata": map[string]string{}}},
+	})
+	require.NoError(t, err)
+	header := webhook.GenerateTestSignedPayload(&webhook.UnsignedPayload{Payload: otherPayload, Secret: secret}).Header
+	post := func() int {
+		req := httptest.NewRequest(http.MethodPost, "/webhooks/stripe", bytes.NewReader(otherPayload))
+		req.Header.Set("Stripe-Signature", header)
+		res := httptest.NewRecorder()
+		server.handleStripeWebhook(res, req)
+		return res.Code
+	}
+	require.Equal(t, http.StatusServiceUnavailable, post())
+	server.Maintenance = false
+	require.Equal(t, http.StatusOK, post())
 }
