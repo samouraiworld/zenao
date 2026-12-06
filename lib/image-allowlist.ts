@@ -29,7 +29,19 @@ export function isAllowedOptimizedImageSrc(src: string): boolean {
     return false;
   }
   if (src.startsWith("/")) {
-    return !src.startsWith("//") && !src.includes("\\");
+    if (
+      src.startsWith("//") ||
+      src.includes("\\") ||
+      /[\x00-\x1f\x7f]/.test(src)
+    ) {
+      return false;
+    }
+    try {
+      const resolved = new URL(src, "https://allowlist.invalid");
+      return resolved.origin === "https://allowlist.invalid";
+    } catch {
+      return false;
+    }
   }
 
   try {

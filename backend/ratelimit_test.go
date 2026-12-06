@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -51,7 +52,7 @@ func callRateLimitedMiddleware(t *testing.T, mw func(http.Handler) http.Handler,
 func TestRateLimitMiddlewareHealthExempt(t *testing.T) {
 	limiter := NewRateLimiter(0.01, 1, time.Minute)
 	t.Cleanup(limiter.Close)
-	mw := withConnectRateLimit(limiter, nil)
+	mw := withConnectRateLimit(limiter, nil, clientIPHeaderXFF)
 
 	for i := 0; i < 5; i++ {
 		if code := callRateLimitedMiddleware(t, mw, "/zenao.v1.ZenaoService/Health", "203.0.113.10:1234", "", nil); code != http.StatusOK {
@@ -86,7 +87,7 @@ func TestRateLimitMiddlewareAllRPCsEnforced(t *testing.T) {
 		t.Run(proc, func(t *testing.T) {
 			limiter := NewRateLimiter(0.01, 2, time.Minute)
 			t.Cleanup(limiter.Close)
-			mw := withConnectRateLimit(limiter, nil)
+			mw := withConnectRateLimit(limiter, nil, clientIPHeaderXFF)
 
 			for i := 0; i < 2; i++ {
 				if code := callRateLimitedMiddleware(t, mw, proc, "198.51.100.20:5555", "", nil); code != http.StatusOK {
@@ -103,7 +104,7 @@ func TestRateLimitMiddlewareAllRPCsEnforced(t *testing.T) {
 func TestRateLimitMiddlewareShortCircuitsBeforeAuth(t *testing.T) {
 	limiter := NewRateLimiter(0.01, 2, time.Minute)
 	t.Cleanup(limiter.Close)
-	mw := withConnectRateLimit(limiter, nil)
+	mw := withConnectRateLimit(limiter, nil, clientIPHeaderXFF)
 
 	authCalls := 0
 	for i := 0; i < 2; i++ {
@@ -123,18 +124,18 @@ func TestRateLimitMiddlewareShortCircuitsBeforeAuth(t *testing.T) {
 }
 
 func TestRateLimitMiddlewareNilLimiterFailsClosed(t *testing.T) {
-	failClosed := withConnectRateLimit(nil, nil)
+	failClosed := withConnectRateLimit(nil, nil, clientIPHeaderXFF)
 	if code := callRateLimitedMiddleware(t, failClosed, "/zenao.v1.ZenaoService/Participate", "198.51.100.41:7777", "", nil); code != http.StatusTooManyRequests {
 		t.Fatalf("expected 429 when limiter is nil, got %d", code)
 	}
 }
 
-func TestParseTrustedProxies(t *testing.T) {
+func TestParseTrustedProxiesAndHeaderConfig(t *testing.T) {
 	if prefixes, err := parseTrustedProxies("   "); err != nil || prefixes != nil {
 		t.Fatalf("expected nil, nil for empty config, got (%v, %v)", prefixes, err)
 	}
 
-	prefixes, err := parseTrustedProxies("127.0.0.1/32, ::1, 172.16.0.0/12")
+	prefixes, err := parseTrustedProxies("127.0.0.1/32, ::1, 172.18.0.1")
 	if err != nil {
 		t.Fatalf("unexpected parse error: %v", err)
 	}
@@ -147,10 +148,20 @@ func TestParseTrustedProxies(t *testing.T) {
 			t.Fatalf("expected error for invalid trusted proxy %q", invalid)
 		}
 	}
+
+	if h, err := validateClientIPHeader(""); err != nil || h != clientIPHeaderXFF {
+		t.Fatalf("empty clientIPHeader expected %s, got (%s, %v)", clientIPHeaderXFF, h, err)
+	}
+	if h, err := validateClientIPHeader(" X-Real-IP "); err != nil || h != clientIPHeaderRealIP {
+		t.Fatalf("expected %s, got (%s, %v)", clientIPHeaderRealIP, h, err)
+	}
+	if _, err := validateClientIPHeader("forwarded"); err == nil {
+		t.Fatal("expected error for unsupported client IP header")
+	}
 }
 
 func TestRateLimitMiddlewareTrustedProxyClientIP(t *testing.T) {
-	trusted, err := parseTrustedProxies("127.0.0.1/32, 172.16.0.0/12")
+	trusted, err := parseTrustedProxies("127.0.0.1/32, 172.18.0.0/24")
 	if err != nil {
 		t.Fatalf("parseTrustedProxies failed: %v", err)
 	}
@@ -158,7 +169,7 @@ func TestRateLimitMiddlewareTrustedProxyClientIP(t *testing.T) {
 	t.Run("untrusted peer ignores spoofed forwarded headers", func(t *testing.T) {
 		limiter := NewRateLimiter(0.01, 1, time.Minute)
 		t.Cleanup(limiter.Close)
-		mw := withConnectRateLimit(limiter, trusted)
+		mw := withConnectRateLimit(limiter, trusted, clientIPHeaderXFF)
 
 		if code := callRateLimitedMiddleware(t, mw, "/zenao.v1.ZenaoService/GetEvent", "198.51.100.10:1234", "", nil, [2]string{"X-Forwarded-For", "203.0.113.1"}); code != http.StatusOK {
 			t.Fatalf("first call expected 200, got %d", code)
@@ -168,43 +179,64 @@ func TestRateLimitMiddlewareTrustedProxyClientIP(t *testing.T) {
 		}
 	})
 
-	t.Run("trusted proxy picks right-most untrusted XFF hop and isolates clients", func(t *testing.T) {
+	t.Run("xff mode picks right-most untrusted hop, ignores X-Real-IP even when XFF is all trusted", func(t *testing.T) {
 		limiter := NewRateLimiter(0.01, 1, time.Minute)
 		t.Cleanup(limiter.Close)
-		mw := withConnectRateLimit(limiter, trusted)
+		mw := withConnectRateLimit(limiter, trusted, clientIPHeaderXFF)
 
-		// Attacker prepended leftmost 198.51.100.99; true client from nginx is 203.0.113.5
-		if code := callRateLimitedMiddleware(t, mw, "/zenao.v1.ZenaoService/GetEvent", "172.18.0.1:5000", "", nil, [2]string{"X-Forwarded-For", "198.51.100.99, 203.0.113.5, 172.18.0.2"}); code != http.StatusOK {
+		// True client is 203.0.113.5, attacker spoofed left-most XFF + X-Real-IP
+		if code := callRateLimitedMiddleware(t, mw, "/zenao.v1.ZenaoService/GetEvent", "172.18.0.1:5000", "", nil, [2]string{"X-Forwarded-For", "198.51.100.99, 203.0.113.5, 172.18.0.2"}, [2]string{"X-Real-IP", "198.51.100.77"}); code != http.StatusOK {
 			t.Fatalf("first client behind proxy expected 200, got %d", code)
 		}
-		// Same true client changing only spoofed left-most IP must still share 203.0.113.5 bucket -> 429
-		if code := callRateLimitedMiddleware(t, mw, "/zenao.v1.ZenaoService/GetEvent", "172.18.0.1:5001", "", nil, [2]string{"X-Forwarded-For", "198.51.100.88, 203.0.113.5"}); code != http.StatusTooManyRequests {
-			t.Fatalf("same right-most client bypassed limiter via left-most spoof: expected 429, got %d", code)
+		if code := callRateLimitedMiddleware(t, mw, "/zenao.v1.ZenaoService/GetEvent", "172.18.0.1:5001", "", nil, [2]string{"X-Forwarded-For", "198.51.100.88, 203.0.113.5"}, [2]string{"X-Real-IP", "198.51.100.78"}); code != http.StatusTooManyRequests {
+			t.Fatalf("same right-most client bypassed limiter: expected 429, got %d", code)
 		}
-		// Different true client 203.0.113.6 behind same proxy peer must get its own bucket -> 200
+		// Distinct client gets its own bucket
 		if code := callRateLimitedMiddleware(t, mw, "/zenao.v1.ZenaoService/GetEvent", "172.18.0.1:5002", "", nil, [2]string{"X-Forwarded-For", "203.0.113.6"}); code != http.StatusOK {
 			t.Fatalf("second distinct client behind proxy should not be throttled: expected 200, got %d", code)
 		}
+
+		// Present XFF with only trusted hops returns peer bucket (never falls through to spoofed X-Real-IP)
+		if code := callRateLimitedMiddleware(t, mw, "/zenao.v1.ZenaoService/GetEvent", "172.18.0.1:5003", "", nil, [2]string{"X-Forwarded-For", "172.18.0.2"}, [2]string{"X-Real-IP", "203.0.113.200"}); code != http.StatusOK {
+			t.Fatalf("first trusted-only XFF expected 200 on peer bucket, got %d", code)
+		}
+		if code := callRateLimitedMiddleware(t, mw, "/zenao.v1.ZenaoService/GetEvent", "172.18.0.1:5004", "", nil, [2]string{"X-Forwarded-For", "172.18.0.2"}, [2]string{"X-Real-IP", "203.0.113.201"}); code != http.StatusTooManyRequests {
+			t.Fatalf("trusted-only XFF fell through to X-Real-IP spoof: expected 429, got %d", code)
+		}
 	})
 
-	t.Run("trusted proxy falls back to X-Real-IP and fails closed on malformed XFF", func(t *testing.T) {
+	t.Run("x-real-ip mode ignores spoofed X-Forwarded-For", func(t *testing.T) {
 		limiter := NewRateLimiter(0.01, 1, time.Minute)
 		t.Cleanup(limiter.Close)
-		mw := withConnectRateLimit(limiter, trusted)
+		mw := withConnectRateLimit(limiter, trusted, clientIPHeaderRealIP)
 
-		if code := callRateLimitedMiddleware(t, mw, "/zenao.v1.ZenaoService/GetEvent", "172.18.0.1:6000", "", nil, [2]string{"X-Real-IP", "203.0.113.20"}); code != http.StatusOK {
+		if code := callRateLimitedMiddleware(t, mw, "/zenao.v1.ZenaoService/GetEvent", "172.18.0.1:6000", "", nil, [2]string{"X-Real-IP", "203.0.113.20"}, [2]string{"X-Forwarded-For", "198.51.100.1"}); code != http.StatusOK {
 			t.Fatalf("first X-Real-IP call expected 200, got %d", code)
 		}
-		if code := callRateLimitedMiddleware(t, mw, "/zenao.v1.ZenaoService/GetEvent", "172.18.0.1:6001", "", nil, [2]string{"X-Real-IP", "203.0.113.20"}); code != http.StatusTooManyRequests {
-			t.Fatalf("second X-Real-IP call expected 429, got %d", code)
+		if code := callRateLimitedMiddleware(t, mw, "/zenao.v1.ZenaoService/GetEvent", "172.18.0.1:6001", "", nil, [2]string{"X-Real-IP", "203.0.113.20"}, [2]string{"X-Forwarded-For", "198.51.100.2"}); code != http.StatusTooManyRequests {
+			t.Fatalf("second X-Real-IP call expected 429 despite varying XFF, got %d", code)
+		}
+	})
+
+	t.Run("ipv6 clients bucket by /64 prefix and entry map stays capped", func(t *testing.T) {
+		limiter := NewRateLimiter(0.01, 1, time.Minute)
+		t.Cleanup(limiter.Close)
+		mw := withConnectRateLimit(limiter, trusted, clientIPHeaderRealIP)
+
+		if code := callRateLimitedMiddleware(t, mw, "/zenao.v1.ZenaoService/GetEvent", "172.18.0.1:6010", "", nil, [2]string{"X-Real-IP", "2001:db8:abcd:0012::1"}); code != http.StatusOK {
+			t.Fatalf("first ipv6 /64 call expected 200, got %d", code)
+		}
+		if code := callRateLimitedMiddleware(t, mw, "/zenao.v1.ZenaoService/GetEvent", "172.18.0.1:6011", "", nil, [2]string{"X-Real-IP", "2001:db8:abcd:0012::dead:beef"}); code != http.StatusTooManyRequests {
+			t.Fatalf("same ipv6 /64 should share bucket: expected 429, got %d", code)
 		}
 
-		// Malformed right-most XFF falls back safely to socket peer IP (172.18.0.1)
-		if code := callRateLimitedMiddleware(t, mw, "/zenao.v1.ZenaoService/GetEvent", "172.18.0.1:6002", "", nil, [2]string{"X-Forwarded-For", "203.0.113.21, invalid-ip"}); code != http.StatusOK {
-			t.Fatalf("first malformed XFF fallback expected 200 on peer bucket, got %d", code)
+		capped := NewRateLimiter(1, 1, time.Minute)
+		t.Cleanup(capped.Close)
+		for i := 0; i < maxRateLimitEntries+25; i++ {
+			capped.getLimiter(fmt.Sprintf("k-%d", i))
 		}
-		if code := callRateLimitedMiddleware(t, mw, "/zenao.v1.ZenaoService/GetEvent", "172.18.0.1:6003", "", nil, [2]string{"X-Forwarded-For", "203.0.113.22, invalid-ip"}); code != http.StatusTooManyRequests {
-			t.Fatalf("second malformed XFF fallback expected 429 on shared peer bucket, got %d", code)
+		if len(capped.entries) > maxRateLimitEntries {
+			t.Fatalf("rate limiter map grew to %d (> cap %d)", len(capped.entries), maxRateLimitEntries)
 		}
 	})
 }
@@ -212,7 +244,7 @@ func TestRateLimitMiddlewareTrustedProxyClientIP(t *testing.T) {
 func TestHTTPRateLimitShortCircuitsBeforeAuth(t *testing.T) {
 	limiter := NewRateLimiter(0.01, 1, time.Minute)
 	t.Cleanup(limiter.Close)
-	trusted, _ := parseTrustedProxies("172.16.0.0/12")
+	trusted, _ := parseTrustedProxies("172.18.0.0/24")
 
 	authCalls := 0
 	authSim := func(next http.Handler) http.Handler {
@@ -225,12 +257,13 @@ func TestHTTPRateLimitShortCircuitsBeforeAuth(t *testing.T) {
 	}
 	handler := middlewares(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-	}), withHTTPRateLimit(limiter, trusted), authSim)
+	}), withHTTPRateLimit(limiter, trusted, clientIPHeaderRealIP), authSim)
 
 	req1 := httptest.NewRequest(http.MethodPost, uploadFilePath, nil)
 	req1.RemoteAddr = "172.18.0.1:7000"
 	req1.Header.Set("Authorization", "Bearer tok")
-	req1.Header.Set("X-Forwarded-For", "203.0.113.70")
+	req1.Header.Set("X-Real-IP", "203.0.113.70")
+	req1.Header.Set("X-Forwarded-For", "198.51.100.1")
 	rec1 := httptest.NewRecorder()
 	handler.ServeHTTP(rec1, req1)
 	if rec1.Code != http.StatusOK {
@@ -240,7 +273,8 @@ func TestHTTPRateLimitShortCircuitsBeforeAuth(t *testing.T) {
 	req2 := httptest.NewRequest(http.MethodPost, uploadFilePath, nil)
 	req2.RemoteAddr = "172.18.0.1:7001"
 	req2.Header.Set("Authorization", "Bearer tok")
-	req2.Header.Set("X-Forwarded-For", "203.0.113.70")
+	req2.Header.Set("X-Real-IP", "203.0.113.70")
+	req2.Header.Set("X-Forwarded-For", "198.51.100.2")
 	rec2 := httptest.NewRecorder()
 	handler.ServeHTTP(rec2, req2)
 	if rec2.Code != http.StatusTooManyRequests {
@@ -250,7 +284,7 @@ func TestHTTPRateLimitShortCircuitsBeforeAuth(t *testing.T) {
 		t.Fatalf("expected auth called once before upload rate limit short-circuited, got %d", authCalls)
 	}
 
-	nilHandler := withHTTPRateLimit(nil, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	nilHandler := withHTTPRateLimit(nil, nil, clientIPHeaderXFF)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	reqNil := httptest.NewRequest(http.MethodPost, uploadFilePath, nil)

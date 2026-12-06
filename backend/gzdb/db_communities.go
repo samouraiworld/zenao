@@ -13,8 +13,9 @@ func (g *gormZenaoDB) ListCommunities(entityType string, entityID string, role s
 	g, span := g.trace("gzdb.ListCommunities")
 	defer span.End()
 
+	filteredByEntity := entityID != "" && entityType != ""
 	var orgIDs []uint
-	if entityID != "" && entityType != "" {
+	if filteredByEntity {
 		entityIDInt, err := strconv.ParseUint(entityID, 10, 64)
 		if err != nil {
 			return nil, fmt.Errorf("parse entity id: %w", err)
@@ -32,9 +33,11 @@ func (g *gormZenaoDB) ListCommunities(entityType string, entityID string, role s
 	}
 
 	var dbCmts []Community
-	query := g.db.Model(&Community{}).Order("id DESC").Limit(limit).Offset(offset)
-	if len(orgIDs) > 0 {
+	query := g.db.Model(&Community{}).Order("id DESC")
+	if filteredByEntity {
 		query = query.Where("id IN ?", orgIDs)
+	} else {
+		query = query.Limit(limit).Offset(offset)
 	}
 	if err := query.Find(&dbCmts).Error; err != nil {
 		return nil, fmt.Errorf("query communities: %w", err)

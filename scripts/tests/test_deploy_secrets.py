@@ -122,7 +122,7 @@ class DeploymentSecretsTest(unittest.TestCase):
                 expected = [
                     f"docker compose -f {compose} up -d --wait otel-collector jaeger",
                     f"git restore {compose}",
-                    f"docker compose -f {compose} up -d --build --wait --wait-timeout 90 backend",
+                    f"docker compose -f {compose} up -d --build --wait --wait-timeout 120 backend",
                     f"docker compose -f {compose} up -d --wait ipfs",
                 ]
                 self.assertEqual([line.split("/bin/")[1] for line in commands.splitlines()], expected)

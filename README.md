@@ -177,7 +177,8 @@ ZENAO_CLERK_SECRET_KEY=sk_test_...                    # Default: sk_test_...
 ZENAO_CLERK_AUTHORIZED_PARTIES=                       # Default: empty (comma-separated allowed 'azp' origins; set in production)
 ZENAO_DB=dev.db                                       # Default: dev.db
 ZENAO_ALLOWED_ORIGINS=*                               # Default: * (all origins)
-ZENAO_TRUSTED_PROXIES=                                # Default: empty (ignore forwarded headers; set trusted proxy CIDRs behind nginx)
+ZENAO_TRUSTED_PROXIES=                                # Default: empty (ignore forwarded headers; set exact proxy IP/CIDR only after verifying nginx headers)
+ZENAO_CLIENT_IP_HEADER=x-forwarded-for                # Default: x-forwarded-for (x-forwarded-for or x-real-ip; consulted only from ZENAO_TRUSTED_PROXIES)
 ZENAO_MAIL_SENDER=contact@mail.zenao.io               # Default: contact@mail.zenao.io
 ZENAO_RESEND_SECRET_KEY=                              # Default: empty (emails disabled)
 ZENAO_STRIPE_SECRET_KEY=sk_test_...                   # Default: empty (stripe disabled)
@@ -387,7 +388,9 @@ that copies the `proxy_*` lines of the existing `location /`, then
         # Over the limit, answer in JSON with CORS: the browser can then show
         # "file too large" instead of a network error.
         error_page 413 = @upload_too_large;
-        # same proxy_pass and proxy_set_header lines as in "location /"
+        # Copy proxy_pass and real-IP headers from "location /":
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP $remote_addr;
     }
 
     location @upload_too_large {
@@ -586,7 +589,7 @@ Use the **Configure Staging Stripe** GitHub Actions workflow to configure Stripe
 
 ### Rate Limiting
 
-The backend enforces pre-auth per-IP rate limiting before token verification on ConnectRPC endpoints (10 requests/second, burst of 20; anonymous `Health` probes exempt) and on `/files` uploads (2 requests/second, burst of 10). When `ZENAO_TRUSTED_PROXIES` is configured (as in Docker Compose behind host nginx), the client IP is resolved right-to-left from `X-Forwarded-For` / `X-Real-IP`; otherwise socket peer IP is used directly. This protects payment, event, upload, authentication lookup, and database endpoints against abuse.
+The backend enforces pre-auth per-IP rate limiting before token verification on ConnectRPC endpoints (10 requests/second, burst of 20; anonymous `Health` probes exempt) and on `/files` uploads (2 requests/second, burst of 10). By default, forwarded headers are ignored and the socket peer address is used (fail-closed). Before enabling `ZENAO_TRUSTED_PROXIES` in `backend.env` (for example the host Docker bridge gateway `/32`), confirm via `nginx -T` that host nginx overwrites `X-Real-IP $remote_addr` and sets `X-Forwarded-For` on both `location /` and `location = /files`, and set `ZENAO_CLIENT_IP_HEADER` to match the authoritative header (`x-real-ip` or `x-forwarded-for`). This protects payment, event, upload, authentication lookup, and database endpoints against abuse.
 
 ## Development Workflows
 

@@ -12,7 +12,13 @@ import (
 	"golang.org/x/time/rate"
 )
 
-// rateLimitEntry tracks the limiter and last-seen time for a given key (IP address).
+const (
+	clientIPHeaderXFF    = "x-forwarded-for"
+	clientIPHeaderRealIP = "x-real-ip"
+	maxRateLimitEntries  = 65536
+)
+
+// rateLimitEntry tracks the limiter and last-seen time for a given key (IP address or prefix).
 type rateLimitEntry struct {
 	limiter  *rate.Limiter
 	lastSeen time.Time
@@ -75,14 +81,37 @@ func (rl *RateLimiter) getLimiter(key string) *rate.Limiter {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 
-	entry, exists := rl.entries[key]
-	if !exists {
-		entry = &rateLimitEntry{
-			limiter: rate.NewLimiter(rl.rate, rl.burst),
-		}
-		rl.entries[key] = entry
+	now := time.Now()
+	if entry, exists := rl.entries[key]; exists {
+		entry.lastSeen = now
+		return entry.limiter
 	}
-	entry.lastSeen = time.Now()
+
+	if len(rl.entries) >= maxRateLimitEntries {
+		rl.cleanupLocked(now.Add(-rl.cleanTTL))
+	}
+	for len(rl.entries) >= maxRateLimitEntries {
+		var oldestKey string
+		var oldestTime time.Time
+		first := true
+		for k, e := range rl.entries {
+			if first || e.lastSeen.Before(oldestTime) {
+				oldestKey = k
+				oldestTime = e.lastSeen
+				first = false
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		delete(rl.entries, oldestKey)
+	}
+
+	entry := &rateLimitEntry{
+		limiter:  rate.NewLimiter(rl.rate, rl.burst),
+		lastSeen: now,
+	}
+	rl.entries[key] = entry
 	return entry.limiter
 }
 
@@ -90,8 +119,10 @@ func (rl *RateLimiter) getLimiter(key string) *rate.Limiter {
 func (rl *RateLimiter) cleanup() {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
+	rl.cleanupLocked(time.Now().Add(-rl.cleanTTL))
+}
 
-	cutoff := time.Now().Add(-rl.cleanTTL)
+func (rl *RateLimiter) cleanupLocked(cutoff time.Time) {
 	for key, entry := range rl.entries {
 		if entry.lastSeen.Before(cutoff) {
 			delete(rl.entries, key)
@@ -150,6 +181,20 @@ func parseTrustedProxies(raw string) ([]netip.Prefix, error) {
 	return prefixes, nil
 }
 
+// validateClientIPHeader normalizes and validates the single authoritative proxy client-IP header.
+// Empty defaults to x-forwarded-for.
+func validateClientIPHeader(raw string) (string, error) {
+	normalized := strings.ToLower(strings.TrimSpace(raw))
+	switch normalized {
+	case "", clientIPHeaderXFF:
+		return clientIPHeaderXFF, nil
+	case clientIPHeaderRealIP:
+		return clientIPHeaderRealIP, nil
+	default:
+		return "", net.InvalidAddrError("unsupported client IP header: " + raw)
+	}
+}
+
 func isTrustedProxy(addr netip.Addr, trusted []netip.Prefix) bool {
 	for _, pfx := range trusted {
 		if pfx.Contains(addr) {
@@ -159,21 +204,38 @@ func isTrustedProxy(addr netip.Addr, trusted []netip.Prefix) bool {
 	return false
 }
 
-// clientIP resolves the caller IP address for rate limiting.
+func rateLimitBucketKey(addr netip.Addr) string {
+	unmapped := addr.Unmap()
+	if unmapped.Is6() {
+		return netip.PrefixFrom(unmapped, 64).Masked().String()
+	}
+	return unmapped.String()
+}
+
+// clientIP resolves the caller bucket key for rate limiting.
 // When len(trusted) == 0 or the socket peer is not in trusted, forwarded headers are ignored.
-// When the socket peer is in trusted, X-Forwarded-For is walked right-to-left (stopping on any
-// untrusted valid IP, or failing closed to the peer IP if malformed), with X-Real-IP as fallback.
-func clientIP(r *http.Request, trusted []netip.Prefix) string {
+// When trusted, only the single configured authoritative header (ipHeader: x-forwarded-for or x-real-ip)
+// is consulted. IPv6 addresses are normalized to /64 prefixes.
+func clientIP(r *http.Request, trusted []netip.Prefix, ipHeader string) string {
 	rawPeer := extractIP(r.RemoteAddr)
 	peerAddr, err := netip.ParseAddr(strings.TrimSpace(rawPeer))
 	if err != nil {
 		return rawPeer
 	}
 	peerNorm := peerAddr.Unmap()
-	peerStr := peerNorm.String()
+	peerKey := rateLimitBucketKey(peerNorm)
 
 	if len(trusted) == 0 || !isTrustedProxy(peerNorm, trusted) {
-		return peerStr
+		return peerKey
+	}
+
+	if ipHeader == clientIPHeaderRealIP {
+		if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIP != "" {
+			if addr, parseErr := netip.ParseAddr(realIP); parseErr == nil {
+				return rateLimitBucketKey(addr)
+			}
+		}
+		return peerKey
 	}
 
 	if xffHeaders := r.Header.Values("X-Forwarded-For"); len(xffHeaders) > 0 {
@@ -186,28 +248,24 @@ func clientIP(r *http.Request, trusted []netip.Prefix) string {
 		for i := len(hops) - 1; i >= 0; i-- {
 			addr, parseErr := netip.ParseAddr(hops[i])
 			if parseErr != nil {
-				return peerStr
+				return peerKey
 			}
 			norm := addr.Unmap()
 			if !isTrustedProxy(norm, trusted) {
-				return norm.String()
+				return rateLimitBucketKey(norm)
 			}
 		}
+		// Present XFF chain contained only trusted proxies -> return peerKey without falling through.
+		return peerKey
 	}
 
-	if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIP != "" {
-		if addr, parseErr := netip.ParseAddr(realIP); parseErr == nil {
-			return addr.Unmap().String()
-		}
-	}
-
-	return peerStr
+	return peerKey
 }
 
 // withConnectRateLimit creates an HTTP middleware that enforces per-IP rate limiting
 // BEFORE authentication middleware runs, so rate-limited requests cannot trigger Clerk lookups.
 // Anonymous Health probes are exempt; all other requests (including authenticated Health) share the per-IP limiter.
-func withConnectRateLimit(limiter *RateLimiter, trustedProxies []netip.Prefix) func(http.Handler) http.Handler {
+func withConnectRateLimit(limiter *RateLimiter, trustedProxies []netip.Prefix, clientIPHeader string) func(http.Handler) http.Handler {
 	errWriter := connect.NewErrorWriter()
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -216,8 +274,8 @@ func withConnectRateLimit(limiter *RateLimiter, trustedProxies []netip.Prefix) f
 				return
 			}
 
-			ip := clientIP(r, trustedProxies)
-			if limiter == nil || !limiter.getLimiter(ip).Allow() {
+			key := clientIP(r, trustedProxies, clientIPHeader)
+			if limiter == nil || !limiter.getLimiter(key).Allow() {
 				if errWriter.IsSupported(r) {
 					_ = errWriter.Write(w, r, connect.NewError(connect.CodeResourceExhausted, nil))
 					return
@@ -232,11 +290,11 @@ func withConnectRateLimit(limiter *RateLimiter, trustedProxies []netip.Prefix) f
 }
 
 // withHTTPRateLimit enforces pre-auth per-IP rate limiting on plain HTTP endpoints (such as /files).
-func withHTTPRateLimit(limiter *RateLimiter, trustedProxies []netip.Prefix) func(http.Handler) http.Handler {
+func withHTTPRateLimit(limiter *RateLimiter, trustedProxies []netip.Prefix, clientIPHeader string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ip := clientIP(r, trustedProxies)
-			if limiter == nil || !limiter.getLimiter(ip).Allow() {
+			key := clientIP(r, trustedProxies, clientIPHeader)
+			if limiter == nil || !limiter.getLimiter(key).Allow() {
 				writeUploadError(w, http.StatusTooManyRequests, "Too Many Requests")
 				return
 			}

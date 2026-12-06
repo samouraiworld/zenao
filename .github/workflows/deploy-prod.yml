@@ -166,7 +166,7 @@ jobs:
 
             docker compose -f prod.backend.docker-compose.yml up -d --wait otel-collector jaeger
             git restore prod.backend.docker-compose.yml
-            docker compose -f prod.backend.docker-compose.yml up -d --build --wait --wait-timeout 90 backend
+            docker compose -f prod.backend.docker-compose.yml up -d --build --wait --wait-timeout 120 backend
 
             # IPFS node for file uploads, started after the backend leaves
             # maintenance mode: if it fails, only uploads are affected.

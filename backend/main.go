@@ -56,6 +56,7 @@ type config struct {
 	appBaseURL          string
 	allowedOrigins      string
 	trustedProxies      string
+	clientIPHeader      string
 	clerkSecretKey      string
 	clerkAuthParties    string
 	bindAddr            string
@@ -77,7 +78,8 @@ type config struct {
 func (conf *config) RegisterFlags(flset *flag.FlagSet) {
 	flset.StringVar(&conf.appBaseURL, "app-base-url", "https://zenao.io/", "App base URL")
 	flset.StringVar(&conf.allowedOrigins, "allowed-origins", "*", "CORS allowed origin")
-	flset.StringVar(&conf.trustedProxies, "trusted-proxies", "", "Comma-separated trusted reverse-proxy IPs or CIDRs for X-Forwarded-For/X-Real-IP; empty ignores forwarded headers")
+	flset.StringVar(&conf.trustedProxies, "trusted-proxies", "", "Comma-separated trusted reverse-proxy IPs or CIDRs; empty ignores forwarded headers")
+	flset.StringVar(&conf.clientIPHeader, "client-ip-header", clientIPHeaderXFF, "Authoritative proxy header when trusted-proxies is set (x-forwarded-for or x-real-ip)")
 	flset.StringVar(&conf.clerkSecretKey, "clerk-secret-key", "", "Clerk secret key")
 	flset.StringVar(&conf.clerkAuthParties, "clerk-authorized-parties", "", "Comma-separated allowed 'azp' claims (frontend origins); empty disables the check")
 	flset.StringVar(&conf.bindAddr, "bind-addr", "localhost:4242", "Address to bind to")
@@ -121,6 +123,7 @@ func injectStartEnv() {
 		"ZENAO_DB":                       &conf.dbPath,
 		"ZENAO_ALLOWED_ORIGINS":          &conf.allowedOrigins,
 		"ZENAO_TRUSTED_PROXIES":          &conf.trustedProxies,
+		"ZENAO_CLIENT_IP_HEADER":         &conf.clientIPHeader,
 		"ZENAO_MAIL_SENDER":              &conf.mailSender,
 		"DISCORD_TOKEN":                  &conf.discordtoken,
 		"ZENAO_STRIPE_WEBHOOK_SECRET":    &conf.stripeWebhookSecret,
@@ -215,6 +218,10 @@ func execStart(ctx context.Context) (retErr error) {
 	if err != nil {
 		return fmt.Errorf("invalid trusted proxies: %w", err)
 	}
+	clientIPHeader, err := validateClientIPHeader(conf.clientIPHeader)
+	if err != nil {
+		return fmt.Errorf("invalid client IP header: %w", err)
+	}
 
 	// Per-IP rate limiter: 10 requests/second, burst of 20, entries expire after 5 minutes (enforced before auth lookup)
 	rateLimiter := NewRateLimiter(10, 20, 5*time.Minute)
@@ -230,7 +237,7 @@ func execStart(ctx context.Context) (retErr error) {
 	mux.Handle(path, http.MaxBytesHandler(middlewares(handler,
 		withTracing(),
 		withConnectCORS(allowedOrigins...),
-		withConnectRateLimit(rateLimiter, trustedProxies),
+		withConnectRateLimit(rateLimiter, trustedProxies, clientIPHeader),
 		auth.WithAuth(),
 	), maxRequestBodyBytes))
 
@@ -252,7 +259,7 @@ func execStart(ctx context.Context) (retErr error) {
 	mux.Handle(uploadFilePath, middlewares(newUploadFileHandler(logger, auth, fileStore, conf.maintenance),
 		withTracing(),
 		withConnectCORS(allowedOrigins...),
-		withHTTPRateLimit(uploadIPRateLimiter, trustedProxies),
+		withHTTPRateLimit(uploadIPRateLimiter, trustedProxies, clientIPHeader),
 		auth.WithAuth(),
 	))
 
