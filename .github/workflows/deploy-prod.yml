@@ -32,6 +32,20 @@ jobs:
         id: date
         run: echo "::set-output name=date::$(date +'%Y-%m-%d-%s')"
 
+      - name: Validate Stripe credential
+        shell: bash
+        env:
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_LIVE_SECRET_KEY }}
+        run: |
+          set +vx
+          if ! awk 'BEGIN {
+              value = ENVIRON["STRIPE_SECRET_KEY"]
+              if (value == "" || index(value, "\r") || index(value, "\n")) exit 1
+          }' </dev/null; then
+              printf '%s\n' 'Stripe credential must be a nonempty single line' >&2
+              exit 1
+          fi
+
       - name: Enable maintenance mode
         uses: appleboy/ssh-action@v1
         with:
@@ -51,6 +65,7 @@ jobs:
             docker compose -f prod.backend.docker-compose.yml up -d backend
 
       - name: Backup DB
+        id: backup
         shell: bash
         env:
           TURSO_API_TOKEN: ${{ secrets.TURSO_API_TOKEN }}
@@ -76,23 +91,8 @@ jobs:
             exit 1
           fi
 
-      - name: Rollback maintenance on migration failure
-        if: failure() && steps.migrate.outcome == 'failure'
-        uses: appleboy/ssh-action@v1
-        with:
-          host: 62.210.92.144
-          username: root
-          key: ${{ secrets.PROD_SSH_KEY }}
-          debug: false
-          allenvs: false
-          script: |
-            set +vx
-            set -e
-            cd zenao
-            git restore prod.backend.docker-compose.yml
-            docker compose -f prod.backend.docker-compose.yml up -d --build backend
-
       - name: Upgrade backend
+        id: upgrade
         uses: appleboy/ssh-action@v1
         env:
           STRIPE_SECRET_KEY: ${{ secrets.STRIPE_LIVE_SECRET_KEY }}
@@ -121,5 +121,21 @@ jobs:
               echo 'ZENAO_PAID_EVENTS_ENABLED=true' >> backend.env
 
             docker compose -f prod.backend.docker-compose.yml up -d --wait otel-collector jaeger
+            git restore prod.backend.docker-compose.yml
+            docker compose -f prod.backend.docker-compose.yml up -d --build backend
+
+      - name: Rollback maintenance on deployment failure
+        if: failure() && (steps.backup.outcome == 'failure' || steps.migrate.outcome == 'failure' || steps.upgrade.outcome == 'failure')
+        uses: appleboy/ssh-action@v1
+        with:
+          host: 62.210.92.144
+          username: root
+          key: ${{ secrets.PROD_SSH_KEY }}
+          debug: false
+          allenvs: false
+          script: |
+            set +vx
+            set -e
+            cd zenao
             git restore prod.backend.docker-compose.yml
             docker compose -f prod.backend.docker-compose.yml up -d --build backend

@@ -18,7 +18,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = ROOT / "scripts/update-stripe-env.sh"
 WORKFLOWS = ROOT / ".github/workflows"
-SECRET = "sk_test_fixture_'\"|&$(touch injected)-not-a-real-key"
+SECRET_MARKER = "sk_test_fixture_"
+SECRET = f"{SECRET_MARKER}'\"|&$(touch injected)-not-a-real-key"
 
 
 def step(file, name):
@@ -90,6 +91,7 @@ class DeploymentSecretsTest(unittest.TestCase):
             timeout=10,
         )
         self.assertNotIn(SECRET, result.stdout + result.stderr)
+        self.assertNotIn(SECRET_MARKER, result.stdout + result.stderr)
         self.assertFalse((self.root / "injected").exists())
         self.assertFalse((self.repo / "injected").exists())
         return result
