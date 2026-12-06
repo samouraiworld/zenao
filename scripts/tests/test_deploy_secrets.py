@@ -184,6 +184,79 @@ class DeploymentSecretsTest(unittest.TestCase):
                     result = self.execute(script, env=failed)
                     self.assertNotEqual(result.returncode, 0)
 
+    def test_post_migration_rollback_stays_fail_closed(self):
+        for file, compose in [
+            ("deploy-prod.yml", "prod.backend.docker-compose.yml"),
+            ("deploy-staging.yml", "staging.docker-compose.yml"),
+        ]:
+            with self.subTest(file=file):
+                migrate = step(file, "Migrate DB")
+                self.assertIn("        id: migrate\n", migrate)
+                rollback = step(file, "Rollback maintenance on deployment failure")
+                self.assertIn("steps.migrate.outcome != 'success'", rollback)
+
+                maint_script = (
+                    literal(step(file, "Enable maintenance mode"), "script", 10)
+                    .replace("${{ github.run_id }}", "1001")
+                    .replace("${{ github.run_attempt }}", "2")
+                    .replace("${{ github.sha }}", "deadbeef")
+                )
+                rollback_script = (
+                    literal(rollback, "script", 10)
+                    .replace("${{ github.run_id }}", "1001")
+                    .replace("${{ github.run_attempt }}", "2")
+                )
+
+                # Stub git, docker, and yq to simulate maintenance mode state on retry.
+                self.stub(
+                    "git",
+                    f'if [ "$1" = "rev-parse" ]; then echo "prevsha"; exit 0; fi\n'
+                    f'if [ "$1" = "restore" ] && [ "$2" = "{compose}" ]; then printf "services:\\n  backend:\\n    image: zenao-backend:latest\\n" > "{compose}"; exit 0; fi\n'
+                    f'exit 0\n',
+                )
+                self.stub(
+                    "yq",
+                    'for target in "$@"; do :; done\n'
+                    'case "$*" in *--maintenance*) printf "services:\\n  backend:\\n    command: --maintenance\\n    image: zenao-backend:latest\\n" > "$target" ;; esac\n',
+                )
+
+                compose_path = self.repo / compose
+
+                # Case A: Clean container and compose before Run 2 -> rollback restores normal mode.
+                self.stub(
+                    "docker",
+                    'if [ "$1" = "compose" ] && [ "$4" = "ps" ]; then echo "cid-1"; exit 0; fi\n'
+                    'if [ "$1" = "inspect" ]; then\n'
+                    '  case "$*" in *".Image"*) echo "sha256:old";; *".Config.Image"*) echo "zenao-backend:latest";; *".Config.Cmd"*) echo "start";; esac; exit 0; fi\n'
+                    'exit 0\n',
+                )
+                compose_path.write_text("services:\n  backend:\n    image: zenao-backend:latest\n")
+                self.assertEqual(self.execute(maint_script).returncode, 0)
+                self.assertFalse((self.repo / ".deploy-1001-2.prev-maintenance").exists())
+                self.assertEqual(self.execute(rollback_script).returncode, 0)
+                self.assertNotIn("--maintenance", compose_path.read_text())
+
+                # Case B: Compose file has --maintenance (container does not) -> rollback preserves --maintenance.
+                compose_path.write_text("services:\n  backend:\n    command: --maintenance\n    image: zenao-backend:latest\n")
+                self.assertEqual(self.execute(maint_script).returncode, 0)
+                self.assertTrue((self.repo / ".deploy-1001-2.prev-maintenance").exists())
+                self.assertEqual(self.execute(rollback_script).returncode, 0)
+                self.assertIn("--maintenance", compose_path.read_text())
+
+                # Case C: Compose file is clean, container inspect reports [--maintenance] -> rollback preserves --maintenance.
+                self.stub(
+                    "docker",
+                    'if [ "$1" = "compose" ] && [ "$4" = "ps" ]; then echo "cid-1"; exit 0; fi\n'
+                    'if [ "$1" = "inspect" ]; then\n'
+                    '  case "$*" in *".Image"*) echo "sha256:old";; *".Config.Image"*) echo "zenao-backend:latest";; *".Config.Cmd"*) echo "[--maintenance]";; esac; exit 0; fi\n'
+                    'exit 0\n',
+                )
+                compose_path.write_text("services:\n  backend:\n    image: zenao-backend:latest\n")
+                self.assertEqual(self.execute(maint_script).returncode, 0)
+                self.assertTrue((self.repo / ".deploy-1001-2.prev-maintenance").exists())
+                self.assertEqual(self.execute(rollback_script).returncode, 0)
+                self.assertIn("--maintenance", compose_path.read_text())
+
 
 if __name__ == "__main__":
     unittest.main()
