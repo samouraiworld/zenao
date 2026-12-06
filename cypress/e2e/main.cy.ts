@@ -186,8 +186,8 @@ describe("main", () => {
   });
 
   it("send event feed standard post", () => {
-    // start from the event we just created
-    cy.visit("/event/11");
+    // start from home to pick the newest seeded/created event
+    cy.visit("/");
 
     // Explore an event
     cy.get("a").contains("Discover").click();
@@ -222,8 +222,8 @@ describe("main", () => {
   });
 
   it("send event feed poll post", () => {
-    // start from the event we just created
-    cy.visit("/event/11");
+    // start from home to pick the newest seeded/created event
+    cy.visit("/");
 
     // Explore an event
     cy.get("a").contains("Discover").click();
@@ -289,8 +289,8 @@ describe("main", () => {
   });
 
   it("send a comment on an event post", () => {
-    // start from the event we just created
-    cy.visit("/event/11");
+    // start from home to pick the newest seeded/created event
+    cy.visit("/");
 
     // Explore an event
     cy.get("a").contains("Discover").click();
@@ -369,7 +369,7 @@ describe("main", () => {
     cy.url().should("contain", "/participants");
 
     // Open ticket scanner
-    cy.get("a[href$='/scanner'] button").click();
+    cy.get("button").contains("QR Code Scanner").click();
     cy.url().should("contain", "/scanner");
 
     cy.wait(5000);
