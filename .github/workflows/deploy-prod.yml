@@ -63,7 +63,7 @@ jobs:
             set +vx
             set -e
             cd zenao
-            RUN_STATE_PREFIX=".deploy-${{ github.run_id }}"
+            RUN_STATE_PREFIX=".deploy-${{ github.run_id }}-${{ github.run_attempt }}"
             rm -f .deploy-*.prev-sha .deploy-*.prev-image .deploy-prev-sha .deploy-prev-image
             PREV_SHA=$(git rev-parse HEAD)
             CID=$(docker compose -f prod.backend.docker-compose.yml ps -q backend)
@@ -159,7 +159,7 @@ jobs:
             set +vx
             set -e
             cd zenao
-            RUN_STATE_PREFIX=".deploy-${{ github.run_id }}"
+            RUN_STATE_PREFIX=".deploy-${{ github.run_id }}-${{ github.run_attempt }}"
             if [ ! -s "${RUN_STATE_PREFIX}.prev-sha" ]; then
               echo "No maintenance snapshot recorded for this run; skipping rollback."
               exit 0
