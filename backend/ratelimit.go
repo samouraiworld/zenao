@@ -1,8 +1,8 @@
 package main
 
 import (
-	"context"
 	"net"
+	"net/http"
 	"sync"
 	"time"
 
@@ -23,6 +23,8 @@ type RateLimiter struct {
 	rate     rate.Limit
 	burst    int
 	cleanTTL time.Duration
+	stopCh   chan struct{}
+	stopOnce sync.Once
 }
 
 // NewRateLimiter creates a rate limiter that allows 'r' requests per second
@@ -34,18 +36,36 @@ func NewRateLimiter(r rate.Limit, b int, cleanTTL time.Duration) *RateLimiter {
 		rate:     r,
 		burst:    b,
 		cleanTTL: cleanTTL,
+		stopCh:   make(chan struct{}),
 	}
 
 	// Background cleanup of stale rate limit entries
 	go func() {
 		ticker := time.NewTicker(cleanTTL)
 		defer ticker.Stop()
-		for range ticker.C {
-			rl.cleanup()
+		for {
+			select {
+			case <-ticker.C:
+				rl.cleanup()
+			case <-rl.stopCh:
+				return
+			}
 		}
 	}()
 
 	return rl
+}
+
+// Close stops the background cleanup goroutine.
+func (rl *RateLimiter) Close() {
+	if rl == nil {
+		return
+	}
+	rl.stopOnce.Do(func() {
+		if rl.stopCh != nil {
+			close(rl.stopCh)
+		}
+	})
 }
 
 // getLimiter returns or creates a rate limiter for the given key.
@@ -87,29 +107,29 @@ func extractIP(addr string) string {
 	return host
 }
 
-// NewRateLimitInterceptor creates a ConnectRPC unary interceptor that enforces
-// per-IP rate limiting. Requests exceeding the limit receive a ResourceExhausted error.
-func NewRateLimitInterceptor(limiter *RateLimiter) connect.UnaryInterceptorFunc {
-	interceptor := func(next connect.UnaryFunc) connect.UnaryFunc {
-		return connect.UnaryFunc(func(
-			ctx context.Context,
-			req connect.AnyRequest,
-		) (connect.AnyResponse, error) {
-			// Skip rate limiting for health checks
-			if req.Spec().Procedure == "/zenao.v1.ZenaoService/Health" {
-				return next(ctx, req)
+// withConnectRateLimit creates an HTTP middleware that enforces per-IP rate limiting
+// BEFORE authentication middleware runs, so rate-limited requests cannot trigger Clerk lookups.
+// Anonymous Health probes are exempt; all other requests (including authenticated Health) share the per-IP limiter.
+func withConnectRateLimit(limiter *RateLimiter) func(http.Handler) http.Handler {
+	errWriter := connect.NewErrorWriter()
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/zenao.v1.ZenaoService/Health" && r.Header.Get("Authorization") == "" {
+				next.ServeHTTP(w, r)
+				return
 			}
 
-			ip := extractIP(req.Peer().Addr)
-			if !limiter.getLimiter(ip).Allow() {
-				return nil, connect.NewError(
-					connect.CodeResourceExhausted,
-					nil,
-				)
+			ip := extractIP(r.RemoteAddr)
+			if limiter == nil || !limiter.getLimiter(ip).Allow() {
+				if errWriter.IsSupported(r) {
+					_ = errWriter.Write(w, r, connect.NewError(connect.CodeResourceExhausted, nil))
+					return
+				}
+				http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+				return
 			}
 
-			return next(ctx, req)
+			next.ServeHTTP(w, r)
 		})
 	}
-	return connect.UnaryInterceptorFunc(interceptor)
 }

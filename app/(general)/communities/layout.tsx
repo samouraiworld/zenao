@@ -17,12 +17,26 @@ type CommunitiesLayoutProps = {
 async function CommunitiesLayout({ children }: CommunitiesLayoutProps) {
   const queryClient = getQueryClient();
 
-  queryClient.prefetchInfiniteQuery(communitiesList(DEFAULT_COMMUNITIES_LIMIT));
+  try {
+    await queryClient.prefetchInfiniteQuery(
+      communitiesList(DEFAULT_COMMUNITIES_LIMIT),
+    );
+  } catch {
+    // Backend unreachable during SSR — client-side query will retry
+  }
 
   const t = await getTranslations("community");
 
+  let dehydratedState;
+  try {
+    dehydratedState = dehydrate(queryClient);
+  } catch (err) {
+    console.error("Failed to dehydrate query client on /communities:", err);
+    dehydratedState = { queries: [], mutations: [] };
+  }
+
   return (
-    <HydrationBoundary state={dehydrate(queryClient)}>
+    <HydrationBoundary state={dehydratedState}>
       <ScreenContainer>
         <div className="flex flex-col gap-12 mb-3">
           <div className="flex flex-col gap-2 md:gap-0 md:flex-row md:justify-between md:items-center">

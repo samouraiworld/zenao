@@ -12,6 +12,7 @@ import { profileOptions } from "@/lib/queries/profile";
 import { web2URL } from "@/lib/uris";
 import { deserializeWithFrontMatter } from "@/lib/serialization";
 import { communityDetailsSchema } from "@/types/schemas";
+import { isValidUint64Id } from "@/lib/route-id";
 
 interface PageProps {
   params: Promise<{ id: string }>;
@@ -27,6 +28,11 @@ export async function generateMetadata({
   params,
 }: PageProps): Promise<Metadata> {
   const { id: communityId } = await params;
+
+  if (!isValidUint64Id(communityId)) {
+    notFound();
+  }
+
   const queryClient = getQueryClient();
 
   let communityData;
@@ -74,6 +80,10 @@ async function CommunityPageLayout({ params, children }: PageProps) {
   const queryClient = getQueryClient();
   const { id: communityId } = await params;
 
+  if (!isValidUint64Id(communityId)) {
+    notFound();
+  }
+
   let communityData;
   try {
     communityData = await queryClient.fetchQuery(communityInfo(communityId));
@@ -82,25 +92,25 @@ async function CommunityPageLayout({ params, children }: PageProps) {
     notFound();
   }
 
-  communityData.administrators.map((admin) =>
-    queryClient.prefetchQuery(profileOptions(admin)),
-  );
+  // Prefetch membership/event collections without blocking SSR on full member profiles
+  await Promise.allSettled([
+    ...communityData.administrators.map((admin) =>
+      queryClient.prefetchQuery(profileOptions(admin)),
+    ),
+    queryClient.prefetchQuery(communityUsersWithRoles(communityId, ["member"])),
+    queryClient.prefetchQuery(communityUsersWithRoles(communityId, ["event"])),
+  ]);
 
-  // Prefetch all members profiles
-  const members = await queryClient.fetchQuery(
-    communityUsersWithRoles(communityId, ["member"]),
-  );
-
-  members.forEach((member) =>
-    queryClient.prefetchQuery(profileOptions(member.entityId)),
-  );
-
-  await queryClient.prefetchQuery(
-    communityUsersWithRoles(communityId, ["event"]),
-  );
+  let dehydratedState;
+  try {
+    dehydratedState = dehydrate(queryClient);
+  } catch (err) {
+    console.error("Failed to dehydrate query client on /community/[id]:", err);
+    dehydratedState = { queries: [], mutations: [] };
+  }
 
   return (
-    <HydrationBoundary state={dehydrate(queryClient)}>
+    <HydrationBoundary state={dehydratedState}>
       <ScreenContainer
         background={{
           src:

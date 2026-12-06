@@ -9,6 +9,7 @@ import { profileOptions } from "@/lib/queries/profile";
 import { profileDetailsSchema } from "@/types/schemas";
 import { deserializeWithFrontMatter } from "@/lib/serialization";
 import { web2URL } from "@/lib/uris";
+import { isValidUint64Id } from "@/lib/route-id";
 
 type PageProps = {
   params: Promise<{ userId: string }>;
@@ -26,8 +27,7 @@ export async function generateMetadata({
 }: PageProps): Promise<Metadata> {
   const { userId } = await params;
 
-  // Validate userId is numeric before calling backend (prevents strconv.ParseUint errors)
-  if (!/^\d+$/.test(userId)) {
+  if (!isValidUint64Id(userId)) {
     notFound();
   }
 
@@ -89,15 +89,29 @@ export default async function ProfilePageLayout({
   const queryClient = getQueryClient();
   const { userId } = await params;
 
-  // Validate userId is numeric before calling backend
-  if (!userId || !/^\d+$/.test(userId)) {
+  if (!isValidUint64Id(userId)) {
     notFound();
   }
 
-  queryClient.prefetchQuery(profileOptions(userId));
+  try {
+    await queryClient.prefetchQuery(profileOptions(userId));
+  } catch {
+    // Backend unreachable during SSR — client-side query will retry
+  }
+
+  let dehydratedState;
+  try {
+    dehydratedState = dehydrate(queryClient);
+  } catch (err) {
+    console.error(
+      "Failed to dehydrate query client on /profile/[userId]:",
+      err,
+    );
+    dehydratedState = { queries: [], mutations: [] };
+  }
 
   return (
-    <HydrationBoundary state={dehydrate(queryClient)}>
+    <HydrationBoundary state={dehydratedState}>
       <ScreenContainer>
         <ProfileInfoLayout userId={userId}>{children}</ProfileInfoLayout>
       </ScreenContainer>
