@@ -7,6 +7,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"net/http"
 	"os"
 	"time"
@@ -273,12 +277,25 @@ func ticketImageURL(imageURI string) string {
 	return imageURI + "?" + ticketImageQuery
 }
 
+const (
+	maxTicketImageSide   = 8192
+	maxTicketImagePixels = 25_000_000
+)
+
 func embedImageURL(pdf *fpdf.Fpdf, imageURI string, x, y, width, height float64) error {
-	data, err := ticketImageFetcher.fetch(context.Background(), ticketImageURL(imageURI))
+	return embedImageWithFetcher(pdf, ticketImageFetcher, imageURI, x, y, width, height)
+}
+
+func embedImageWithFetcher(pdf *fpdf.Fpdf, fetcher *imageFetcher, imageURI string, x, y, width, height float64) error {
+	data, err := fetcher.fetch(context.Background(), ticketImageURL(imageURI))
 	if err != nil {
 		return err
 	}
 
+	return embedImageBytes(pdf, data, x, y, width, height)
+}
+
+func embedImageBytes(pdf *fpdf.Fpdf, data []byte, x, y, width, height float64) error {
 	var fileExt string
 	contentType := http.DetectContentType(data)
 	switch contentType {
@@ -290,6 +307,16 @@ func embedImageURL(pdf *fpdf.Fpdf, imageURI string, x, y, width, height float64)
 		fileExt = ".gif"
 	default:
 		return fmt.Errorf("unsupported image type: %s", contentType)
+	}
+
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("decode image config: %w", err)
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 ||
+		cfg.Width > maxTicketImageSide || cfg.Height > maxTicketImageSide ||
+		int64(cfg.Width)*int64(cfg.Height) > maxTicketImagePixels {
+		return fmt.Errorf("image dimensions %dx%d exceed limit", cfg.Width, cfg.Height)
 	}
 
 	imgFile, err := os.CreateTemp("", "event-image-*"+fileExt)

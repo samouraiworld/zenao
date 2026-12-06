@@ -1,17 +1,22 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"codeberg.org/go-pdf/fpdf"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -113,11 +118,13 @@ func TestImageFetchBlockedURLs(t *testing.T) {
 	}
 }
 
+const samplePNGBytes = "\x89PNG\r\n\x1a\nimage-bytes"
+
 func TestImageFetchTrustedGateway(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/ipfs/bafy/a.png", r.URL.Path)
 		assert.Equal(t, "img-width=1280&img-height=720&img-quality=75&img-fit=cover", r.URL.RawQuery)
-		_, _ = w.Write([]byte("image-bytes"))
+		_, _ = w.Write([]byte(samplePNGBytes))
 	}))
 	defer srv.Close()
 
@@ -126,12 +133,12 @@ func TestImageFetchTrustedGateway(t *testing.T) {
 	f := newImageFetcher(mustImageFetchPolicy(t, srv.URL))
 	data, err := f.fetch(context.Background(), srv.URL+"/ipfs/bafy/a.png?img-width=1280&img-height=720&img-quality=75&img-fit=cover")
 	require.NoError(t, err)
-	require.Equal(t, "image-bytes", string(data))
+	require.Equal(t, samplePNGBytes, string(data))
 }
 
 func TestImageFetchAllowedUntrustedHost(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("image-bytes"))
+		_, _ = w.Write([]byte(samplePNGBytes))
 	}))
 	defer srv.Close()
 
@@ -143,7 +150,7 @@ func TestImageFetchAllowedUntrustedHost(t *testing.T) {
 
 	data, err := f.fetch(context.Background(), srv.URL+"/a.png")
 	require.NoError(t, err)
-	require.Equal(t, "image-bytes", string(data))
+	require.Equal(t, samplePNGBytes, string(data))
 }
 
 func TestImageFetchRedirects(t *testing.T) {
@@ -179,11 +186,11 @@ func TestImageFetchRedirects(t *testing.T) {
 			next := r.URL.Path[len(r.URL.Path)-1] - '0' + 1
 			http.Redirect(w, r, fmt.Sprintf("%s/ipfs/chain/%d", gatewayURL, next), http.StatusFound)
 		case "/ipfs/chain/5":
-			_, _ = w.Write([]byte("image-bytes"))
+			_, _ = w.Write([]byte(samplePNGBytes))
 		case "/ipfs/to-image":
 			http.Redirect(w, r, gatewayURL+"/ipfs/image", http.StatusFound)
 		case "/ipfs/image":
-			_, _ = w.Write([]byte("image-bytes"))
+			_, _ = w.Write([]byte(samplePNGBytes))
 		default:
 			http.NotFound(w, r)
 		}
@@ -204,12 +211,12 @@ func TestImageFetchRedirects(t *testing.T) {
 
 	data, err := f.fetch(context.Background(), gateway.URL+"/ipfs/to-image")
 	require.NoError(t, err)
-	require.Equal(t, "image-bytes", string(data))
+	require.Equal(t, samplePNGBytes, string(data))
 
 	// Three redirects are followed, a fourth is refused.
 	data, err = f.fetch(context.Background(), gateway.URL+"/ipfs/chain/2")
 	require.NoError(t, err)
-	require.Equal(t, "image-bytes", string(data))
+	require.Equal(t, samplePNGBytes, string(data))
 	_, err = f.fetch(context.Background(), gateway.URL+"/ipfs/chain/1")
 	require.ErrorIs(t, err, errImageURLBlocked)
 }
@@ -228,12 +235,14 @@ func TestImageFetchCheckDialedAddr(t *testing.T) {
 }
 
 func TestImageFetchLimits(t *testing.T) {
+	const pngHeader = "\x89PNG\r\n\x1a\n"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/ipfs/big":
-			_, _ = w.Write([]byte(strings.Repeat("x", 2048)))
+			_, _ = w.Write([]byte(pngHeader + strings.Repeat("x", 2048)))
 		case "/ipfs/big-streamed":
 			w.Header().Set("Transfer-Encoding", "chunked")
+			_, _ = fmt.Fprint(w, pngHeader)
 			for range 4 {
 				_, _ = fmt.Fprint(w, strings.Repeat("x", 512))
 				w.(http.Flusher).Flush()
@@ -285,6 +294,82 @@ func TestTicketImageURLPassesPolicy(t *testing.T) {
 	u, err := url.Parse(ticketImageURL(web2URL("ipfs://bafkreifqabflxtsqvaggg2kw4lyju3pckq4osun4vdlltsn7lal7ak5hli")))
 	require.NoError(t, err)
 	require.NoError(t, ticketImageFetcher.policy.checkURL(u))
+}
+
+func buildPNGHeaderOnly(width, height uint32) []byte {
+	var buf bytes.Buffer
+	buf.WriteString("\x89PNG\r\n\x1a\n")
+	var ihdr [13]byte
+	binary.BigEndian.PutUint32(ihdr[0:4], width)
+	binary.BigEndian.PutUint32(ihdr[4:8], height)
+	ihdr[8] = 8 // bit depth
+	ihdr[9] = 2 // color type RGB
+	_ = binary.Write(&buf, binary.BigEndian, uint32(13))
+	chunk := append([]byte("IHDR"), ihdr[:]...)
+	buf.Write(chunk)
+	_ = binary.Write(&buf, binary.BigEndian, crc32.ChecksumIEEE(chunk))
+	return buf.Bytes()
+}
+
+func TestImageFetchEarlyTypeSniffAvoidsFullBuffer(t *testing.T) {
+	var written atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		chunk := []byte("<html>" + strings.Repeat("A", 1024) + "</html>")
+		for range 128 {
+			n, err := w.Write(chunk)
+			written.Add(int64(n))
+			if err != nil {
+				return
+			}
+			if fl, ok := w.(http.Flusher); ok {
+				fl.Flush()
+			}
+		}
+	}))
+	defer srv.Close()
+
+	f := newImageFetcher(mustImageFetchPolicy(t, srv.URL))
+	_, err := f.fetch(context.Background(), srv.URL+"/ipfs/not-an-image")
+	require.ErrorContains(t, err, "unsupported image type")
+	require.Less(t, written.Load(), int64(imageFetchMaxBytes))
+}
+
+func TestImageFetchRedactsRejectedQueryValues(t *testing.T) {
+	policy := mustImageFetchPolicy(t, "https://gateway.example")
+	u, err := url.Parse("https://gateway.example/ipfs/bafy?token=supersecretvalue")
+	require.NoError(t, err)
+	err = policy.checkURL(u)
+	require.ErrorIs(t, err, errImageURLBlocked)
+	require.NotContains(t, err.Error(), "supersecretvalue")
+
+	f := newImageFetcher(policy)
+	// Trigger wrapped *url.Error via blocked scheme/dial or unreachable local redirect.
+	f.policy.allowAnyPort = true
+	_, err = f.fetch(context.Background(), "http://127.0.0.1:1/img.png?sig=anothersecret")
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "anothersecret")
+}
+
+func TestTicketPDFRejectsPixelBombAndDrawsPlaceholder(t *testing.T) {
+	// 10000x10000 declares 100M pixels in a tiny ~33-byte PNG header.
+	bomb := buildPNGHeaderOnly(10000, 10000)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(bomb)
+	}))
+	defer srv.Close()
+
+	f := newImageFetcher(mustImageFetchPolicy(t, srv.URL))
+	pdf := fpdf.New("P", "mm", "A4", "")
+	pdf.AddPage()
+
+	err := embedImageWithFetcher(pdf, f, srv.URL+"/ipfs/bomb", 10, 80, 190, 106.875)
+	require.ErrorContains(t, err, "exceed limit")
+	drawImagePlaceholder(pdf, 10, 80, 190, 106.875)
+
+	var out bytes.Buffer
+	require.NoError(t, pdf.Output(&out))
+	require.Greater(t, out.Len(), 0)
 }
 
 func mustImageFetchPolicy(t *testing.T, gatewayURL string) imageFetchPolicy {

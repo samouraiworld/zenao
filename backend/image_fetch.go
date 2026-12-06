@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -26,12 +27,39 @@ var errImageURLBlocked = errors.New("image URL refused by fetch policy")
 const (
 	imageFetchMaxBytes        = 20 << 20
 	imageFetchMaxRedirects    = 3
+	imageFetchSniffBytes      = 512
 	imageFetchDialTimeout     = 5 * time.Second
 	imageFetchTLSTimeout      = 5 * time.Second
 	imageFetchHeaderTimeout   = 10 * time.Second
 	imageFetchTotalTimeout    = 20 * time.Second
 	imageFetchGatewayPathRoot = "/ipfs/"
 )
+
+// redactURL returns u without userinfo, query string, or fragment so logs and
+// error messages never leak signed URL tokens or credentials.
+func redactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "<invalid URL>"
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.ForceQuery = false
+	u.Fragment = ""
+	u.RawFragment = ""
+	return u.String()
+}
+
+// isSupportedImageContentType reports whether sniffed MIME type is an image
+// format supported by ticket PDF embedding.
+func isSupportedImageContentType(contentType string) bool {
+	switch contentType {
+	case "image/jpeg", "image/png", "image/gif":
+		return true
+	default:
+		return false
+	}
+}
 
 // ticketImageFetcher fetches the event image embedded in ticket PDFs. The
 // trusted gateway is the one web2URL renders ipfs:// URIs with.
@@ -124,7 +152,7 @@ func (p imageFetchPolicy) checkURL(u *url.URL) error {
 			return fmt.Errorf("%w: gateway path %q", errImageURLBlocked, u.EscapedPath())
 		}
 		if !isGatewayQuery(u.RawQuery) {
-			return fmt.Errorf("%w: gateway query %q", errImageURLBlocked, u.RawQuery)
+			return fmt.Errorf("%w: gateway query not allowed", errImageURLBlocked)
 		}
 		return nil
 	}
@@ -339,6 +367,10 @@ func (f *imageFetcher) fetch(ctx context.Context, rawURL string) ([]byte, error)
 	}
 	resp, err := f.client.Do(req)
 	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			ue.URL = redactURL(ue.URL)
+		}
 		return nil, fmt.Errorf("download image: %w", err)
 	}
 	defer resp.Body.Close()
@@ -349,12 +381,38 @@ func (f *imageFetcher) fetch(ctx context.Context, rawURL string) ([]byte, error)
 	if resp.ContentLength > f.maxBytes {
 		return nil, fmt.Errorf("download image: %d bytes, limit %d", resp.ContentLength, f.maxBytes)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, f.maxBytes+1))
+
+	// Sniff MIME type from at most the first 512 bytes before buffering up to
+	// f.maxBytes, so unsupported responses abort early without heap amplification.
+	sniffLimit := f.maxBytes + 1
+	if int64(imageFetchSniffBytes) < sniffLimit {
+		sniffLimit = imageFetchSniffBytes
+	}
+	var headBuf bytes.Buffer
+	if _, err := io.Copy(&headBuf, io.LimitReader(resp.Body, sniffLimit)); err != nil {
+		return nil, fmt.Errorf("read image: %w", err)
+	}
+	head := headBuf.Bytes()
+	if int64(len(head)) > f.maxBytes {
+		return nil, fmt.Errorf("download image: more than %d bytes", f.maxBytes)
+	}
+	if len(head) == 0 {
+		return nil, fmt.Errorf("unsupported image type: empty body")
+	}
+	if contentType := http.DetectContentType(head); !isSupportedImageContentType(contentType) {
+		return nil, fmt.Errorf("unsupported image type: %s", contentType)
+	}
+
+	remaining := f.maxBytes + 1 - int64(len(head))
+	rest, err := io.ReadAll(io.LimitReader(resp.Body, remaining))
 	if err != nil {
 		return nil, fmt.Errorf("read image: %w", err)
 	}
-	if int64(len(data)) > f.maxBytes {
+	if int64(len(head))+int64(len(rest)) > f.maxBytes {
 		return nil, fmt.Errorf("download image: more than %d bytes", f.maxBytes)
 	}
+	data := make([]byte, len(head)+len(rest))
+	copy(data, head)
+	copy(data[len(head):], rest)
 	return data, nil
 }
