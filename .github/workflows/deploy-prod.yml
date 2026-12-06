@@ -3,6 +3,10 @@ name: Deploy Prod
 on:
   workflow_dispatch:
 
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
 jobs:
   deploy-prod:
     runs-on: ubuntu-latest
@@ -59,6 +63,14 @@ jobs:
             set -e
             cd zenao
             git rev-parse HEAD > .deploy-prev-sha
+            PREV_IMAGE_ID=$(docker inspect --format='{{.Image}}' backend 2>/dev/null || true)
+            PREV_IMAGE_REF=$(docker inspect --format='{{.Config.Image}}' backend 2>/dev/null || true)
+            if [ -n "$PREV_IMAGE_ID" ] && [ -n "$PREV_IMAGE_REF" ]; then
+              printf '%s\n%s\n' "$PREV_IMAGE_ID" "$PREV_IMAGE_REF" > .deploy-prev-image
+              docker tag "$PREV_IMAGE_ID" zenao-backend:rollback
+            else
+              rm -f .deploy-prev-image
+            fi
             git fetch
             git checkout ${{ github.sha }}
             yq -iy 'del(.services.backend.command)' prod.backend.docker-compose.yml
@@ -141,5 +153,12 @@ jobs:
             git restore prod.backend.docker-compose.yml
             if [ -s .deploy-prev-sha ]; then
               git checkout "$(cat .deploy-prev-sha)"
+            fi
+            if [ -s .deploy-prev-image ]; then
+              PREV_IMAGE_ID=$(sed -n '1p' .deploy-prev-image)
+              PREV_IMAGE_REF=$(sed -n '2p' .deploy-prev-image)
+              if [ -n "$PREV_IMAGE_ID" ] && [ -n "$PREV_IMAGE_REF" ]; then
+                docker tag "$PREV_IMAGE_ID" "$PREV_IMAGE_REF"
+              fi
             fi
             docker compose -f prod.backend.docker-compose.yml up -d --no-build backend
