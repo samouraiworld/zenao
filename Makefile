@@ -81,7 +81,7 @@ test-e2e:
 	sleep 5; \
 	npm run dev & \
 	sleep 5; \
-	npm run cypress:e2e:headless; \
+	npm run cypress:e2e:headless && \
 	echo "E2E tests complete"
 
 .PHONY: generate
@@ -115,3 +115,14 @@ update-schema:
 .PHONY: migrate-local
 migrate-local:
 	atlas migrate apply --dir "file://migrations" --env dev
+
+.PHONY: pre-push
+pre-push: check-node
+	@echo "Running pre-push checks..."
+	npx tsc --noEmit
+	npm run lint
+	npm run build
+	go test -race -p 1 ./backend/...
+	go run -modfile go.mod github.com/golangci/golangci-lint/cmd/golangci-lint run ./... --timeout=5m
+	$(MAKE) update-schema
+	git diff --exit-code schema.hcl

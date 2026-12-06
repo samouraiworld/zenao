@@ -1,0 +1,21 @@
+#!/bin/sh
+#
+# Pre-push hook for Zenao
+# Runs all local checks before allowing a push to remote.
+#
+# To enable: git config core.hooksPath .githooks
+# To bypass (emergencies only): git push --no-verify
+#
+
+echo "Running pre-push checks..."
+make pre-push
+status=$?
+
+if [ "$status" -ne 0 ]; then
+  echo ""
+  echo "Pre-push checks FAILED. Push aborted."
+  echo "To bypass (emergencies only): git push --no-verify"
+  exit 1
+fi
+
+echo "All checks passed. Pushing..."

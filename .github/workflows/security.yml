@@ -1,0 +1,36 @@
+name: Security
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  merge_group:
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    # Informational only — surfaces dependency advisories without blocking PRs
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          cache: "npm"
+          node-version-file: ".nvmrc"
+
+      - name: Setup Golang with cache
+        uses: magnetikonline/action-golang-cache@v5
+        with:
+          go-version-file: go.mod
+          cache-key-suffix: security
+
+      - name: Install node modules
+        run: npm ci
+
+      - name: npm audit (high severity)
+        run: npm audit --audit-level=high || true
+
+      - name: Go vulnerability check
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
