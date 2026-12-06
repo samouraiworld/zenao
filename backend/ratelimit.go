@@ -107,41 +107,20 @@ func extractIP(addr string) string {
 	return host
 }
 
-// readOnlyProcedures lists strictly bounded, unauthenticated, side-effect-free DB read RPCs
-// eligible for the higher read rate limit.
-// Any RPC that calls GetActor/GetOptionalActor/EnsureUserExists, carries an Authorization
-// header (authenticated path calling Clerk), runs unbounded/N+1 queries, external APIs (Clerk/Stripe),
-// password checks, heavy exports, mutations, or unknown procedures intentionally remains on the strict mutation limiter.
-var readOnlyProcedures = map[string]struct{}{
-	"/zenao.v1.ZenaoService/EntityRoles":  {},
-	"/zenao.v1.ZenaoService/GetCommunity": {},
-	"/zenao.v1.ZenaoService/GetEvent":     {},
-	"/zenao.v1.ZenaoService/ListEvents":   {},
-}
-
-// withConnectRateLimit creates an HTTP middleware that enforces tiered per-IP rate limiting
+// withConnectRateLimit creates an HTTP middleware that enforces per-IP rate limiting
 // BEFORE authentication middleware runs, so rate-limited requests cannot trigger Clerk lookups.
-// Only anonymous requests targeting readOnlyProcedures use readLimiter; all authenticated,
-// mutation, sensitive, or unknown requests fall back to mutationLimiter (fail-closed).
-func withConnectRateLimit(mutationLimiter, readLimiter *RateLimiter) func(http.Handler) http.Handler {
+// Anonymous Health probes are exempt; all other requests (including authenticated Health) share the per-IP limiter.
+func withConnectRateLimit(limiter *RateLimiter) func(http.Handler) http.Handler {
 	errWriter := connect.NewErrorWriter()
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			hasAuth := r.Header.Get("Authorization") != ""
-			if r.URL.Path == "/zenao.v1.ZenaoService/Health" && !hasAuth {
+			if r.URL.Path == "/zenao.v1.ZenaoService/Health" && r.Header.Get("Authorization") == "" {
 				next.ServeHTTP(w, r)
 				return
 			}
 
-			activeLimiter := mutationLimiter
-			if !hasAuth {
-				if _, isReadOnly := readOnlyProcedures[r.URL.Path]; isReadOnly && readLimiter != nil {
-					activeLimiter = readLimiter
-				}
-			}
-
 			ip := extractIP(r.RemoteAddr)
-			if activeLimiter == nil || !activeLimiter.getLimiter(ip).Allow() {
+			if limiter == nil || !limiter.getLimiter(ip).Allow() {
 				if errWriter.IsSupported(r) {
 					_ = errWriter.Write(w, r, connect.NewError(connect.CodeResourceExhausted, nil))
 					return
