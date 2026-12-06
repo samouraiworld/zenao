@@ -17,9 +17,10 @@ func (s *ZenaoServer) ListCommunitiesByEvent(ctx context.Context, req *connect.R
 
 	var cmts []*zeni.Community
 	var infos []*zenaov1.CommunityInfo
+	limit := clampListCommunitiesLimit(req.Msg.Limit)
 	if err := s.DB.TxWithSpan(ctx, "ListCommunitiesByEvent", func(tx zeni.DB) error {
 		var err error
-		cmts, err = tx.ListCommunities(zeni.EntityTypeEvent, req.Msg.EventId, zeni.RoleEvent, int(req.Msg.Limit), int(req.Msg.Offset))
+		cmts, err = tx.ListCommunities(zeni.EntityTypeEvent, req.Msg.EventId, zeni.RoleEvent, limit, int(req.Msg.Offset))
 		if err != nil {
 			return err
 		}

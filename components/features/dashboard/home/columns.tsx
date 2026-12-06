@@ -1,9 +1,9 @@
 import { ColumnDef } from "@tanstack/react-table";
 import { EllipsisVertical } from "lucide-react";
 import Link from "next/link";
-import { format as formatTZ } from "date-fns-tz";
+import { format as formatTZ, formatInTimeZone } from "date-fns-tz";
 import { fromUnixTime } from "date-fns";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Button } from "@/components/shadcn/button";
 import { DataTableColumnHeader } from "@/components/widgets/data-table/data-table-column-header";
@@ -15,6 +15,23 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/shadcn/dropdown-menu";
+
+function DashboardEventDateCell({ startDate }: { startDate: bigint | number }) {
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  const date = fromUnixTime(Number(startDate));
+  return (
+    <Text size="sm" variant="secondary">
+      {mounted
+        ? formatTZ(date, "PPp O")
+        : formatInTimeZone(date, "UTC", "PPp O")}
+    </Text>
+  );
+}
 
 export const useEventsTableColumns: () => ColumnDef<SafeEventUser>[] = () => {
   const t = useTranslations("dashboard.eventsTable");
@@ -28,12 +45,7 @@ export const useEventsTableColumns: () => ColumnDef<SafeEventUser>[] = () => {
           <DataTableColumnHeader column={column} title={t("date-column")} />
         ),
         cell: ({ row }) => (
-          <Text size="sm" variant="secondary">
-            {formatTZ(
-              fromUnixTime(Number(row.original.event.startDate)),
-              "PPp O",
-            )}
-          </Text>
+          <DashboardEventDateCell startDate={row.original.event.startDate} />
         ),
         enableHiding: false,
       },

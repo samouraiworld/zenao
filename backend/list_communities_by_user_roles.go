@@ -23,11 +23,12 @@ func (s *ZenaoServer) ListCommunitiesByUserRoles(ctx context.Context, req *conne
 	}
 
 	var communityUsers []*zenaov1.CommunityUser
+	limit := clampListCommunitiesLimit(req.Msg.Limit)
 	if err := s.DB.TxWithSpan(ctx, "ListCommunitiesByUserRoles", func(tx zeni.DB) error {
 		communitiesWithRoles, err := tx.ListCommunitiesByUserRoles(
 			req.Msg.UserId,
 			req.Msg.Roles,
-			int(req.Msg.Limit),
+			limit,
 			int(req.Msg.Offset),
 		)
 		if err != nil {

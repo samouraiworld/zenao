@@ -12,7 +12,7 @@ services:
       - default
       - ipfs
     ports:
-      - 4242:4242
+      - 127.0.0.1:4242:4242
     container_name: backend
     restart: always
     
