@@ -28,7 +28,7 @@ export const useEventsTableColumns: () => ColumnDef<SafeEventUser>[] = () => {
           <DataTableColumnHeader column={column} title={t("date-column")} />
         ),
         cell: ({ row }) => (
-          <Text size="sm" variant="secondary">
+          <Text size="sm" variant="secondary" suppressHydrationWarning>
             {formatTZ(
               fromUnixTime(Number(row.original.event.startDate)),
               "PPp O",

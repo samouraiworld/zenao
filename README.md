@@ -177,6 +177,7 @@ ZENAO_CLERK_SECRET_KEY=sk_test_...                    # Default: sk_test_...
 ZENAO_CLERK_AUTHORIZED_PARTIES=                       # Default: empty (comma-separated allowed 'azp' origins; set in production)
 ZENAO_DB=dev.db                                       # Default: dev.db
 ZENAO_ALLOWED_ORIGINS=*                               # Default: * (all origins)
+ZENAO_TRUSTED_PROXIES=                                # Default: empty (ignore forwarded headers; set trusted proxy CIDRs behind nginx)
 ZENAO_MAIL_SENDER=contact@mail.zenao.io               # Default: contact@mail.zenao.io
 ZENAO_RESEND_SECRET_KEY=                              # Default: empty (emails disabled)
 ZENAO_STRIPE_SECRET_KEY=sk_test_...                   # Default: empty (stripe disabled)
@@ -585,7 +586,7 @@ Use the **Configure Staging Stripe** GitHub Actions workflow to configure Stripe
 
 ### Rate Limiting
 
-The backend enforces pre-auth per-IP rate limiting (10 requests/second, burst of 20) across ConnectRPC endpoints before token verification, keeping only anonymous `Health` probes exempt. This protects payment, event, authentication lookup, and database endpoints against abuse.
+The backend enforces pre-auth per-IP rate limiting before token verification on ConnectRPC endpoints (10 requests/second, burst of 20; anonymous `Health` probes exempt) and on `/files` uploads (2 requests/second, burst of 10). When `ZENAO_TRUSTED_PROXIES` is configured (as in Docker Compose behind host nginx), the client IP is resolved right-to-left from `X-Forwarded-For` / `X-Real-IP`; otherwise socket peer IP is used directly. This protects payment, event, upload, authentication lookup, and database endpoints against abuse.
 
 ## Development Workflows
 

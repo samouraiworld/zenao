@@ -1,7 +1,7 @@
 "use client";
 
-import { Suspense } from "react";
-import { ClerkLoading, SignedIn } from "@clerk/nextjs";
+import { Suspense, useEffect, useState } from "react";
+import { ClerkLoaded, ClerkLoading, SignedIn } from "@clerk/nextjs";
 import { UserAvatarSignedButton } from "../user/user";
 import { UserMenu } from "../user/user-menu";
 import { Separator } from "@/components/shadcn/separator";
@@ -51,17 +51,28 @@ export default function DashboardHeader({ navbarStyle }: DashboardHeaderProps) {
 
 function DashboardUserMenu() {
   const { activeAccount } = useActiveAccount();
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  if (!mounted) {
+    return <Skeleton className="h-8 w-8 rounded-full" />;
+  }
 
   return (
     <>
       <ClerkLoading>
         <Skeleton className="h-8 w-8 rounded-full" />
       </ClerkLoading>
-      <SignedIn>
-        <UserMenu variant="dashboard">
-          <UserAvatarSignedButton userId={activeAccount?.id} />
-        </UserMenu>
-      </SignedIn>
+      <ClerkLoaded>
+        <SignedIn>
+          <UserMenu variant="dashboard">
+            <UserAvatarSignedButton userId={activeAccount?.id} />
+          </UserMenu>
+        </SignedIn>
+      </ClerkLoaded>
     </>
   );
 }

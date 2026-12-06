@@ -29,7 +29,7 @@ export function isAllowedOptimizedImageSrc(src: string): boolean {
     return false;
   }
   if (src.startsWith("/")) {
-    return !src.startsWith("//");
+    return !src.startsWith("//") && !src.includes("\\");
   }
 
   try {

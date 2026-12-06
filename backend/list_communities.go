@@ -9,12 +9,29 @@ import (
 	"github.com/samouraiworld/zenao/backend/zeni"
 )
 
+const (
+	defaultListCommunitiesLimit = 20
+	maxListCommunitiesLimit     = 100
+)
+
+func clampListCommunitiesLimit(limit uint32) int {
+	switch {
+	case limit == 0:
+		return defaultListCommunitiesLimit
+	case limit > maxListCommunitiesLimit:
+		return maxListCommunitiesLimit
+	default:
+		return int(limit)
+	}
+}
+
 func (s *ZenaoServer) ListCommunities(ctx context.Context, req *connect.Request[zenaov1.ListCommunitiesRequest]) (*connect.Response[zenaov1.ListCommunitiesResponse], error) {
 	var cmts []*zeni.Community
 	var infos []*zenaov1.CommunityInfo
+	limit := clampListCommunitiesLimit(req.Msg.Limit)
 	if err := s.DB.TxWithSpan(ctx, "ListCommunities", func(tx zeni.DB) error {
 		var err error
-		cmts, err = tx.ListCommunities("", "", "", int(req.Msg.Limit), int(req.Msg.Offset))
+		cmts, err = tx.ListCommunities("", "", "", limit, int(req.Msg.Offset))
 		if err != nil {
 			return err
 		}

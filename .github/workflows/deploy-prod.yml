@@ -34,7 +34,7 @@ jobs:
 
       - name: Get current date
         id: date
-        run: echo "::set-output name=date::$(date +'%Y-%m-%d-%s')"
+        run: echo "date=$(date +'%Y-%m-%d-%s')" >> "$GITHUB_OUTPUT"
 
       - name: Validate Stripe credential
         shell: bash
@@ -166,7 +166,7 @@ jobs:
 
             docker compose -f prod.backend.docker-compose.yml up -d --wait otel-collector jaeger
             git restore prod.backend.docker-compose.yml
-            docker compose -f prod.backend.docker-compose.yml up -d --build backend
+            docker compose -f prod.backend.docker-compose.yml up -d --build --wait --wait-timeout 90 backend
 
             # IPFS node for file uploads, started after the backend leaves
             # maintenance mode: if it fails, only uploads are affected.
