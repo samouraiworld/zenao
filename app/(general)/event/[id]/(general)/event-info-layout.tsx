@@ -11,6 +11,7 @@ import dynamic from "next/dynamic";
 import Heading from "@/components/widgets/texts/heading";
 import Text from "@/components/widgets/texts/text";
 import { makeLocationFromEvent } from "@/lib/location";
+import { serializeJsonLd } from "@/lib/json-ld";
 import { web2URL } from "@/lib/uris";
 import { UserAvatarWithName } from "@/components/features/user/user";
 import { EventImage } from "@/components/features/event/event-image";
@@ -78,7 +79,7 @@ export function EventInfoLayout({
     <div className="flex flex-col w-full sm:h-full gap-8">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
       />
 
       <div className="flex flex-col w-full sm:flex-row sm:h-full gap-10">

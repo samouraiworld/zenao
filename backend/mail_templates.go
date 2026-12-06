@@ -157,9 +157,77 @@ type purchaseConfirmation struct {
 	SellerName      string
 	SupportEmail    string
 	SellerAddress   string
+	// Localized labels (set from the buyer's locale)
+	PreviewText       string
+	HeadingDetails    string
+	DateAndTimeLabel  string
+	AddressLabel      string
+	OrderSummaryLabel string
+	OrderNumberLabel  string
+	AmountPaidLabel   string
+	SoldByLabel       string
+	SupportLabel      string
+	BuyerAddressLabel string
+	SeeEventLabel     string
 	// LegalNote explains that the formal payment receipt is issued by the seller
 	// (the community / merchant of record on Stripe), not by Zenao.
 	LegalNote string
+}
+
+// purchaseConfirmationLabels holds the user-facing strings of the purchase
+// confirmation email for one locale. PreviewText and LegalNote are fmt
+// templates taking the event title and the seller name respectively.
+type purchaseConfirmationLabels struct {
+	PreviewText           string
+	HeadingDetails        string
+	DateAndTimeLabel      string
+	AddressLabel          string
+	OrderSummaryLabel     string
+	OrderNumberLabel      string
+	AmountPaidLabel       string
+	SoldByLabel           string
+	SupportLabel          string
+	BuyerAddressLabel     string
+	SeeEventLabel         string
+	LegalNote             string
+	FallbackOrganizerName string
+}
+
+func purchaseConfirmationLabelsForLocale(locale string) purchaseConfirmationLabels {
+	switch strings.ToLower(strings.TrimSpace(locale)) {
+	case "fr":
+		return purchaseConfirmationLabels{
+			PreviewText:           "Achat confirmé pour %s",
+			HeadingDetails:        "Détails de l'événement :",
+			DateAndTimeLabel:      "DATE ET HEURE",
+			AddressLabel:          "ADRESSE",
+			OrderSummaryLabel:     "RÉCAPITULATIF DE LA COMMANDE",
+			OrderNumberLabel:      "Numéro de commande :",
+			AmountPaidLabel:       "Montant payé :",
+			SoldByLabel:           "Vendu par :",
+			SupportLabel:          "Assistance :",
+			BuyerAddressLabel:     "Adresse :",
+			SeeEventLabel:         "Voir l'événement",
+			LegalNote:             "Cet achat a été effectué auprès de %[1]s. Le reçu de paiement officiel est envoyé séparément par %[1]s via Stripe. Zenao exploite la plateforme en leur nom.",
+			FallbackOrganizerName: "l'organisateur de l'événement",
+		}
+	default: // "en" and unknown locales fall back to English
+		return purchaseConfirmationLabels{
+			PreviewText:           "Purchase confirmed for %s",
+			HeadingDetails:        "Event details:",
+			DateAndTimeLabel:      "DATE AND TIME",
+			AddressLabel:          "ADDRESS",
+			OrderSummaryLabel:     "ORDER SUMMARY",
+			OrderNumberLabel:      "Order number:",
+			AmountPaidLabel:       "Amount paid:",
+			SoldByLabel:           "Sold by:",
+			SupportLabel:          "Support:",
+			BuyerAddressLabel:     "Address:",
+			SeeEventLabel:         "See the event",
+			LegalNote:             "This purchase was made from %[1]s. The official payment receipt is sent separately by %[1]s through Stripe. Zenao operates the platform on their behalf.",
+			FallbackOrganizerName: "the event organizer",
+		}
+	}
 }
 
 // paymentSeller carries the merchant-of-record details shown to the buyer. In
@@ -172,7 +240,18 @@ type paymentSeller struct {
 	Address      string
 }
 
+// purchaseConfirmationMailContent renders the purchase confirmation email in
+// English (kept for backward compatibility).
 func purchaseConfirmationMailContent(event *zeni.Event, order *zeni.Order, seller paymentSeller, welcomeText string) (string, string, error) {
+	return purchaseConfirmationMailContentWithLocale("en", event, order, seller, welcomeText)
+}
+
+// purchaseConfirmationMailContentWithLocale renders the purchase confirmation
+// email in the given locale ("en", "fr", ...). Unknown locales fall back to
+// English.
+func purchaseConfirmationMailContentWithLocale(locale string, event *zeni.Event, order *zeni.Order, seller paymentSeller, welcomeText string) (string, string, error) {
+	labels := purchaseConfirmationLabelsForLocale(locale)
+
 	locStr, err := zeni.LocationToString(event.Location)
 	if err != nil {
 		return "", "", err
@@ -184,24 +263,35 @@ func purchaseConfirmationMailContent(event *zeni.Event, order *zeni.Order, selle
 
 	sellerName := strings.TrimSpace(seller.Name)
 	if sellerName == "" {
-		sellerName = "the event organizer"
+		sellerName = labels.FallbackOrganizerName
 	}
 
 	data := purchaseConfirmation{
-		ImageURL:        web2URL(event.ImageURI) + "?img-width=960&img-height=540&img-fit=cover&dpr=2",
-		CalendarIconURL: "https://zenao.io/images/mail-calendar-icon.png",
-		PinIconURL:      "https://zenao.io/images/mail-pin-icon.png",
-		EventName:       event.Title,
-		TimeText:        event.StartDate.In(tz).Format(time.ANSIC) + " - " + event.EndDate.In(tz).Format(time.ANSIC),
-		LocationText:    locStr,
-		EventURL:        eventPublicURL(event.ID),
-		WelcomeText:     welcomeText,
-		OrderID:         order.ID,
-		AmountText:      formatAmountMinor(order.AmountMinor, order.CurrencyCode),
-		SellerName:      sellerName,
-		SupportEmail:    strings.TrimSpace(seller.SupportEmail),
-		SellerAddress:   strings.TrimSpace(seller.Address),
-		LegalNote:       "This purchase was made from " + sellerName + ". The official payment receipt is sent separately by " + sellerName + " through Stripe. Zenao operates the platform on their behalf.",
+		ImageURL:          web2URL(event.ImageURI) + "?img-width=960&img-height=540&img-fit=cover&dpr=2",
+		CalendarIconURL:   "https://zenao.io/images/mail-calendar-icon.png",
+		PinIconURL:        "https://zenao.io/images/mail-pin-icon.png",
+		EventName:         event.Title,
+		TimeText:          event.StartDate.In(tz).Format(time.ANSIC) + " - " + event.EndDate.In(tz).Format(time.ANSIC),
+		LocationText:      locStr,
+		EventURL:          eventPublicURL(event.ID),
+		WelcomeText:       welcomeText,
+		OrderID:           order.ID,
+		AmountText:        formatAmountMinor(order.AmountMinor, order.CurrencyCode),
+		SellerName:        sellerName,
+		SupportEmail:      strings.TrimSpace(seller.SupportEmail),
+		SellerAddress:     strings.TrimSpace(seller.Address),
+		PreviewText:       fmt.Sprintf(labels.PreviewText, event.Title),
+		HeadingDetails:    labels.HeadingDetails,
+		DateAndTimeLabel:  labels.DateAndTimeLabel,
+		AddressLabel:      labels.AddressLabel,
+		OrderSummaryLabel: labels.OrderSummaryLabel,
+		OrderNumberLabel:  labels.OrderNumberLabel,
+		AmountPaidLabel:   labels.AmountPaidLabel,
+		SoldByLabel:       labels.SoldByLabel,
+		SupportLabel:      labels.SupportLabel,
+		BuyerAddressLabel: labels.BuyerAddressLabel,
+		SeeEventLabel:     labels.SeeEventLabel,
+		LegalNote:         fmt.Sprintf(labels.LegalNote, sellerName),
 	}
 
 	buf := &strings.Builder{}

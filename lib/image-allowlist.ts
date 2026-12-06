@@ -1,0 +1,62 @@
+const STATIC_ALLOWED_HOSTNAMES = new Set([
+  "zenao.io",
+  "upload.wikimedia.org",
+  "img.clerk.com",
+]);
+
+export function getGatewayHostname(
+  gatewayValue = process.env.NEXT_PUBLIC_GATEWAY_URL,
+): string | null {
+  const trimmed = gatewayValue?.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  try {
+    const withProtocol = trimmed.includes("://")
+      ? trimmed
+      : `https://${trimmed}`;
+    const parsed = new URL(withProtocol);
+    return parsed.hostname ? parsed.hostname.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isAllowedOptimizedImageSrc(src: string): boolean {
+  if (!src) {
+    return false;
+  }
+  if (src.startsWith("/")) {
+    return !src.startsWith("//");
+  }
+
+  try {
+    const url = new URL(src);
+    const hostname = url.hostname.toLowerCase();
+
+    if (
+      process.env.NODE_ENV === "development" &&
+      url.protocol === "http:" &&
+      (hostname === "localhost" || hostname === "127.0.0.1")
+    ) {
+      return true;
+    }
+
+    if (url.protocol !== "https:") {
+      return false;
+    }
+
+    if (
+      STATIC_ALLOWED_HOSTNAMES.has(hostname) ||
+      hostname.endsWith(".zenao.io")
+    ) {
+      return true;
+    }
+
+    const gatewayHostname = getGatewayHostname();
+    return gatewayHostname !== null && hostname === gatewayHostname;
+  } catch {
+    return false;
+  }
+}

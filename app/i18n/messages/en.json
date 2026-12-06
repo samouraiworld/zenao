@@ -822,9 +822,21 @@
   },
   "dashboard": {
     "upgradePlan": {
-      "title": "Upgrade your plan",
-      "subtitle": "You are currently on the {currentPlan} plan. To access this feature, please consider upgrading to a higher plan.",
-      "contact-us": "Contact us for upgrade"
+      "badge": "Zenao Pro",
+      "title": "Upgrade to Zenao Pro",
+      "subtitle": "You are currently on the {currentPlan} plan. Zenao Pro unlocks team features for organizers who need more.",
+      "free-title": "Free Community",
+      "free-description": "Create events, sell tickets and manage your community.",
+      "free-price": "Free — 0% platform fee",
+      "pro-title": "Zenao Pro",
+      "pro-description": "The monthly plan for teams and professional organizers.",
+      "pro-feature-teams": "Teams and shared event management",
+      "pro-feature-broadcast": "Broadcast messaging to attendees",
+      "pro-feature-support": "Priority support",
+      "pro-price": "Monthly subscription, billed monthly",
+      "contact-us": "Contact us on Discord to upgrade",
+      "dialog-title": "Zenao Pro",
+      "dialog-subtitle": "Teams, broadcast messaging and priority support — upgrade to Zenao Pro."
     },
     "signout-desc": "Log in to access your dashboard",
     "sidebar": {
@@ -852,6 +864,7 @@
       "personal-account": "Personal account",
       "team": "Team",
       "create-team": "Create a team",
+      "create-team-pro": "Create a team (Pro)",
       "profile": "Profile",
       "language": "Language",
       "theme": "Theme",

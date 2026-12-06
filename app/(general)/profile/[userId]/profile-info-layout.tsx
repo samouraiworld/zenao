@@ -4,6 +4,7 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { Person, WithContext } from "schema-dts";
 import { useTranslations } from "next-intl";
 
+import { serializeJsonLd } from "@/lib/json-ld";
 import { profileOptions } from "@/lib/queries/profile";
 import ProfileHeader from "@/components/features/profile/profile-header";
 
@@ -38,7 +39,7 @@ export function ProfileInfoLayout({
     <div className="flex flex-col gap-10 mb-8 md:mb-12">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
       />
 
       <ProfileHeader

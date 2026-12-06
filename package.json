@@ -18,7 +18,7 @@
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.9.0",
-    "@clerk/nextjs": "^6.33.7",
+    "@clerk/nextjs": "^6.39.11",
     "@connectrpc/connect": "^2.1.0",
     "@connectrpc/connect-web": "^2.1.0",
     "@dnd-kit/core": "^6.3.1",
@@ -69,7 +69,7 @@
     "leaflet": "^1.9.4",
     "leaflet-geosearch": "^4.1.0",
     "lucide-react": "^0.546.0",
-    "next": "^15.5.12",
+    "next": "15.5.29",
     "next-intl": "^4.3.12",
     "next-plausible": "^3.12.5",
     "next-qrcode": "^2.5.1",
@@ -78,9 +78,9 @@
     "nuqs": "^2.4.1",
     "patch-package": "^8.0.0",
     "pinata-web3": "^0.5.4",
-    "react": "19.1.1",
+    "react": "19.2.9",
     "react-day-picker": "^9.5.0",
-    "react-dom": "19.1.1",
+    "react-dom": "19.2.9",
     "react-hook-form": "^7.54.2",
     "react-leaflet": "^5.0.0",
     "react-markdown": "^9.1.0",
@@ -116,7 +116,7 @@
     "@types/sha.js": "^2.4.4",
     "cypress": "^15.21.2",
     "eslint": "^9",
-    "eslint-config-next": "15.5.4",
+    "eslint-config-next": "15.5.29",
     "eslint-config-prettier": "^10.0.1",
     "eslint-import-resolver-typescript": "^4.3.4",
     "eslint-plugin-prettier": "^5.2.2",
@@ -131,6 +131,13 @@
   "overrides": {
     "@types/react": "19.1.16",
     "@types/react-dom": "19.1.9",
-    "serialize-javascript": "^7.0.3"
+    "serialize-javascript": "^7.0.3",
+    "protobufjs": "7.6.6",
+    "axios": "1.22.0",
+    "sharp": "0.35.6",
+    "cross-spawn": "7.1.2",
+    "@react-email/preview-server": {
+      "next": "16.5.0"
+    }
   }
 }

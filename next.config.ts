@@ -3,9 +3,12 @@
 import { withSentryConfig } from "@sentry/nextjs";
 import type { NextConfig } from "next";
 import createNextIntlPlugin from "next-intl/plugin";
+import { getGatewayHostname } from "./lib/image-allowlist";
 import packageJson from "./package.json";
 
 const withNextIntl = createNextIntlPlugin("./app/i18n/request.ts");
+const gatewayHostname = getGatewayHostname();
+const isDevelopment = process.env.NODE_ENV === "development";
 
 const nextConfig: NextConfig = {
   env: {
@@ -17,8 +20,43 @@ const nextConfig: NextConfig = {
     remotePatterns: [
       {
         protocol: "https",
-        hostname: "**",
+        hostname: "zenao.io",
       },
+      {
+        protocol: "https",
+        hostname: "*.zenao.io",
+      },
+      {
+        protocol: "https",
+        hostname: "upload.wikimedia.org",
+      },
+      {
+        protocol: "https",
+        hostname: "img.clerk.com",
+      },
+      ...(gatewayHostname &&
+      gatewayHostname !== "zenao.io" &&
+      !gatewayHostname.endsWith(".zenao.io")
+        ? [
+            {
+              protocol: "https" as const,
+              hostname: gatewayHostname,
+            },
+          ]
+        : []),
+      // Local development only
+      ...(isDevelopment
+        ? [
+            {
+              protocol: "http" as const,
+              hostname: "localhost",
+            },
+            {
+              protocol: "http" as const,
+              hostname: "127.0.0.1",
+            },
+          ]
+        : []),
     ],
   },
   experimental: {
@@ -58,8 +96,8 @@ const nextConfig: NextConfig = {
 
     const cspDirectives = [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://js.stripe.com https://*.clerk.accounts.dev https://clerk.zenao.io https://challenges.cloudflare.com https://plausible.io https://unpkg.com",
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com",
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://js.stripe.com https://*.clerk.accounts.dev https://clerk.zenao.io https://challenges.cloudflare.com https://plausible.io",
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "img-src 'self' data: blob: https: http:",
       "font-src 'self' https://fonts.gstatic.com",
       `connect-src 'self'${backendCspOrigin ? ` ${backendCspOrigin}` : ""} https://*.clerk.accounts.dev https://clerk.zenao.io https://*.clerk.com https://*.sentry.io https://*.ingest.sentry.io https://sentry.samourai.pro https://*.pinata.cloud https://pinata.zenao.io https://api.stripe.com https://plausible.io wss://*.clerk.accounts.dev wss://clerk.zenao.io https://tile.openstreetmap.org https://nominatim.openstreetmap.org`,
@@ -120,8 +158,9 @@ export default withSentryConfig(withNextIntl(nextConfig), {
   // For all available options, see:
   // https://www.npmjs.com/package/@sentry/webpack-plugin#options
 
-  org: "sentry",
-  project: "zenao",
+  org: process.env.SENTRY_ORG_SLUG ?? "sentry",
+  project: process.env.SENTRY_PROJECT_SLUG ?? "zenao",
+  sentryUrl: process.env.SENTRY_URL,
 
   // Only print logs for uploading source maps in CI
   silent: !process.env.CI,

@@ -15,20 +15,7 @@ import Heading from "@/components/widgets/texts/heading";
 import Text from "@/components/widgets/texts/text";
 import { Button } from "@/components/shadcn/button";
 import { eventOptions } from "@/lib/queries/event";
-
-const normalizeReturnPath = (value: string | null) => {
-  if (!value) {
-    return "/";
-  }
-  if (
-    !value.startsWith("/") ||
-    value.startsWith("//") ||
-    value.includes("..")
-  ) {
-    return "/";
-  }
-  return value;
-};
+import { normalizeReturnPath } from "@/lib/return-path";
 
 export default function CheckoutConfirmationPage() {
   const t = useTranslations("event.checkout-confirmation-page");
