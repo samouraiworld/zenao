@@ -10,6 +10,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -314,28 +315,50 @@ func buildPNGHeaderOnly(width, height uint32) []byte {
 	return buf.Bytes()
 }
 
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return fn(r)
+}
+
+type countingReadCloser struct {
+	rc    io.ReadCloser
+	bytes *atomic.Int64
+}
+
+func (c *countingReadCloser) Read(p []byte) (int, error) {
+	n, err := c.rc.Read(p)
+	c.bytes.Add(int64(n))
+	return n, err
+}
+
+func (c *countingReadCloser) Close() error {
+	return c.rc.Close()
+}
+
 func TestImageFetchEarlyTypeSniffAvoidsFullBuffer(t *testing.T) {
-	var written atomic.Int64
+	payload := []byte("<html>" + strings.Repeat("A", 1<<20) + "</html>")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		chunk := []byte("<html>" + strings.Repeat("A", 64*1024) + "</html>")
-		for range 400 {
-			n, err := w.Write(chunk)
-			written.Add(int64(n))
-			if err != nil {
-				return
-			}
-			if fl, ok := w.(http.Flusher); ok {
-				fl.Flush()
-			}
-		}
+		_, _ = w.Write(payload)
 	}))
 	defer srv.Close()
 
 	f := newImageFetcher(mustImageFetchPolicy(t, srv.URL))
+	var bytesRead atomic.Int64
+	base := f.client.Transport
+	f.client.Transport = roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		resp, err := base.RoundTrip(r)
+		if err != nil {
+			return nil, err
+		}
+		resp.Body = &countingReadCloser{rc: resp.Body, bytes: &bytesRead}
+		return resp, nil
+	})
+
 	_, err := f.fetch(context.Background(), srv.URL+"/ipfs/not-an-image")
 	require.ErrorContains(t, err, "unsupported image type")
-	require.Less(t, written.Load(), int64(256*1024))
+	require.LessOrEqual(t, bytesRead.Load(), int64(imageFetchSniffBytes))
 }
 
 func TestImageFetchRedactsRejectedQueryValues(t *testing.T) {
