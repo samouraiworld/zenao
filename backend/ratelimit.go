@@ -1,6 +1,7 @@
 package main
 
 import (
+	"container/list"
 	"net"
 	"net/http"
 	"net/netip"
@@ -18,16 +19,18 @@ const (
 	maxRateLimitEntries  = 65536
 )
 
-// rateLimitEntry tracks the limiter and last-seen time for a given key (IP address or prefix).
+// rateLimitEntry tracks the key, limiter, and last-seen time for a given IP address or prefix.
 type rateLimitEntry struct {
+	key      string
 	limiter  *rate.Limiter
 	lastSeen time.Time
 }
 
-// RateLimiter provides per-IP rate limiting for ConnectRPC endpoints.
+// RateLimiter provides per-IP rate limiting for ConnectRPC and HTTP endpoints.
 type RateLimiter struct {
 	mu       sync.Mutex
-	entries  map[string]*rateLimitEntry
+	entries  map[string]*list.Element
+	lru      *list.List
 	rate     rate.Limit
 	burst    int
 	cleanTTL time.Duration
@@ -36,11 +39,12 @@ type RateLimiter struct {
 }
 
 // NewRateLimiter creates a rate limiter that allows 'r' requests per second
-// with a burst capacity of 'b' per unique IP address.
+// with a burst capacity of 'b' per unique IP address or prefix.
 // Stale entries are cleaned up after 'cleanTTL'.
 func NewRateLimiter(r rate.Limit, b int, cleanTTL time.Duration) *RateLimiter {
 	rl := &RateLimiter{
-		entries:  make(map[string]*rateLimitEntry),
+		entries:  make(map[string]*list.Element),
+		lru:      list.New(),
 		rate:     r,
 		burst:    b,
 		cleanTTL: cleanTTL,
@@ -76,42 +80,35 @@ func (rl *RateLimiter) Close() {
 	})
 }
 
-// getLimiter returns or creates a rate limiter for the given key.
+// getLimiter returns or creates a rate limiter for the given key in O(1) time.
 func (rl *RateLimiter) getLimiter(key string) *rate.Limiter {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 
 	now := time.Now()
-	if entry, exists := rl.entries[key]; exists {
+	if elem, exists := rl.entries[key]; exists {
+		entry := elem.Value.(*rateLimitEntry)
 		entry.lastSeen = now
+		rl.lru.MoveToBack(elem)
 		return entry.limiter
 	}
 
-	if len(rl.entries) >= maxRateLimitEntries {
-		rl.cleanupLocked(now.Add(-rl.cleanTTL))
-	}
 	for len(rl.entries) >= maxRateLimitEntries {
-		var oldestKey string
-		var oldestTime time.Time
-		first := true
-		for k, e := range rl.entries {
-			if first || e.lastSeen.Before(oldestTime) {
-				oldestKey = k
-				oldestTime = e.lastSeen
-				first = false
-			}
-		}
-		if oldestKey == "" {
+		front := rl.lru.Front()
+		if front == nil {
 			break
 		}
-		delete(rl.entries, oldestKey)
+		evicted := rl.lru.Remove(front).(*rateLimitEntry)
+		delete(rl.entries, evicted.key)
 	}
 
 	entry := &rateLimitEntry{
+		key:      key,
 		limiter:  rate.NewLimiter(rl.rate, rl.burst),
 		lastSeen: now,
 	}
-	rl.entries[key] = entry
+	elem := rl.lru.PushBack(entry)
+	rl.entries[key] = elem
 	return entry.limiter
 }
 
@@ -123,10 +120,15 @@ func (rl *RateLimiter) cleanup() {
 }
 
 func (rl *RateLimiter) cleanupLocked(cutoff time.Time) {
-	for key, entry := range rl.entries {
-		if entry.lastSeen.Before(cutoff) {
-			delete(rl.entries, key)
+	for front := rl.lru.Front(); front != nil; {
+		entry := front.Value.(*rateLimitEntry)
+		if !entry.lastSeen.Before(cutoff) {
+			break
 		}
+		next := front.Next()
+		rl.lru.Remove(front)
+		delete(rl.entries, entry.key)
+		front = next
 	}
 }
 

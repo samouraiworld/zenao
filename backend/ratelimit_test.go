@@ -232,11 +232,18 @@ func TestRateLimitMiddlewareTrustedProxyClientIP(t *testing.T) {
 
 		capped := NewRateLimiter(1, 1, time.Minute)
 		t.Cleanup(capped.Close)
-		for i := 0; i < maxRateLimitEntries+25; i++ {
+		for i := 0; i < maxRateLimitEntries+20000; i++ {
 			capped.getLimiter(fmt.Sprintf("k-%d", i))
+			if i == maxRateLimitEntries {
+				// Refresh an existing surviving key before further churn to verify LRU ordering.
+				capped.getLimiter(fmt.Sprintf("k-%d", i))
+			}
 		}
-		if len(capped.entries) > maxRateLimitEntries {
-			t.Fatalf("rate limiter map grew to %d (> cap %d)", len(capped.entries), maxRateLimitEntries)
+		if len(capped.entries) != maxRateLimitEntries || capped.lru.Len() != maxRateLimitEntries {
+			t.Fatalf("rate limiter map/lru size mismatch: entries=%d lru=%d (expected %d)", len(capped.entries), capped.lru.Len(), maxRateLimitEntries)
+		}
+		if _, exists := capped.entries["k-0"]; exists {
+			t.Fatalf("expected oldest key k-0 to be evicted")
 		}
 	})
 }

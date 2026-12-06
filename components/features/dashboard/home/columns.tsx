@@ -1,7 +1,7 @@
 import { ColumnDef } from "@tanstack/react-table";
 import { EllipsisVertical } from "lucide-react";
 import Link from "next/link";
-import { format as formatTZ } from "date-fns-tz";
+import { format as formatTZ, formatInTimeZone } from "date-fns-tz";
 import { fromUnixTime } from "date-fns";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
@@ -28,7 +28,7 @@ function DashboardEventDateCell({ startDate }: { startDate: bigint | number }) {
     <Text size="sm" variant="secondary">
       {mounted
         ? formatTZ(date, "PPp O")
-        : formatTZ(date, "PPp O", { timeZone: "UTC" })}
+        : formatInTimeZone(date, "UTC", "PPp O")}
     </Text>
   );
 }
