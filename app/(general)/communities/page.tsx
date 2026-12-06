@@ -3,6 +3,7 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Suspense, useMemo } from "react";
 import Link from "next/link";
+import { useTranslations } from "next-intl";
 import CommunitiesLoadingPage from "./loading";
 import {
   communitiesList,
@@ -10,11 +11,17 @@ import {
 } from "@/lib/queries/community";
 import CommunityCard from "@/components/community/community-card";
 import CommunityCardSkeleton from "@/components/community/community-card-skeleton";
+import { Button } from "@/components/shadcn/button";
+import Text from "@/components/widgets/texts/text";
 
 function CommunitiesListPage() {
-  const { data: communitiesPages, isPending } = useInfiniteQuery(
-    communitiesList(DEFAULT_COMMUNITIES_LIMIT),
-  );
+  const tError = useTranslations("error");
+  const {
+    data: communitiesPages,
+    isPending,
+    isError,
+    refetch,
+  } = useInfiniteQuery(communitiesList(DEFAULT_COMMUNITIES_LIMIT));
   const communities = useMemo(
     () => communitiesPages?.pages.flat() ?? [],
     [communitiesPages],
@@ -22,6 +29,17 @@ function CommunitiesListPage() {
 
   if (isPending) {
     return <CommunitiesLoadingPage />;
+  }
+
+  if (isError && !communitiesPages) {
+    return (
+      <div className="flex flex-col items-start gap-3 py-6">
+        <Text>{tError("unexpected-error-occurred")}</Text>
+        <Button variant="outline" onClick={() => refetch()}>
+          {tError("retry-button")}
+        </Button>
+      </div>
+    );
   }
 
   return (

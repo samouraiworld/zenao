@@ -12,6 +12,7 @@ import { profileOptions } from "@/lib/queries/profile";
 import { web2URL } from "@/lib/uris";
 import { deserializeWithFrontMatter } from "@/lib/serialization";
 import { communityDetailsSchema } from "@/types/schemas";
+import { isValidUint64Id } from "@/lib/route-id";
 
 interface PageProps {
   params: Promise<{ id: string }>;
@@ -28,8 +29,7 @@ export async function generateMetadata({
 }: PageProps): Promise<Metadata> {
   const { id: communityId } = await params;
 
-  // Validate communityId is numeric before calling backend (prevents strconv.ParseUint errors)
-  if (!communityId || !/^\d+$/.test(communityId)) {
+  if (!isValidUint64Id(communityId)) {
     notFound();
   }
 
@@ -80,8 +80,7 @@ async function CommunityPageLayout({ params, children }: PageProps) {
   const queryClient = getQueryClient();
   const { id: communityId } = await params;
 
-  // Validate communityId is numeric before calling backend
-  if (!communityId || !/^\d+$/.test(communityId)) {
+  if (!isValidUint64Id(communityId)) {
     notFound();
   }
 
@@ -93,29 +92,14 @@ async function CommunityPageLayout({ params, children }: PageProps) {
     notFound();
   }
 
-  const prefetchTasks: Promise<unknown>[] = communityData.administrators.map(
-    (admin) => queryClient.prefetchQuery(profileOptions(admin)),
-  );
-
-  // Prefetch all members profiles cleanly without rejecting SSR dehydration on transient errors
-  try {
-    const members = await queryClient.fetchQuery(
-      communityUsersWithRoles(communityId, ["member"]),
-    );
-    for (const member of members) {
-      prefetchTasks.push(
-        queryClient.prefetchQuery(profileOptions(member.entityId)),
-      );
-    }
-  } catch {
-    // Client-side query will retry if needed
-  }
-
-  prefetchTasks.push(
+  // Prefetch membership/event collections without blocking SSR on full member profiles
+  await Promise.allSettled([
+    ...communityData.administrators.map((admin) =>
+      queryClient.prefetchQuery(profileOptions(admin)),
+    ),
+    queryClient.prefetchQuery(communityUsersWithRoles(communityId, ["member"])),
     queryClient.prefetchQuery(communityUsersWithRoles(communityId, ["event"])),
-  );
-
-  await Promise.allSettled(prefetchTasks);
+  ]);
 
   let dehydratedState;
   try {

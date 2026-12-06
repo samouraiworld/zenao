@@ -23,6 +23,8 @@ type RateLimiter struct {
 	rate     rate.Limit
 	burst    int
 	cleanTTL time.Duration
+	stopCh   chan struct{}
+	stopOnce sync.Once
 }
 
 // NewRateLimiter creates a rate limiter that allows 'r' requests per second
@@ -34,18 +36,36 @@ func NewRateLimiter(r rate.Limit, b int, cleanTTL time.Duration) *RateLimiter {
 		rate:     r,
 		burst:    b,
 		cleanTTL: cleanTTL,
+		stopCh:   make(chan struct{}),
 	}
 
 	// Background cleanup of stale rate limit entries
 	go func() {
 		ticker := time.NewTicker(cleanTTL)
 		defer ticker.Stop()
-		for range ticker.C {
-			rl.cleanup()
+		for {
+			select {
+			case <-ticker.C:
+				rl.cleanup()
+			case <-rl.stopCh:
+				return
+			}
 		}
 	}()
 
 	return rl
+}
+
+// Close stops the background cleanup goroutine.
+func (rl *RateLimiter) Close() {
+	if rl == nil {
+		return
+	}
+	rl.stopOnce.Do(func() {
+		if rl.stopCh != nil {
+			close(rl.stopCh)
+		}
+	})
 }
 
 // getLimiter returns or creates a rate limiter for the given key.
@@ -87,18 +107,11 @@ func extractIP(addr string) string {
 	return host
 }
 
-// readOnlyProcedures lists safe read-only query RPCs eligible for the higher read rate limit.
-// Sensitive reads (e.g. GetCommunityPayoutStatus calling Stripe, ValidatePassword, ExportParticipants)
-// and all mutation or unknown RPCs intentionally stay on the strict mutation limiter (fail-closed).
+// readOnlyProcedures lists strictly unauthenticated, side-effect-free DB read RPCs
+// eligible for the higher read rate limit.
+// Any RPC that calls GetActor/EnsureUserExists, external APIs (Clerk/Stripe), password checks,
+// heavy exports, mutations, or unknown procedures intentionally remains on the strict mutation limiter.
 var readOnlyProcedures = map[string]struct{}{
-	"/zenao.v1.ZenaoService/GetUserInfo":                {},
-	"/zenao.v1.ZenaoService/GetEventGatekeepers":        {},
-	"/zenao.v1.ZenaoService/GetEventTickets":            {},
-	"/zenao.v1.ZenaoService/GetUserOrders":              {},
-	"/zenao.v1.ZenaoService/GetOrderDetails":            {},
-	"/zenao.v1.ZenaoService/GetCommunityAdministrators": {},
-	"/zenao.v1.ZenaoService/GetUserTeams":               {},
-	"/zenao.v1.ZenaoService/GetTeamMembers":             {},
 	"/zenao.v1.ZenaoService/EntityRoles":                {},
 	"/zenao.v1.ZenaoService/EntitiesWithRoles":          {},
 	"/zenao.v1.ZenaoService/GetCommunity":               {},
@@ -107,7 +120,6 @@ var readOnlyProcedures = map[string]struct{}{
 	"/zenao.v1.ZenaoService/ListCommunitiesByUserRoles": {},
 	"/zenao.v1.ZenaoService/GetEvent":                   {},
 	"/zenao.v1.ZenaoService/ListEvents":                 {},
-	"/zenao.v1.ZenaoService/ListEventsByUserRoles":      {},
 	"/zenao.v1.ZenaoService/GetPost":                    {},
 	"/zenao.v1.ZenaoService/GetFeedPosts":               {},
 	"/zenao.v1.ZenaoService/GetChildrenPosts":           {},

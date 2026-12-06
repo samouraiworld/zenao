@@ -35,6 +35,8 @@ func callRateLimitedProc(t *testing.T, interceptor connect.UnaryInterceptorFunc,
 func TestRateLimitInterceptorHealthExempt(t *testing.T) {
 	mutLimiter := NewRateLimiter(0.01, 1, time.Minute)
 	readLimiter := NewRateLimiter(0.01, 1, time.Minute)
+	t.Cleanup(mutLimiter.Close)
+	t.Cleanup(readLimiter.Close)
 	interceptor := NewRateLimitInterceptor(mutLimiter, readLimiter)
 
 	for i := 0; i < 5; i++ {
@@ -56,6 +58,15 @@ func TestRateLimitInterceptorMutationsAndSensitiveFailClosed(t *testing.T) {
 		"/zenao.v1.ZenaoService/ValidatePassword",
 		"/zenao.v1.ZenaoService/GetCommunityPayoutStatus",
 		"/zenao.v1.ZenaoService/ExportParticipants",
+		"/zenao.v1.ZenaoService/GetEventTickets",
+		"/zenao.v1.ZenaoService/GetOrderDetails",
+		"/zenao.v1.ZenaoService/GetCommunityAdministrators",
+		"/zenao.v1.ZenaoService/GetEventGatekeepers",
+		"/zenao.v1.ZenaoService/GetTeamMembers",
+		"/zenao.v1.ZenaoService/GetUserTeams",
+		"/zenao.v1.ZenaoService/GetUserInfo",
+		"/zenao.v1.ZenaoService/GetUserOrders",
+		"/zenao.v1.ZenaoService/ListEventsByUserRoles",
 		"/zenao.v1.ZenaoService/UnknownRPC",
 	}
 
@@ -63,6 +74,8 @@ func TestRateLimitInterceptorMutationsAndSensitiveFailClosed(t *testing.T) {
 		t.Run(proc, func(t *testing.T) {
 			mutLimiter := NewRateLimiter(0.01, 2, time.Minute)
 			readLimiter := NewRateLimiter(100, 50, time.Minute)
+			t.Cleanup(mutLimiter.Close)
+			t.Cleanup(readLimiter.Close)
 			interceptor := NewRateLimitInterceptor(mutLimiter, readLimiter)
 
 			for i := 0; i < 2; i++ {
@@ -80,6 +93,8 @@ func TestRateLimitInterceptorMutationsAndSensitiveFailClosed(t *testing.T) {
 func TestRateLimitInterceptorReadOnlyIsolation(t *testing.T) {
 	mutLimiter := NewRateLimiter(0.01, 1, time.Minute)
 	readLimiter := NewRateLimiter(0.01, 5, time.Minute)
+	t.Cleanup(mutLimiter.Close)
+	t.Cleanup(readLimiter.Close)
 	interceptor := NewRateLimitInterceptor(mutLimiter, readLimiter)
 
 	readProcs := []string{
@@ -87,7 +102,7 @@ func TestRateLimitInterceptorReadOnlyIsolation(t *testing.T) {
 		"/zenao.v1.ZenaoService/ListEvents",
 		"/zenao.v1.ZenaoService/ListCommunities",
 		"/zenao.v1.ZenaoService/GetCommunity",
-		"/zenao.v1.ZenaoService/GetEvent",
+		"/zenao.v1.ZenaoService/GetUsersProfile",
 	}
 
 	for i, proc := range readProcs {
@@ -109,6 +124,7 @@ func TestRateLimitInterceptorReadOnlyIsolation(t *testing.T) {
 
 func TestRateLimitInterceptorNilFallbacks(t *testing.T) {
 	mutLimiter := NewRateLimiter(0.01, 1, time.Minute)
+	t.Cleanup(mutLimiter.Close)
 	interceptor := NewRateLimitInterceptor(mutLimiter, nil)
 
 	if code := callRateLimitedProc(t, interceptor, "/zenao.v1.ZenaoService/GetEvent", "198.51.100.40:7777"); code != http.StatusOK {

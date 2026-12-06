@@ -7,6 +7,7 @@ import { getQueryClient } from "@/lib/get-query-client";
 import { eventOptions } from "@/lib/queries/event";
 import { web2URL } from "@/lib/uris";
 import EventDashboardQuickAccessBanner from "@/components/features/event/event-dashboard-quick-access-banner";
+import { isValidUint64Id } from "@/lib/route-id";
 
 type Props = {
   params: Promise<{ id: string }>;
@@ -16,8 +17,7 @@ type Props = {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { id } = await params;
 
-  // Validate id is numeric before calling backend (prevents strconv.ParseUint errors)
-  if (!id || !/^\d+$/.test(id)) {
+  if (!isValidUint64Id(id)) {
     notFound();
   }
 
@@ -40,8 +40,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function EventLayout({ params, children }: Props) {
   const p = await params;
 
-  // Validate id is numeric before calling backend
-  if (!p.id || !/^\d+$/.test(p.id)) {
+  if (!isValidUint64Id(p.id)) {
     notFound();
   }
 
