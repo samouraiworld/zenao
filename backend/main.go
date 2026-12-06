@@ -20,8 +20,6 @@ import (
 	"github.com/samouraiworld/zenao/backend/payment/zpstripe"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.uber.org/zap"
-	"golang.org/x/net/http2"
-	"golang.org/x/net/http2/h2c"
 
 	"github.com/samouraiworld/zenao/backend/czauth"
 	"github.com/samouraiworld/zenao/backend/gzdb"
@@ -222,10 +220,16 @@ const maxRequestBodyBytes = 4 << 20
 // newHTTPServer builds the API server with timeouts so slow or idle clients
 // cannot hold connections (and goroutines) open indefinitely.
 func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	// Serve unencrypted HTTP/2 alongside HTTP/1.1 behind the TLS-terminating reverse proxy.
+	protocols.SetUnencryptedHTTP2(true)
+
 	return &http.Server{
 		Addr: addr,
-		// Cap request body sizes before h2c buffering and use h2c so we can serve HTTP/2 without TLS.
-		Handler:           http.MaxBytesHandler(h2c.NewHandler(handler, &http2.Server{}), maxRequestBodyBytes),
+		// Cap request body sizes before HTTP parsing/buffering.
+		Handler:           http.MaxBytesHandler(handler, maxRequestBodyBytes),
+		Protocols:         protocols,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      5 * time.Minute,

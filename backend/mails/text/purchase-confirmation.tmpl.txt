@@ -1,40 +1,39 @@
 {{.WelcomeText}}
 
-
-EVENT DETAILS:
+{{.HeadingDetails}}
 
 {{.EventName}}
 
-DATE AND TIME
+{{.DateAndTimeLabel}}
 
 
 
 {{.TimeText}}
 
-ADDRESS
+{{.AddressLabel}}
 
 
 
 {{.LocationText}}
 
-ORDER SUMMARY
+{{.OrderSummaryLabel}}
 
-Order number: {{.OrderID}}
+{{.OrderNumberLabel}} {{.OrderID}}
 
-Amount paid: {{.AmountText}}
+{{.AmountPaidLabel}} {{.AmountText}}
 
-Sold by: {{.SellerName}}
+{{.SoldByLabel}} {{.SellerName}}
 
 {{if .SupportEmail}}
 
-Support: {{.SupportEmail}}
+{{.SupportLabel}} {{.SupportEmail}}
 
 {{end}}{{if .SellerAddress}}
 
-Address: {{.SellerAddress}}
+{{.BuyerAddressLabel}} {{.SellerAddress}}
 
 {{end}}
 
 {{.LegalNote}}
 
-See the event {{.EventURL}}
+{{.SeeEventLabel}} {{.EventURL}}

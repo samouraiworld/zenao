@@ -821,9 +821,21 @@
   },
   "dashboard": {
     "upgradePlan": {
-      "title": "Mejorar tu plan",
-      "subtitle": "Actualmente estás en el plan {currentPlan}. Para acceder a esta función, por favor considera mejorar a un plan superior.",
-      "contact-us": "Contáctanos para mejorar"
+      "badge": "Zenao Pro",
+      "title": "Mejora a Zenao Pro",
+      "subtitle": "Actualmente estás en el plan {currentPlan}. Zenao Pro desbloquea las funciones de equipo para los organizadores que necesitan más.",
+      "free-title": "Comunidad gratuita",
+      "free-description": "Crea eventos, vende entradas y gestiona tu comunidad.",
+      "free-price": "Gratis — 0 % de comisión de plataforma",
+      "pro-title": "Zenao Pro",
+      "pro-description": "El plan mensual para equipos y organizadores profesionales.",
+      "pro-feature-teams": "Equipos y gestión de eventos compartida",
+      "pro-feature-broadcast": "Mensajes de difusión a los asistentes",
+      "pro-feature-support": "Soporte prioritario",
+      "pro-price": "Suscripción mensual, facturada cada mes",
+      "contact-us": "Contáctanos en Discord para mejorar a Pro",
+      "dialog-title": "Zenao Pro",
+      "dialog-subtitle": "Equipos, mensajes de difusión y soporte prioritario: mejora a Zenao Pro."
     },
     "signout-desc": "Inicia sesión para acceder a tu panel",
     "sidebar": {
@@ -851,6 +863,7 @@
       "personal-account": "Cuenta personal",
       "team": "Equipo",
       "create-team": "Crear un equipo",
+      "create-team-pro": "Crear un equipo (Pro)",
       "profile": "Perfil",
       "language": "Idioma",
       "theme": "Tema",

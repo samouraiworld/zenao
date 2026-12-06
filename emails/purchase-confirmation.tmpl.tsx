@@ -4,7 +4,6 @@ import {
   Column,
   Container,
   Head,
-  Heading,
   Html,
   Preview,
   Row,
@@ -21,7 +20,7 @@ export const PurchaseConfirmationEmail = () => (
   <Html>
     <Head />
     <Body style={main}>
-      <Preview>Purchase confirmed for {"{{.EventName}}"}</Preview>
+      <Preview>{"{{.PreviewText}}"}</Preview>
       <Container style={container}>
         <EmailEventImg src="{{.ImageURL}}" />
         <Section style={welcome.section}>
@@ -30,7 +29,9 @@ export const PurchaseConfirmationEmail = () => (
         <Section style={details.section}>
           <Row>
             <Column>
-              <Heading style={details.headingText}>Event details:</Heading>
+              {/* Text (not Heading) so the plain-text export does not
+                  uppercase the {{.HeadingDetails}} placeholder */}
+              <Text style={details.headingText}>{"{{.HeadingDetails}}"}</Text>
             </Column>
           </Row>
           <Row>
@@ -41,7 +42,7 @@ export const PurchaseConfirmationEmail = () => (
           <Row>
             <Column>
               <EmailEventBox
-                title="DATE AND TIME"
+                title={`{{.DateAndTimeLabel}}`}
                 icon={`{{.CalendarIconURL}}`}
                 iconAlt="Calendar icon"
                 content={`{{.TimeText}}`}
@@ -51,7 +52,7 @@ export const PurchaseConfirmationEmail = () => (
           <Row>
             <Column>
               <EmailEventBox
-                title="ADDRESS"
+                title={`{{.AddressLabel}}`}
                 icon={`{{.PinIconURL}}`}
                 iconAlt="Pin icon"
                 content={`{{.LocationText}}`}
@@ -61,15 +62,25 @@ export const PurchaseConfirmationEmail = () => (
           <Row>
             <Column>
               <Section style={order.box}>
-                <Text style={order.title}>ORDER SUMMARY</Text>
-                <Text style={order.line}>Order number: {"{{.OrderID}}"}</Text>
-                <Text style={order.line}>Amount paid: {"{{.AmountText}}"}</Text>
-                <Text style={order.line}>Sold by: {"{{.SellerName}}"}</Text>
+                <Text style={order.title}>{"{{.OrderSummaryLabel}}"}</Text>
+                <Text style={order.line}>
+                  {"{{.OrderNumberLabel}} {{.OrderID}}"}
+                </Text>
+                <Text style={order.line}>
+                  {"{{.AmountPaidLabel}} {{.AmountText}}"}
+                </Text>
+                <Text style={order.line}>
+                  {"{{.SoldByLabel}} {{.SellerName}}"}
+                </Text>
                 {"{{if .SupportEmail}}"}
-                <Text style={order.line}>Support: {"{{.SupportEmail}}"}</Text>
+                <Text style={order.line}>
+                  {"{{.SupportLabel}} {{.SupportEmail}}"}
+                </Text>
                 {"{{end}}"}
                 {"{{if .SellerAddress}}"}
-                <Text style={order.line}>Address: {"{{.SellerAddress}}"}</Text>
+                <Text style={order.line}>
+                  {"{{.BuyerAddressLabel}} {{.SellerAddress}}"}
+                </Text>
                 {"{{end}}"}
               </Section>
             </Column>
@@ -82,7 +93,7 @@ export const PurchaseConfirmationEmail = () => (
           <Row>
             <Column>
               <Button href="{{.EventURL}}" style={details.seeEventButton}>
-                See the event
+                {"{{.SeeEventLabel}}"}
               </Button>
             </Column>
           </Row>

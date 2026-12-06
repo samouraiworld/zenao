@@ -363,6 +363,8 @@ describe("main", () => {
 
     // Go to dashboard
     cy.get("a").contains("Edit event").click();
+    cy.url().should("contain", "/dashboard/event/");
+    cy.get("textarea").should("be.visible");
 
     // Access Participants page
     cy.get("a").contains("Participants").click();

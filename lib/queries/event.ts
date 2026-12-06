@@ -10,6 +10,11 @@ export const eventOptions = (id: string) =>
     queryKey: ["event", id],
     queryFn: async () => {
       return withSpan(`query:backend:event:${id}`, async () => {
+        // Reject non-numeric IDs before calling the backend (event IDs are
+        // numeric; this prevents bot-triggered parse errors downstream)
+        if (!/^\d+$/.test(id)) {
+          throw new Error("event not found");
+        }
         const res = await zenaoClient.getEvent({ eventId: id });
         if (res.event == null) {
           throw new Error("event not found");

@@ -11,6 +11,7 @@ import { communityInfo } from "@/lib/queries/community";
 import { CommunityLeaveButton } from "@/components/community/community-leave-button";
 import { CommunityJoinButton } from "@/components/community/community-join-button";
 import { CommunityEditAdminButton } from "@/components/community/community-edit-button";
+import { serializeJsonLd } from "@/lib/json-ld";
 import { web2URL } from "@/lib/uris";
 import { deserializeWithFrontMatter } from "@/lib/serialization";
 import { communityDetailsSchema } from "@/types/schemas";
@@ -57,7 +58,7 @@ function CommunityInfoLayout({
     <div className="flex flex-col gap-8 w-full">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
       />
 
       <div className="relative w-full">
