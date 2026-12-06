@@ -41,7 +41,7 @@ make test         # Run Go unit tests
 make test-e2e     # Run Cypress E2E suite locally
 ```
 
-Note: Local SQLite uses `_busy_timeout=5000&_journal_mode=WAL` automatically via `gzdb.SetupDB`. Never read or commit `.env` secrets; keep `.env.example` sanitized with placeholders.
+Note: Local SQLite uses `_busy_timeout=5000&_txlock=immediate` automatically via `gzdb.SetupDB` (test databases additionally enable WAL mode). Never read or commit `.env` secrets; keep `.env.example` sanitized with placeholders (and supply your own test Clerk key locally).
 
 ### 3. Run Pre-Push Checks
 

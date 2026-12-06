@@ -91,7 +91,7 @@ func SetupDB(dsn string) (zeni.DB, error) {
 		}), &gorm.Config{})
 	} else {
 		// _busy_timeout: retry for 5s instead of failing immediately on SQLITE_BUSY
-		// _txlock=immediate: acquire write lock up-front for transactions without WAL snapshot drift
+		// _txlock=immediate: acquire the write lock at BEGIN so transactions wait on busy_timeout instead of failing mid-transaction
 		sep := "?"
 		if strings.Contains(dsn, "?") {
 			sep = "&"
