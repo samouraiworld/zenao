@@ -64,7 +64,7 @@ func onboardingFixture(t *testing.T) (*ZenaoServer, string, *sql.DB) {
 	require.NoError(t, e)
 	c, e := db.CreateCommunity(u.ID, []string{u.ID}, nil, nil, &zenaov1.CreateCommunityRequest{DisplayName: "Payment test"})
 	require.NoError(t, e)
-	return &ZenaoServer{DB: db, Auth: auth, Logger: zap.NewNop(), StripeSecretKey: "sk_test_unused", AppBaseURL: "https://example.test"}, c.ID, raw
+	return &ZenaoServer{DB: db, Auth: auth, Logger: zap.NewNop(), StripeSecretKey: "sk_test_unused", AppBaseURL: "https://example.test", PaidEventsEnabled: true}, c.ID, raw
 }
 func startOnboarding(s *ZenaoServer, id string) (*connect.Response[zenaov1.StartCommunityStripeOnboardingResponse], error) {
 	return s.StartCommunityStripeOnboarding(context.Background(), connect.NewRequest(&zenaov1.StartCommunityStripeOnboardingRequest{CommunityId: id, ReturnPath: "/return", RefreshPath: "/refresh"}))
@@ -294,7 +294,7 @@ func TestOnboardingCreateSuccessPersistenceFailureSurvivesRestart(t *testing.T) 
 	_, e = raw.Exec("DROP TRIGGER fail_onboarding_mapping")
 	require.NoError(t, e)
 	// A new server/process only has the DB and provider, not in-memory results.
-	restarted := &ZenaoServer{DB: s.DB, Auth: s.Auth, Logger: zap.NewNop(), StripeSecretKey: s.StripeSecretKey, AppBaseURL: s.AppBaseURL, StripeOnboardingGateway: g, StripeOnboardingClock: func() time.Time { return now }}
+	restarted := &ZenaoServer{DB: s.DB, Auth: s.Auth, Logger: zap.NewNop(), StripeSecretKey: s.StripeSecretKey, AppBaseURL: s.AppBaseURL, PaidEventsEnabled: true, StripeOnboardingGateway: g, StripeOnboardingClock: func() time.Time { return now }}
 	now = now.Add(zeni.StripeOnboardingLease)
 	r, e := startOnboarding(restarted, id)
 	require.NoError(t, e)

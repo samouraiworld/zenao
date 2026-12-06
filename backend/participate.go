@@ -26,32 +26,32 @@ func (s *ZenaoServer) Participate(ctx context.Context, req *connect.Request[zena
 		err          error
 	)
 
-	// When X-Team-Id header is present, use GetActor which requires authentication.
-	// Otherwise, support unauthenticated participation via email (can't use GetActor for this case).
-	if req.Header().Get(TeamActorHeader) != "" {
-		actor, err := s.GetActor(ctx, req.Header())
-		if err != nil {
-			return nil, err
-		}
-		buyer = actor.ActingAs
-		buyerEmail = actor.AuthUser.Email
-		actingAsTeam = true
-	} else if authUser := s.Auth.GetUser(ctx); authUser != nil {
-		if req.Msg.Email != "" {
+	if err := validateEmailList(req.Msg.Guests); err != nil {
+		return nil, err
+	}
+	actor, err := s.GetOptionalActor(ctx, req.Header())
+	if err != nil {
+		return nil, err
+	}
+	if actor != nil {
+		actingAsTeam = actor.IsTeam()
+		if !actingAsTeam && req.Msg.Email != "" {
 			return nil, errors.New("authenticating and providing an email are mutually exclusive")
 		}
-		if err := validateEmailAddress(authUser.Email); err != nil {
-			return nil, err
+		buyer = actor.User
+		if actingAsTeam {
+			buyer = actor.ActingAs
 		}
-		if authUser.Banned {
-			return nil, errors.New("user is banned")
+		buyerEmail = actor.AuthUser.Email
+		if !actingAsTeam {
+			if err := validateEmailAddress(buyerEmail); err != nil {
+				return nil, err
+			}
 		}
-		buyer, err = s.EnsureUserExists(ctx, authUser)
-		if err != nil {
-			return nil, err
-		}
-		buyerEmail = authUser.Email
 	} else {
+		if req.Header().Get(TeamActorHeader) != "" {
+			return nil, errors.New("unauthorized")
+		}
 		if req.Msg.Email == "" {
 			return nil, errors.New("no user and no email")
 		}
@@ -69,10 +69,6 @@ func (s *ZenaoServer) Participate(ctx context.Context, req *connect.Request[zena
 		if buyer == nil {
 			return nil, errors.New("failed to resolve buyer")
 		}
-	}
-
-	if err := validateEmailList(req.Msg.Guests); err != nil {
-		return nil, err
 	}
 
 	s.Logger.Info("participate", zap.String("event-id", req.Msg.EventId), zap.String("buyer-id", buyer.ID), zap.Bool("acting-as-team", actingAsTeam))
@@ -121,13 +117,23 @@ func (s *ZenaoServer) Participate(ctx context.Context, req *connect.Request[zena
 	rolesByParticipant := make([][]string, len(participants))
 
 	if err := s.DB.TxWithSpan(ctx, "db.Participate", func(tx zeni.DB) error {
-		// XXX: can't create event with price for now but later we need to check that the event is free
-		buyerRoles, err := tx.EntityRoles(zeni.EntityTypeUser, buyer.ID, zeni.EntityTypeEvent, req.Msg.EventId)
+		groups, err := tx.GetPriceGroupsByEvent(req.Msg.EventId)
 		if err != nil {
 			return err
 		}
-		if slices.Contains(buyerRoles, zeni.RoleOrganizer) {
-			needPasswordIfGuarded = false
+		for _, group := range groups {
+			for _, price := range group.Prices {
+				if price.AmountMinor > 0 {
+					return errors.New("paid events require checkout")
+				}
+			}
+		}
+		if actor != nil {
+			roles, err := tx.EntityRoles(zeni.EntityTypeUser, actor.ID(), zeni.EntityTypeEvent, req.Msg.EventId)
+			if err != nil {
+				return err
+			}
+			needPasswordIfGuarded = !slices.Contains(roles, zeni.RoleOrganizer)
 		}
 
 		communities, err = tx.CommunitiesByEvent(req.Msg.EventId)

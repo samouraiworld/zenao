@@ -40,8 +40,12 @@ type CheckoutSession struct {
 }
 
 type CheckoutSessionStatus struct {
-	PaymentStatus   PaymentStatus
-	PaymentIntentID string
+	OrderID           string
+	ClientReferenceID string
+	AmountTotal       int64
+	Currency          string
+	PaymentStatus     PaymentStatus
+	PaymentIntentID   string
 }
 
 type CheckoutSessionFetcher interface {

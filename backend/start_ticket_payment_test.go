@@ -119,6 +119,8 @@ func TestStartTicketPaymentCreatesOrderAndHold(t *testing.T) {
 	organizerAuth := &ticketPaymentStubAuth{}
 	organizerAuth.user = organizerAuth.ensureAuthUser("org@example.com")
 	organizerServer := &ZenaoServer{
+		PaidEventsEnabled: true,
+
 		Logger:           zap.NewNop(),
 		Auth:             organizerAuth,
 		DB:               db,
@@ -197,6 +199,8 @@ func TestStartTicketPaymentCreatesOrderAndHold(t *testing.T) {
 	_, err = db.CreateUser(checkoutAuth.user.ID)
 	require.NoError(t, err)
 	checkoutServer := &ZenaoServer{
+		PaidEventsEnabled: true,
+
 		Logger:           zap.NewNop(),
 		Auth:             checkoutAuth,
 		DB:               db,
@@ -311,6 +315,8 @@ func TestStartTicketPaymentRollsBackOnStripeFailure(t *testing.T) {
 	organizerAuth := &ticketPaymentStubAuth{}
 	organizerAuth.user = organizerAuth.ensureAuthUser("org@example.com")
 	organizerServer := &ZenaoServer{
+		PaidEventsEnabled: true,
+
 		Logger:           zap.NewNop(),
 		Auth:             organizerAuth,
 		DB:               db,
@@ -387,6 +393,8 @@ func TestStartTicketPaymentRollsBackOnStripeFailure(t *testing.T) {
 	_, err = db.CreateUser(checkoutAuth.user.ID)
 	require.NoError(t, err)
 	checkoutServer := &ZenaoServer{
+		PaidEventsEnabled: true,
+
 		Logger:           zap.NewNop(),
 		Auth:             checkoutAuth,
 		DB:               db,
@@ -428,6 +436,8 @@ func TestStartTicketPaymentRemovesExpiredHolds(t *testing.T) {
 	organizerAuth := &ticketPaymentStubAuth{}
 	organizerAuth.user = organizerAuth.ensureAuthUser("org@example.com")
 	organizerServer := &ZenaoServer{
+		PaidEventsEnabled: true,
+
 		Logger:           zap.NewNop(),
 		Auth:             organizerAuth,
 		DB:               db,
@@ -523,6 +533,8 @@ func TestStartTicketPaymentRemovesExpiredHolds(t *testing.T) {
 
 	checkoutAuth := &ticketPaymentStubAuth{}
 	checkoutServer := &ZenaoServer{
+		PaidEventsEnabled: true,
+
 		Logger:           zap.NewNop(),
 		Auth:             checkoutAuth,
 		DB:               db,
@@ -558,6 +570,8 @@ func TestStartTicketPaymentRejectsWhenSoldOut(t *testing.T) {
 	organizerAuth := &ticketPaymentStubAuth{}
 	organizerAuth.user = organizerAuth.ensureAuthUser("org@example.com")
 	organizerServer := &ZenaoServer{
+		PaidEventsEnabled: true,
+
 		Logger:           zap.NewNop(),
 		Auth:             organizerAuth,
 		DB:               db,
@@ -649,6 +663,8 @@ func TestStartTicketPaymentRejectsWhenSoldOut(t *testing.T) {
 	_, err = db.CreateUser(checkoutAuth.user.ID)
 	require.NoError(t, err)
 	checkoutServer := &ZenaoServer{
+		PaidEventsEnabled: true,
+
 		Logger:           zap.NewNop(),
 		Auth:             checkoutAuth,
 		DB:               db,
@@ -684,6 +700,8 @@ func TestStartTicketPaymentRejectsFreeEvent(t *testing.T) {
 	organizerAuth := &ticketPaymentStubAuth{}
 	organizerAuth.user = organizerAuth.ensureAuthUser("org@example.com")
 	organizerServer := &ZenaoServer{
+		PaidEventsEnabled: true,
+
 		Logger:           zap.NewNop(),
 		Auth:             organizerAuth,
 		DB:               db,
@@ -732,6 +750,8 @@ func TestStartTicketPaymentRejectsFreeEvent(t *testing.T) {
 	_, err = db.CreateUser(checkoutAuth.user.ID)
 	require.NoError(t, err)
 	checkoutServer := &ZenaoServer{
+		PaidEventsEnabled: true,
+
 		Logger:           zap.NewNop(),
 		Auth:             checkoutAuth,
 		DB:               db,
@@ -767,6 +787,8 @@ func TestStartTicketPaymentRequiresPriceSelectionForMultiplePrices(t *testing.T)
 	organizerAuth := &ticketPaymentStubAuth{}
 	organizerAuth.user = organizerAuth.ensureAuthUser("org@example.com")
 	organizerServer := &ZenaoServer{
+		PaidEventsEnabled: true,
+
 		Logger:           zap.NewNop(),
 		Auth:             organizerAuth,
 		DB:               db,
@@ -838,6 +860,8 @@ func TestStartTicketPaymentRequiresPriceSelectionForMultiplePrices(t *testing.T)
 	_, err = db.CreateUser(checkoutAuth.user.ID)
 	require.NoError(t, err)
 	checkoutServer := &ZenaoServer{
+		PaidEventsEnabled: true,
+
 		Logger:           zap.NewNop(),
 		Auth:             checkoutAuth,
 		DB:               db,
@@ -867,6 +891,8 @@ func TestStartTicketPaymentUsesFirstEmailForBuyerWhenLoggedOut(t *testing.T) {
 	organizerAuth := &ticketPaymentStubAuth{}
 	organizerAuth.user = organizerAuth.ensureAuthUser("org@example.com")
 	organizerServer := &ZenaoServer{
+		PaidEventsEnabled: true,
+
 		Logger:           zap.NewNop(),
 		Auth:             organizerAuth,
 		DB:               db,
@@ -940,6 +966,8 @@ func TestStartTicketPaymentUsesFirstEmailForBuyerWhenLoggedOut(t *testing.T) {
 
 	checkoutAuth := &ticketPaymentStubAuth{}
 	checkoutServer := &ZenaoServer{
+		PaidEventsEnabled: true,
+
 		Logger:           zap.NewNop(),
 		Auth:             checkoutAuth,
 		DB:               db,

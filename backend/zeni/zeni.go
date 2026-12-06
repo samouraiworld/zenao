@@ -81,8 +81,9 @@ const (
 type TicketIssueStatus string
 
 const (
-	TicketIssueStatusIssued TicketIssueStatus = "issued"
-	TicketIssueStatusFailed TicketIssueStatus = "failed"
+	TicketIssueStatusIssuing TicketIssueStatus = "issuing"
+	TicketIssueStatusIssued  TicketIssueStatus = "issued"
+	TicketIssueStatusFailed  TicketIssueStatus = "failed"
 )
 
 func IsValidEventRole(role string) bool {
@@ -403,20 +404,21 @@ type DB interface {
 	UpdatePrice(paymentAccount *PaymentAccount, price *Price) error
 	CreateOrder(order *Order, attendees []*OrderAttendee) (*Order, error)
 	GetOrder(orderID string) (*Order, error)
-	GetPendingOrderByBuyerAndEvent(buyerID string, eventID string) (*Order, error)
 	ListOrdersByBuyer(buyerID string) ([]*Order, error)
 	GetOrderAttendees(orderID string) ([]*OrderAttendee, error)
-	ReplaceOrderAttendees(orderID string, attendees []*OrderAttendee) error
 	GetOrderTickets(orderID string) ([]*SoldTicket, error)
 	GetOrderPaymentAccount(orderID string) (*PaymentAccount, error)
 	UpdateOrderSetPaymentSession(orderID string, provider string, sessionID string) error
 	UpdateOrderSetStatus(orderID string, status OrderStatus) error
 	UpdateOrderConfirmation(orderID string, status OrderStatus, paymentIntentID string, confirmedAt int64) error
 	UpdateOrderConfirmationOnce(orderID string, status OrderStatus, paymentIntentID string, confirmedAt int64) (bool, error)
+	ClaimOrderTicketIssue(orderID string) (bool, error)
 	UpdateOrderTicketIssue(orderID string, status TicketIssueStatus, errMsg string) error
 	CreateTicketHold(hold *TicketHold) (*TicketHold, error)
 	DeleteTicketHoldsByOrderID(orderID string) error
 	DeleteExpiredTicketHolds(eventID string, nowUnix int64) error
+	EventHasTicketsForUsers(eventID string, userIDs []string) (bool, error)
+	EventHasActiveHoldsForUsers(eventID string, userIDs []string, nowUnix int64) (bool, error)
 	CountEventSoldTickets(eventID string, priceGroupID string) (uint32, error)
 	CountActiveTicketHolds(eventID string, priceGroupID string, nowUnix int64) (uint32, error)
 	ListOrderAttendeeTicketIDs(orderID string) ([]string, error)

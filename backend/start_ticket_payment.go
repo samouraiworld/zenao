@@ -4,9 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
-	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -32,7 +31,6 @@ type checkoutCart struct {
 	rows           map[string]*checkoutCartRow
 	currencyCode   string
 	paymentAccount *zeni.PaymentAccount
-	allEmails      []string
 	totalAmount    int64
 }
 
@@ -40,6 +38,9 @@ func (s *ZenaoServer) StartTicketPayment(
 	ctx context.Context,
 	req *connect.Request[zenaov1.StartTicketPaymentRequest],
 ) (*connect.Response[zenaov1.StartTicketPaymentResponse], error) {
+	if !s.PaidEventsEnabled {
+		return nil, errors.New("paid events are disabled")
+	}
 	actor, err := s.GetOptionalActor(ctx, req.Header())
 	if err != nil {
 		return nil, err
@@ -49,18 +50,40 @@ func (s *ZenaoServer) StartTicketPayment(
 		return nil, err
 	}
 
+	emails := make([]string, len(req.Msg.LineItems))
+	for i, item := range req.Msg.LineItems {
+		if item == nil {
+			return nil, errors.New("checkout line item is nil")
+		}
+		email := strings.ToLower(strings.TrimSpace(item.AttendeeEmail))
+		if err := validateEmailAddress(email); err != nil {
+			return nil, err
+		}
+		emails[i] = email
+	}
+	attendeesUsers, err := s.EnsureUsersFromEmails(ctx, emails)
+	if err != nil {
+		return nil, err
+	}
+	buyerEmail := emails[0]
+	buyerID, err := resolveBuyerID(actor, attendeesUsers, buyerEmail)
+	if err != nil {
+		return nil, err
+	}
 	nowUnix := time.Now().Unix()
 	var (
 		evt             *zeni.Event
 		createdOrder    *zeni.Order
 		paymentProvider payment.Payment
-		buyerEmail      string
 		cart            *checkoutCart
 		ok              bool
 	)
 
 	if err := s.DB.TxWithSpan(ctx, "db.StartTicketPayment", func(tx zeni.DB) error {
-		var err error
+		// Acquire the SQLite write lock before reading inventory.
+		if err := tx.DeleteExpiredTicketHolds(req.Msg.EventId, nowUnix); err != nil {
+			return err
+		}
 
 		priceGroups, err := tx.GetPriceGroupsByEvent(req.Msg.EventId)
 		if err != nil {
@@ -75,17 +98,6 @@ func (s *ZenaoServer) StartTicketPayment(
 			return err
 		}
 
-		attendeesUsers, err := s.EnsureUsersFromEmails(ctx, cart.allEmails)
-		if err != nil {
-			return err
-		}
-
-		buyerEmail = cart.allEmails[0]
-		buyerID, err := resolveBuyerID(actor, attendeesUsers, buyerEmail)
-		if err != nil {
-			return err
-		}
-
 		evt, err = loadEventForCheckout(tx, req.Msg.EventId, req.Msg.Password)
 		if err != nil {
 			return err
@@ -96,11 +108,11 @@ func (s *ZenaoServer) StartTicketPayment(
 			return errors.New("payment provider not found")
 		}
 
-		if err := tx.DeleteExpiredTicketHolds(req.Msg.EventId, nowUnix); err != nil {
-			return err
+		quantityByGroup := map[string]int{}
+		for _, row := range cart.rows {
+			quantityByGroup[row.priceGroup.ID] += int(row.quantity)
 		}
-
-		if err := ensureCheckoutCapacity(tx, req.Msg.EventId, cart, priceGroupsMap, nowUnix); err != nil {
+		if err := ensureTicketCapacity(tx, evt, priceGroupsMap, quantityByGroup, nowUnix); err != nil {
 			return err
 		}
 
@@ -109,38 +121,42 @@ func (s *ZenaoServer) StartTicketPayment(
 			return err
 		}
 
-		existingOrder, err := tx.GetPendingOrderByBuyerAndEvent(buyerID, evt.ID)
+		userIDs := make([]string, len(orderAttendees))
+		seenUsers := make(map[string]struct{}, len(orderAttendees))
+		for i, attendee := range orderAttendees {
+			if _, dup := seenUsers[attendee.UserID]; dup {
+				return errors.New("duplicate attendee in checkout")
+			}
+			seenUsers[attendee.UserID] = struct{}{}
+			userIDs[i] = attendee.UserID
+		}
+		hasTickets, err := tx.EventHasTicketsForUsers(evt.ID, userIDs)
 		if err != nil {
 			return err
 		}
+		if hasTickets {
+			return errors.New("attendee already has a ticket for this event")
+		}
+		hasActiveHolds, err := tx.EventHasActiveHoldsForUsers(evt.ID, userIDs, nowUnix)
+		if err != nil {
+			return err
+		}
+		if hasActiveHolds {
+			return errors.New("attendee already has an active checkout reservation for this event")
+		}
 
-		if existingOrder != nil {
-			if err := tx.DeleteTicketHoldsByOrderID(existingOrder.ID); err != nil {
-				return err
-			}
-			if err := tx.ReplaceOrderAttendees(existingOrder.ID, orderAttendees); err != nil {
-				return err
-			}
-			existingOrder.AmountMinor = cart.totalAmount
-			existingOrder.CurrencyCode = strings.ToUpper(strings.TrimSpace(cart.currencyCode))
-			if err := tx.UpdateOrderSetStatus(existingOrder.ID, zeni.OrderStatusPending); err != nil {
-				return err
-			}
-			createdOrder = existingOrder
-		} else {
-			createdOrder, err = tx.CreateOrder(&zeni.Order{
-				CreatedAt:        nowUnix,
-				EventID:          evt.ID,
-				BuyerID:          buyerID,
-				CurrencyCode:     strings.ToUpper(strings.TrimSpace(cart.currencyCode)),
-				AmountMinor:      cart.totalAmount,
-				Status:           zeni.OrderStatusPending,
-				PaymentProvider:  paymentProvider.PlatformType(),
-				PaymentAccountID: cart.paymentAccount.ID,
-			}, orderAttendees)
-			if err != nil {
-				return err
-			}
+		createdOrder, err = tx.CreateOrder(&zeni.Order{
+			CreatedAt:        nowUnix,
+			EventID:          evt.ID,
+			BuyerID:          buyerID,
+			CurrencyCode:     strings.ToUpper(strings.TrimSpace(cart.currencyCode)),
+			AmountMinor:      cart.totalAmount,
+			Status:           zeni.OrderStatusPending,
+			PaymentProvider:  paymentProvider.PlatformType(),
+			PaymentAccountID: cart.paymentAccount.ID,
+		}, orderAttendees)
+		if err != nil {
+			return err
 		}
 
 		if err := createTicketHoldsFromCart(tx, createdOrder.ID, cart, nowUnix, paymentProvider.DefaultHoldTTL()); err != nil {
@@ -190,7 +206,9 @@ func (s *ZenaoServer) StartTicketPayment(
 		ProviderAccountID: cart.paymentAccount.PlatformAccountID,
 	})
 	if err != nil {
-		failOrderAndReleaseHolds(ctx, s.DB, createdOrder.ID)
+		if cleanupErr := failOrderAndReleaseHolds(ctx, s.DB, createdOrder.ID); cleanupErr != nil {
+			return nil, errors.Join(err, cleanupErr)
+		}
 		return nil, fmt.Errorf("create payment %s checkout session: %w", paymentProvider.PlatformType(), err)
 	}
 
@@ -199,7 +217,9 @@ func (s *ZenaoServer) StartTicketPayment(
 		paymentProvider.PlatformType(),
 		session.ID,
 	); err != nil {
-		failOrderAndReleaseHolds(ctx, s.DB, createdOrder.ID)
+		if cleanupErr := failOrderAndReleaseHolds(ctx, s.DB, createdOrder.ID); cleanupErr != nil {
+			return nil, errors.Join(err, cleanupErr)
+		}
 		return nil, err
 	}
 
@@ -232,10 +252,18 @@ func resolveBuyerID(
 	return user.ID, nil
 }
 
-func failOrderAndReleaseHolds(ctx context.Context, db zeni.DB, orderID string) {
-	_ = db.WithContext(ctx).UpdateOrderSetStatus(orderID, zeni.OrderStatusFailed)
-	_ = db.WithContext(ctx).DeleteTicketHoldsByOrderID(orderID)
+func failOrderAndReleaseHolds(ctx context.Context, db zeni.DB, orderID string) error {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return db.TxWithSpan(cleanupCtx, "db.ReleaseFailedCheckout", func(tx zeni.DB) error {
+		if err := tx.UpdateOrderSetStatus(orderID, zeni.OrderStatusFailed); err != nil {
+			return err
+		}
+		return tx.DeleteTicketHoldsByOrderID(orderID)
+	})
 }
+
+const maxCheckoutLineItems = 20
 
 func validateStartTicketPaymentRequest(
 	s *ZenaoServer,
@@ -250,16 +278,23 @@ func validateStartTicketPaymentRequest(
 	if len(req.Msg.LineItems) == 0 {
 		return errors.New("line items are required")
 	}
+	if len(req.Msg.LineItems) > maxCheckoutLineItems {
+		return fmt.Errorf("cannot exceed %d line items", maxCheckoutLineItems)
+	}
 	if err := validatePasswordLength(req.Msg.Password); err != nil {
 		return err
 	}
 	if strings.TrimSpace(req.Msg.SuccessPath) == "" {
 		return errors.New("success path is required")
 	}
+	if _, err := buildCallbackURL(s.AppBaseURL, req.Msg.SuccessPath); err != nil {
+		return err
+	}
 	if strings.TrimSpace(req.Msg.CancelPath) == "" {
 		return errors.New("cancel path is required")
 	}
-	return nil
+	_, err := buildCallbackURL(s.AppBaseURL, req.Msg.CancelPath)
+	return err
 }
 
 func loadEventForCheckout(tx zeni.DB, eventID string, password string) (*zeni.Event, error) {
@@ -287,118 +322,80 @@ func loadEventForCheckout(tx zeni.DB, eventID string, password string) (*zeni.Ev
 }
 
 func buildCheckoutCart(items []*zenaov1.StartTicketPaymentLineItem, prices map[string]*zeni.Price, priceGroups map[string]*zeni.PriceGroup) (*checkoutCart, error) {
-	result := &checkoutCart{
-		rows:           make(map[string]*checkoutCartRow, len(items)),
-		currencyCode:   "",
-		paymentAccount: nil,
-		totalAmount:    0,
-	}
-
+	result := &checkoutCart{rows: make(map[string]*checkoutCartRow, len(items))}
 	for _, item := range items {
-		if item == nil {
-			return nil, fmt.Errorf("checkout line item is nil")
-		}
-
-		if _, ok := prices[item.PriceId]; !ok {
+		price := prices[item.PriceId]
+		if price == nil {
 			return nil, fmt.Errorf("price %s not found", item.PriceId)
 		}
-
-		item.AttendeeEmail = strings.TrimSpace(strings.ToLower(item.AttendeeEmail))
-		if err := validateEmailAddress(item.AttendeeEmail); err != nil {
-			return nil, fmt.Errorf("invalid attendee email: %w", err)
-		}
-
-		if result.currencyCode == "" {
-			result.currencyCode = strings.ToUpper(strings.TrimSpace(prices[item.PriceId].CurrencyCode))
-		} else if result.currencyCode != strings.ToUpper(strings.TrimSpace(prices[item.PriceId].CurrencyCode)) {
-			return nil, errors.New("multiple currencies are not supported")
-		}
-
-		if result.paymentAccount == nil {
-			result.paymentAccount = prices[item.PriceId].PaymentAccount
-		} else if prices[item.PriceId].PaymentAccount == nil {
-			return nil, errors.New("no payment account found")
-		} else if result.paymentAccount.ID != prices[item.PriceId].PaymentAccount.ID {
-			return nil, errors.New("multiple payment accounts are not supported")
-		}
-
-		if _, ok := priceGroups[prices[item.PriceId].PriceGroupID]; !ok {
-			return nil, fmt.Errorf("price group %s not found", prices[item.PriceId].PriceGroupID)
-		}
-
-		if _, ok := result.rows[item.PriceId]; !ok {
-			result.rows[item.PriceId] = &checkoutCartRow{
-				price:      prices[item.PriceId],
-				priceGroup: priceGroups[prices[item.PriceId].PriceGroupID],
-				quantity:   0,
-				emails:     nil,
-			}
-		}
-
-		if prices[item.PriceId].AmountMinor <= 0 {
+		if price.AmountMinor <= 0 {
 			return nil, errors.New("event is free")
-		} else if prices[item.PriceId].CurrencyCode == "" {
+		}
+		currency := strings.ToUpper(strings.TrimSpace(price.CurrencyCode))
+		if currency == "" {
 			return nil, errors.New("missing currency code for price")
 		}
-
-		result.rows[item.PriceId].quantity++
-		result.rows[item.PriceId].emails = append(result.rows[item.PriceId].emails, item.AttendeeEmail)
-		result.allEmails = append(result.allEmails, item.AttendeeEmail)
-		result.totalAmount += prices[item.PriceId].AmountMinor
-		result.paymentAccount = prices[item.PriceId].PaymentAccount
-	}
-
-	if result.paymentAccount == nil {
-		return nil, errors.New("no payment account found")
-	}
-
-	if result.totalAmount == 0 {
-		return nil, errors.New("no tickets selected")
-	}
-
-	dedupEmails := append(result.allEmails[:0:0], result.allEmails...)
-	sort.Strings(dedupEmails)
-	dedupEmails = slices.Compact(dedupEmails)
-
-	if len(dedupEmails) != len(result.allEmails) {
-		return nil, errors.New("duplicate attendee email")
+		if result.currencyCode != "" && result.currencyCode != currency {
+			return nil, errors.New("multiple currencies are not supported")
+		}
+		if price.PaymentAccount == nil {
+			return nil, errors.New("no payment account found")
+		}
+		if price.PaymentAccount.VerificationState != zeni.PaymentVerificationStateVerified {
+			return nil, errors.New("payment account is not verified")
+		}
+		if result.paymentAccount != nil && result.paymentAccount.ID != price.PaymentAccount.ID {
+			return nil, errors.New("multiple payment accounts are not supported")
+		}
+		if price.AmountMinor > math.MaxInt64-result.totalAmount {
+			return nil, errors.New("cart amount exceeds maximum")
+		}
+		row := result.rows[price.ID]
+		if row == nil {
+			group := priceGroups[price.PriceGroupID]
+			if group == nil {
+				return nil, fmt.Errorf("price group %s not found", price.PriceGroupID)
+			}
+			row = &checkoutCartRow{price: price, priceGroup: group}
+			result.rows[price.ID] = row
+		}
+		row.quantity++
+		row.emails = append(row.emails, strings.ToLower(strings.TrimSpace(item.AttendeeEmail)))
+		result.currencyCode = currency
+		result.paymentAccount = price.PaymentAccount
+		result.totalAmount += price.AmountMinor
 	}
 
 	return result, nil
 }
 
-func ensureCheckoutCapacity(
-	tx zeni.DB,
-	eventID string,
-	cart *checkoutCart,
-	priceGroup map[string]*zeni.PriceGroup,
-	nowUnix int64,
-) error {
-	quantityOrderedByGroup := map[string]int{}
-
-	for _, row := range cart.rows {
-		quantityOrderedByGroup[row.priceGroup.ID] += int(row.quantity)
-	}
-
-	for priceGroupID, quantity := range quantityOrderedByGroup {
-		if _, ok := priceGroup[priceGroupID]; !ok {
-			return fmt.Errorf("price group %s not found", priceGroupID)
-		}
-
-		soldCount, err := tx.CountEventSoldTickets(eventID, priceGroupID)
+func ensureTicketCapacity(tx zeni.DB, event *zeni.Event, groups map[string]*zeni.PriceGroup, quantities map[string]int, now int64) error {
+	check := func(groupID string, capacity uint32, quantity int) error {
+		sold, err := tx.CountEventSoldTickets(event.ID, groupID)
 		if err != nil {
 			return err
 		}
-		heldCount, err := tx.CountActiveTicketHolds(eventID, priceGroupID, nowUnix)
+		held, err := tx.CountActiveTicketHolds(event.ID, groupID, now)
 		if err != nil {
 			return err
 		}
-		remaining := int64(priceGroup[priceGroupID].Capacity) - int64(soldCount) - int64(heldCount)
-		if remaining < int64(quantity) {
+		if int64(sold)+int64(held)+int64(quantity) > int64(capacity) {
 			return errors.New("sold out")
 		}
+		return nil
 	}
-	return nil
+	total := 0
+	for groupID, quantity := range quantities {
+		group := groups[groupID]
+		if group == nil {
+			return errors.New("price group not found")
+		}
+		if err := check(groupID, group.Capacity, quantity); err != nil {
+			return err
+		}
+		total += quantity
+	}
+	return check("", event.Capacity, total)
 }
 
 func createOrderAttendeesFromCart(

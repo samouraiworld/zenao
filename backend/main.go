@@ -54,17 +54,18 @@ func main() {
 }
 
 type config struct {
-	appBaseURL        string
-	allowedOrigins    string
-	clerkSecretKey    string
-	bindAddr          string
-	dbPath            string
-	mailSender        string
-	resendSecretKey   string
-	discordtoken      string
-	maintenance       bool
-	stripeSecretKey   string
-	paidEventsEnabled bool
+	appBaseURL          string
+	allowedOrigins      string
+	clerkSecretKey      string
+	bindAddr            string
+	dbPath              string
+	mailSender          string
+	resendSecretKey     string
+	discordtoken        string
+	maintenance         bool
+	stripeWebhookSecret string
+	stripeSecretKey     string
+	paidEventsEnabled   bool
 }
 
 func (conf *config) RegisterFlags(flset *flag.FlagSet) {
@@ -78,6 +79,7 @@ func (conf *config) RegisterFlags(flset *flag.FlagSet) {
 	flset.StringVar(&conf.discordtoken, "discord-token", "", "Discord Token")
 	flset.BoolVar(&conf.maintenance, "maintenance", false, "Maintenance mode, disable all API calls except healthcheck")
 	flset.StringVar(&conf.stripeSecretKey, "stripe-secret-key", "", "Stripe secret key")
+	flset.StringVar(&conf.stripeWebhookSecret, "stripe-webhook-secret", "", "Stripe webhook signing secret")
 	flset.BoolVar(&conf.paidEventsEnabled, "paid-events", false, "Enable paid events feature")
 }
 
@@ -99,14 +101,15 @@ func newStartCmd() *commands.Command {
 
 func injectStartEnv() {
 	mappings := map[string]*string{
-		"ZENAO_APP_BASE_URL":      &conf.appBaseURL,
-		"ZENAO_RESEND_SECRET_KEY": &conf.resendSecretKey,
-		"ZENAO_CLERK_SECRET_KEY":  &conf.clerkSecretKey,
-		"ZENAO_DB":                &conf.dbPath,
-		"ZENAO_ALLOWED_ORIGINS":   &conf.allowedOrigins,
-		"ZENAO_MAIL_SENDER":       &conf.mailSender,
-		"DISCORD_TOKEN":           &conf.discordtoken,
-		"ZENAO_STRIPE_SECRET_KEY": &conf.stripeSecretKey,
+		"ZENAO_APP_BASE_URL":          &conf.appBaseURL,
+		"ZENAO_RESEND_SECRET_KEY":     &conf.resendSecretKey,
+		"ZENAO_CLERK_SECRET_KEY":      &conf.clerkSecretKey,
+		"ZENAO_DB":                    &conf.dbPath,
+		"ZENAO_ALLOWED_ORIGINS":       &conf.allowedOrigins,
+		"ZENAO_MAIL_SENDER":           &conf.mailSender,
+		"DISCORD_TOKEN":               &conf.discordtoken,
+		"ZENAO_STRIPE_WEBHOOK_SECRET": &conf.stripeWebhookSecret,
+		"ZENAO_STRIPE_SECRET_KEY":     &conf.stripeSecretKey,
 	}
 
 	for key, ps := range mappings {
@@ -166,17 +169,18 @@ func execStart(ctx context.Context) (retErr error) {
 	}
 
 	zenao := &ZenaoServer{
-		Logger:            logger,
-		Auth:              auth,
-		DB:                db,
-		AppBaseURL:        conf.appBaseURL,
-		MailClient:        mailClient,
-		MailSender:        conf.mailSender,
-		DiscordToken:      conf.discordtoken,
-		Maintenance:       conf.maintenance,
-		StripeSecretKey:   conf.stripeSecretKey,
-		PaidEventsEnabled: conf.paidEventsEnabled,
-		PaymentProviders:  map[string]payment.Payment{},
+		Logger:              logger,
+		Auth:                auth,
+		DB:                  db,
+		AppBaseURL:          conf.appBaseURL,
+		MailClient:          mailClient,
+		MailSender:          conf.mailSender,
+		DiscordToken:        conf.discordtoken,
+		Maintenance:         conf.maintenance,
+		StripeSecretKey:     conf.stripeSecretKey,
+		StripeWebhookSecret: conf.stripeWebhookSecret,
+		PaidEventsEnabled:   conf.paidEventsEnabled,
+		PaymentProviders:    map[string]payment.Payment{},
 	}
 
 	if conf.stripeSecretKey != "" {
@@ -196,6 +200,7 @@ func execStart(ctx context.Context) (retErr error) {
 			NewMaintenanceInterceptor(conf.maintenance),
 		),
 	)
+	mux.HandleFunc("POST /webhooks/stripe", zenao.handleStripeWebhook)
 	mux.Handle(path, middlewares(handler,
 		withTracing(),
 		withConnectCORS(allowedOrigins...),

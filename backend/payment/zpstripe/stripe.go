@@ -30,26 +30,20 @@ func (s *Stripe) PlatformType() string {
 }
 
 func (s *Stripe) CreateCheckoutSession(ctx context.Context, input payment.CheckoutSessionInput) (*payment.CheckoutSession, error) {
-	_ = ctx
 	params := s.buildCheckoutSessionParams(input)
+	params.Context = ctx
 	params.AddMetadata("order_id", input.OrderID)
+	params.AddMetadata("zenao_source", "ticket_checkout")
 	params.PaymentIntentData.AddMetadata("order_id", input.OrderID)
-	// The idempotency key must change between two intentional checkout attempts
-	// for the same order: a pending order is reused across retries (same OrderID),
-	// but the session params differ each time (e.g. ExpiresAt derives from Now).
-	// Keying on OrderID alone makes Stripe reject the retry with a parameter
-	// mismatch. Including Now keeps the key stable within a single request (and
-	// thus across the SDK's network retries of that one call) while producing a
-	// fresh session on a later retry.
-	params.SetIdempotencyKey(fmt.Sprintf("checkout-session.order.%s.%d", input.OrderID, input.Now))
+	params.SetIdempotencyKey("checkout-session.order." + input.OrderID)
 	params.SetStripeAccount(input.ProviderAccountID)
 
 	session, err := CheckoutSessionNew(params)
 	if err != nil {
 		return nil, err
 	}
-	if session == nil {
-		return nil, errors.New("stripe session is nil")
+	if session == nil || session.ID == "" || session.URL == "" {
+		return nil, errors.New("incomplete checkout session")
 	}
 	return &payment.CheckoutSession{
 		ID:  session.ID,
@@ -71,12 +65,12 @@ func mapStripePaymentStatus(status stripe.CheckoutSessionPaymentStatus) (payment
 }
 
 func (s *Stripe) GetCheckoutSession(ctx context.Context, sessionID string, accountID string) (*payment.CheckoutSessionStatus, error) {
-	_ = ctx
 	if strings.TrimSpace(sessionID) == "" {
 		return nil, errors.New("checkout session id is required")
 	}
 
 	params := &stripe.CheckoutSessionParams{}
+	params.Context = ctx
 	if strings.TrimSpace(accountID) != "" {
 		params.SetStripeAccount(accountID)
 	}
@@ -87,6 +81,10 @@ func (s *Stripe) GetCheckoutSession(ctx context.Context, sessionID string, accou
 	}
 	if session == nil {
 		return nil, errors.New("stripe session is nil")
+	}
+
+	if session.ID != sessionID {
+		return nil, errors.New("checkout session mismatch")
 	}
 
 	intentID := ""
@@ -100,8 +98,12 @@ func (s *Stripe) GetCheckoutSession(ctx context.Context, sessionID string, accou
 	}
 
 	return &payment.CheckoutSessionStatus{
-		PaymentStatus:   paymentStatus,
-		PaymentIntentID: intentID,
+		OrderID:           session.Metadata["order_id"],
+		ClientReferenceID: session.ClientReferenceID,
+		AmountTotal:       session.AmountTotal,
+		Currency:          string(session.Currency),
+		PaymentStatus:     paymentStatus,
+		PaymentIntentID:   intentID,
 	}, nil
 }
 

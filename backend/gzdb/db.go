@@ -121,7 +121,7 @@ func (g *gormZenaoDB) TxWithSpan(ctx context.Context, label string, cb func(db z
 		trace.WithSpanKind(trace.SpanKindClient),
 	)
 	defer span.End()
-	return cb(g.withContext(spanCtx))
+	return g.withContext(spanCtx).Tx(cb)
 }
 
 // WithContext implements zeni.DB.

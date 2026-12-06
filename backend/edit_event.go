@@ -26,6 +26,20 @@ func (s *ZenaoServer) EditEvent(
 
 	s.Logger.Info("edit-event", zap.String("event-id", req.Msg.EventId), zap.String("actor-id", actor.ID()), zap.Bool("acting-as-team", actor.IsTeam()))
 
+	if err := validateEvent(req.Msg.StartDate, req.Msg.EndDate, req.Msg.Title, req.Msg.Description, req.Msg.Location, req.Msg.ImageUri, req.Msg.Capacity, req.Msg.TicketPrice, req.Msg.Password); err != nil {
+		return nil, fmt.Errorf("invalid input: %w", err)
+	}
+	if err := validatePriceGroups(req.Msg.PricesGroups); err != nil {
+		return nil, fmt.Errorf("invalid price groups: %w", err)
+	}
+	paid := hasPaidPrices(req.Msg.PricesGroups)
+	if paid && !s.PaidEventsEnabled {
+		return nil, errors.New("paid events are disabled")
+	}
+	if paid && req.Msg.CommunityId == "" {
+		return nil, errors.New("community is required for paid events")
+	}
+
 	authOrgas, err := s.Auth.EnsureUsersExists(ctx, req.Msg.Organizers)
 	if err != nil {
 		return nil, err
@@ -66,16 +80,6 @@ func (s *ZenaoServer) EditEvent(
 			return nil, fmt.Errorf("duplicate gatekeeper: %s", authGkp.Email)
 		}
 		gatekeepersIDs = append(gatekeepersIDs, zGkp.ID)
-	}
-
-	if err := validateEvent(req.Msg.StartDate, req.Msg.EndDate, req.Msg.Title, req.Msg.Description, req.Msg.Location, req.Msg.ImageUri, req.Msg.Capacity, req.Msg.TicketPrice, req.Msg.Password); err != nil {
-		return nil, fmt.Errorf("invalid input: %w", err)
-	}
-	if err := validatePriceGroups(req.Msg.PricesGroups); err != nil {
-		return nil, fmt.Errorf("invalid price groups: %w", err)
-	}
-	if hasPaidPrices(req.Msg.PricesGroups) && req.Msg.CommunityId == "" {
-		return nil, errors.New("community is required for paid events")
 	}
 
 	var (
@@ -169,10 +173,13 @@ func (s *ZenaoServer) EditEvent(
 				paymentAccountID string
 			)
 
-			if hasPaidPrices(req.Msg.PricesGroups) {
+			if paid {
 				paymentAccount, err = db.GetPaymentAccountByCommunityPlatform(req.Msg.CommunityId, zeni.PaymentPlatformStripeConnect)
 				if err != nil {
 					return errors.New("payment account is required for paid events")
+				}
+				if paymentAccount == nil || paymentAccount.VerificationState != zeni.PaymentVerificationStateVerified {
+					return errors.New("payment account is not verified")
 				}
 				paymentAccountID = paymentAccount.ID
 			}

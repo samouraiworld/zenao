@@ -369,7 +369,7 @@ describe("main", () => {
     cy.url().should("contain", "/participants");
 
     // Open ticket scanner
-    cy.get("button").contains("QR Code Scanner").click();
+    cy.contains("button", "QR Code Scanner", { timeout: 15000 }).click();
     cy.url().should("contain", "/scanner");
 
     cy.wait(5000);

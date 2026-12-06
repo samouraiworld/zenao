@@ -3,10 +3,11 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
-	"net/http/httptest"
-	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -35,6 +36,8 @@ func setupPaymentConfirmationFixtureWithAttendees(t *testing.T, attendeeEmails [
 	organizerAuth := &ticketPaymentStubAuth{}
 	organizerAuth.user = organizerAuth.ensureAuthUser("org@example.com")
 	organizerServer := &ZenaoServer{
+		PaidEventsEnabled: true,
+
 		Logger:           zap.NewNop(),
 		Auth:             organizerAuth,
 		DB:               db,
@@ -113,6 +116,8 @@ func setupPaymentConfirmationFixtureWithAttendees(t *testing.T, attendeeEmails [
 	_, err = db.CreateUser(checkoutAuth.user.ID)
 	require.NoError(t, err)
 	checkoutServer := &ZenaoServer{
+		PaidEventsEnabled: true,
+
 		Logger:           zap.NewNop(),
 		Auth:             checkoutAuth,
 		DB:               db,
@@ -175,27 +180,36 @@ func setupPaymentConfirmationFixtureWithAttendees(t *testing.T, attendeeEmails [
 	return db, sqlDB, orderID, sessionID.String, checkoutAuth
 }
 
-func newTestResendClient(t *testing.T) (*resend.Client, *atomic.Int64) {
-	// atomic because ticket emails are sent from a background goroutine.
-	count := &atomic.Int64{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		count.Add(1)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":"email_123"}`))
-	}))
-	t.Cleanup(srv.Close)
+type recordedMail struct {
+	purchases atomic.Int64
+	tickets   atomic.Int64
+}
 
-	client := resend.NewCustomClient(srv.Client(), "test-key")
-	baseURL, err := url.Parse(srv.URL + "/")
-	require.NoError(t, err)
-	client.BaseURL = baseURL
+func (m *recordedMail) RoundTrip(req *http.Request) (*http.Response, error) {
+	defer req.Body.Close()
+	var message struct{ Subject string }
+	if err := json.NewDecoder(req.Body).Decode(&message); err != nil {
+		return nil, err
+	}
+	switch {
+	case strings.HasSuffix(message.Subject, " - Your tickets"):
+		m.tickets.Add(1)
+	case strings.HasSuffix(message.Subject, " - Purchase confirmed"):
+		m.purchases.Add(1)
+	default:
+		return nil, fmt.Errorf("unexpected email subject %q", message.Subject)
+	}
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"id":"email_123"}`))}, nil
+}
 
-	return client, count
+func newTestResendClient() (*resend.Client, *recordedMail) {
+	mail := &recordedMail{}
+	return resend.NewCustomClient(&http.Client{Transport: mail}, "test-key"), mail
 }
 
 func TestConfirmTicketPaymentSuccessUpdatesOrderAndSendsEmailOnce(t *testing.T) {
 	db, sqlDB, orderID, sessionID, checkoutAuth := setupPaymentConfirmationFixture(t)
-	mailClient, sendCount := newTestResendClient(t)
+	mailClient, sendCount := newTestResendClient()
 
 	originalStripeGet := zpstripe.CheckoutSessionGet
 	zpstripe.CheckoutSessionGet = func(id string, params *stripe.CheckoutSessionParams) (*stripe.CheckoutSession, error) {
@@ -204,8 +218,13 @@ func TestConfirmTicketPaymentSuccessUpdatesOrderAndSendsEmailOnce(t *testing.T) 
 		require.NotNil(t, params.StripeAccount)
 		require.Equal(t, "acct_123", *params.StripeAccount)
 		return &stripe.CheckoutSession{
-			PaymentStatus: stripe.CheckoutSessionPaymentStatusPaid,
-			PaymentIntent: &stripe.PaymentIntent{ID: "pi_test_123"},
+			ID:                id,
+			Metadata:          map[string]string{"order_id": orderID},
+			ClientReferenceID: orderID,
+			AmountTotal:       2500,
+			Currency:          stripe.CurrencyEUR,
+			PaymentStatus:     stripe.CheckoutSessionPaymentStatusPaid,
+			PaymentIntent:     &stripe.PaymentIntent{ID: "pi_test_123"},
 		}, nil
 	}
 	t.Cleanup(func() { zpstripe.CheckoutSessionGet = originalStripeGet })
@@ -241,7 +260,7 @@ func TestConfirmTicketPaymentSuccessUpdatesOrderAndSendsEmailOnce(t *testing.T) 
 	require.True(t, confirmed.Valid)
 	// 1 purchase confirmation email (sent synchronously) + 1 ticket email
 	// bundling the order (sent from a background goroutine, hence Eventually).
-	require.Eventually(t, func() bool { return sendCount.Load() == 2 }, 2*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return sendCount.purchases.Load() == 1 && sendCount.tickets.Load() == 1 }, 2*time.Second, 10*time.Millisecond)
 
 	_, err = server.ConfirmTicketPayment(
 		context.Background(),
@@ -252,12 +271,12 @@ func TestConfirmTicketPaymentSuccessUpdatesOrderAndSendsEmailOnce(t *testing.T) 
 	)
 	require.NoError(t, err)
 	// Re-confirming must not resend the purchase or ticket emails.
-	require.Never(t, func() bool { return sendCount.Load() != 2 }, 200*time.Millisecond, 20*time.Millisecond)
+	require.Never(t, func() bool { return sendCount.purchases.Load() != 1 || sendCount.tickets.Load() != 1 }, 200*time.Millisecond, 20*time.Millisecond)
 }
 
 func TestConfirmTicketPaymentPendingSkipsEmail(t *testing.T) {
 	db, sqlDB, orderID, sessionID, checkoutAuth := setupPaymentConfirmationFixture(t)
-	mailClient, sendCount := newTestResendClient(t)
+	mailClient, sendCount := newTestResendClient()
 
 	originalStripeGet := zpstripe.CheckoutSessionGet
 	zpstripe.CheckoutSessionGet = func(id string, params *stripe.CheckoutSessionParams) (*stripe.CheckoutSession, error) {
@@ -265,7 +284,7 @@ func TestConfirmTicketPaymentPendingSkipsEmail(t *testing.T) {
 		require.NotNil(t, params)
 		require.NotNil(t, params.StripeAccount)
 		require.Equal(t, "acct_123", *params.StripeAccount)
-		return &stripe.CheckoutSession{PaymentStatus: stripe.CheckoutSessionPaymentStatusUnpaid}, nil
+		return &stripe.CheckoutSession{ID: id, PaymentStatus: stripe.CheckoutSessionPaymentStatusUnpaid}, nil
 	}
 	t.Cleanup(func() { zpstripe.CheckoutSessionGet = originalStripeGet })
 
@@ -296,7 +315,7 @@ func TestConfirmTicketPaymentPendingSkipsEmail(t *testing.T) {
 	require.NoError(t, row.Scan(&status, &confirmed))
 	require.Equal(t, string(zeni.OrderStatusPending), status)
 	require.False(t, confirmed.Valid)
-	require.Equal(t, int64(0), sendCount.Load())
+	require.Equal(t, int64(0), sendCount.purchases.Load()+sendCount.tickets.Load())
 }
 
 func TestConfirmTicketPaymentStripeErrorDoesNotUpdateOrder(t *testing.T) {
@@ -347,8 +366,13 @@ func TestConfirmTicketPaymentIssuesTicketsForAttendees(t *testing.T) {
 		require.NotNil(t, params.StripeAccount)
 		require.Equal(t, "acct_123", *params.StripeAccount)
 		return &stripe.CheckoutSession{
-			PaymentStatus: stripe.CheckoutSessionPaymentStatusPaid,
-			PaymentIntent: &stripe.PaymentIntent{ID: "pi_test_123"},
+			ID:                id,
+			Metadata:          map[string]string{"order_id": orderID},
+			ClientReferenceID: orderID,
+			AmountTotal:       5000,
+			Currency:          stripe.CurrencyEUR,
+			PaymentStatus:     stripe.CheckoutSessionPaymentStatusPaid,
+			PaymentIntent:     &stripe.PaymentIntent{ID: "pi_test_123"},
 		}, nil
 	}
 	t.Cleanup(func() { zpstripe.CheckoutSessionGet = originalStripeGet })
@@ -399,8 +423,13 @@ func TestConfirmTicketPaymentIssuanceIsIdempotent(t *testing.T) {
 		require.NotNil(t, params.StripeAccount)
 		require.Equal(t, "acct_123", *params.StripeAccount)
 		return &stripe.CheckoutSession{
-			PaymentStatus: stripe.CheckoutSessionPaymentStatusPaid,
-			PaymentIntent: &stripe.PaymentIntent{ID: "pi_test_123"},
+			ID:                id,
+			Metadata:          map[string]string{"order_id": orderID},
+			ClientReferenceID: orderID,
+			AmountTotal:       5000,
+			Currency:          stripe.CurrencyEUR,
+			PaymentStatus:     stripe.CheckoutSessionPaymentStatusPaid,
+			PaymentIntent:     &stripe.PaymentIntent{ID: "pi_test_123"},
 		}, nil
 	}
 	t.Cleanup(func() { zpstripe.CheckoutSessionGet = originalStripeGet })
@@ -450,13 +479,20 @@ func TestConfirmTicketPaymentIssuanceIsIdempotentUnderConcurrency(t *testing.T) 
 		require.NotNil(t, params.StripeAccount)
 		require.Equal(t, "acct_123", *params.StripeAccount)
 		return &stripe.CheckoutSession{
-			PaymentStatus: stripe.CheckoutSessionPaymentStatusPaid,
-			PaymentIntent: &stripe.PaymentIntent{ID: "pi_test_123"},
+			ID:                id,
+			Metadata:          map[string]string{"order_id": orderID},
+			ClientReferenceID: orderID,
+			AmountTotal:       5000,
+			Currency:          stripe.CurrencyEUR,
+			PaymentStatus:     stripe.CheckoutSessionPaymentStatusPaid,
+			PaymentIntent:     &stripe.PaymentIntent{ID: "pi_test_123"},
 		}, nil
 	}
 	t.Cleanup(func() { zpstripe.CheckoutSessionGet = originalStripeGet })
 
+	mailClient, sendCount := newTestResendClient()
 	server := &ZenaoServer{
+		MailClient: mailClient, MailSender: "test@example.com",
 		Logger:           zap.NewNop(),
 		Auth:             checkoutAuth,
 		DB:               db,
@@ -489,6 +525,8 @@ func TestConfirmTicketPaymentIssuanceIsIdempotentUnderConcurrency(t *testing.T) 
 	row := sqlDB.QueryRow("SELECT COUNT(*) FROM sold_tickets WHERE order_id = ?", orderID)
 	require.NoError(t, row.Scan(&ticketCount))
 	require.Equal(t, int64(2), ticketCount)
+	require.Eventually(t, func() bool { return sendCount.purchases.Load() == 1 && sendCount.tickets.Load() == 1 }, 5*time.Second, 10*time.Millisecond)
+	require.Never(t, func() bool { return sendCount.purchases.Load() > 1 || sendCount.tickets.Load() > 1 }, 200*time.Millisecond, 10*time.Millisecond)
 }
 
 func TestConfirmTicketPaymentIssuanceFailureFlagsOrder(t *testing.T) {
@@ -501,8 +539,13 @@ func TestConfirmTicketPaymentIssuanceFailureFlagsOrder(t *testing.T) {
 		require.NotNil(t, params.StripeAccount)
 		require.Equal(t, "acct_123", *params.StripeAccount)
 		return &stripe.CheckoutSession{
-			PaymentStatus: stripe.CheckoutSessionPaymentStatusPaid,
-			PaymentIntent: &stripe.PaymentIntent{ID: "pi_test_123"},
+			ID:                id,
+			Metadata:          map[string]string{"order_id": orderID},
+			ClientReferenceID: orderID,
+			AmountTotal:       2500,
+			Currency:          stripe.CurrencyEUR,
+			PaymentStatus:     stripe.CheckoutSessionPaymentStatusPaid,
+			PaymentIntent:     &stripe.PaymentIntent{ID: "pi_test_123"},
 		}, nil
 	}
 	t.Cleanup(func() { zpstripe.CheckoutSessionGet = originalStripeGet })
@@ -522,17 +565,24 @@ func TestConfirmTicketPaymentIssuanceFailureFlagsOrder(t *testing.T) {
 			CheckoutSessionId: sessionID,
 		}),
 	)
-	require.NoError(t, err)
+	require.ErrorIs(t, err, errTestTicketIssueFailure)
 
 	var ticketCount int64
 	row := sqlDB.QueryRow("SELECT COUNT(*) FROM sold_tickets WHERE order_id = ?", orderID)
 	require.NoError(t, row.Scan(&ticketCount))
 	require.Equal(t, int64(0), ticketCount)
 
-	row = sqlDB.QueryRow("SELECT ticket_issue_status, ticket_issue_error FROM orders WHERE id = ?", orderID)
+	row = sqlDB.QueryRow("SELECT status, payment_intent_id, confirmed_at, ticket_issue_status, ticket_issue_error FROM orders WHERE id = ?", orderID)
+	var status sql.NullString
+	var paymentIntentID sql.NullString
+	var confirmedAt sql.NullInt64
 	var issueStatus sql.NullString
 	var issueError sql.NullString
-	require.NoError(t, row.Scan(&issueStatus, &issueError))
+	require.NoError(t, row.Scan(&status, &paymentIntentID, &confirmedAt, &issueStatus, &issueError))
+	require.Equal(t, string(zeni.OrderStatusSuccess), status.String)
+	require.Equal(t, "pi_test_123", paymentIntentID.String)
+	require.True(t, confirmedAt.Valid)
+	require.Positive(t, confirmedAt.Int64)
 	require.Equal(t, "failed", issueStatus.String)
 	require.NotEmpty(t, issueError.String)
 }

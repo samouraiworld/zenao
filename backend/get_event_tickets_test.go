@@ -28,8 +28,13 @@ func TestGetEventTicketsAccess(t *testing.T) {
 	originalStripeGet := zpstripe.CheckoutSessionGet
 	zpstripe.CheckoutSessionGet = func(id string, params *stripe.CheckoutSessionParams) (*stripe.CheckoutSession, error) {
 		return &stripe.CheckoutSession{
-			PaymentStatus: stripe.CheckoutSessionPaymentStatusPaid,
-			PaymentIntent: &stripe.PaymentIntent{ID: "pi_test_789"},
+			ID:                id,
+			Metadata:          map[string]string{"order_id": orderID},
+			ClientReferenceID: orderID,
+			AmountTotal:       5000,
+			Currency:          stripe.CurrencyEUR,
+			PaymentStatus:     stripe.CheckoutSessionPaymentStatusPaid,
+			PaymentIntent:     &stripe.PaymentIntent{ID: "pi_test_789"},
 		}, nil
 	}
 	t.Cleanup(func() { zpstripe.CheckoutSessionGet = originalStripeGet })
