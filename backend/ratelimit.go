@@ -1,8 +1,8 @@
 package main
 
 import (
-	"context"
 	"net"
+	"net/http"
 	"sync"
 	"time"
 
@@ -109,8 +109,9 @@ func extractIP(addr string) string {
 
 // readOnlyProcedures lists strictly unauthenticated, side-effect-free DB read RPCs
 // eligible for the higher read rate limit.
-// Any RPC that calls GetActor/GetOptionalActor/EnsureUserExists, external APIs (Clerk/Stripe),
-// password checks, heavy exports, mutations, or unknown procedures intentionally remains on the strict mutation limiter.
+// Any RPC that calls GetActor/GetOptionalActor/EnsureUserExists, carries an Authorization
+// header (authenticated path calling Clerk), external APIs (Clerk/Stripe), password checks,
+// heavy exports, mutations, or unknown procedures intentionally remains on the strict mutation limiter.
 var readOnlyProcedures = map[string]struct{}{
 	"/zenao.v1.ZenaoService/EntityRoles":                {},
 	"/zenao.v1.ZenaoService/EntitiesWithRoles":          {},
@@ -123,35 +124,37 @@ var readOnlyProcedures = map[string]struct{}{
 	"/zenao.v1.ZenaoService/GetUsersProfile":            {},
 }
 
-// NewRateLimitInterceptor creates a ConnectRPC unary interceptor that enforces
-// tiered per-IP rate limiting across read-only queries and mutation/sensitive RPCs.
-// Any procedure not explicitly allowlisted in readOnlyProcedures defaults to mutationLimiter.
-func NewRateLimitInterceptor(mutationLimiter, readLimiter *RateLimiter) connect.UnaryInterceptorFunc {
-	interceptor := func(next connect.UnaryFunc) connect.UnaryFunc {
-		return connect.UnaryFunc(func(
-			ctx context.Context,
-			req connect.AnyRequest,
-		) (connect.AnyResponse, error) {
-			proc := req.Spec().Procedure
-			if proc == "/zenao.v1.ZenaoService/Health" {
-				return next(ctx, req)
+// withConnectRateLimit creates an HTTP middleware that enforces tiered per-IP rate limiting
+// BEFORE authentication middleware runs, so rate-limited requests cannot trigger Clerk lookups.
+// Only anonymous requests targeting readOnlyProcedures use readLimiter; all authenticated,
+// mutation, sensitive, or unknown requests fall back to mutationLimiter (fail-closed).
+func withConnectRateLimit(mutationLimiter, readLimiter *RateLimiter) func(http.Handler) http.Handler {
+	errWriter := connect.NewErrorWriter()
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/zenao.v1.ZenaoService/Health" {
+				next.ServeHTTP(w, r)
+				return
 			}
 
 			activeLimiter := mutationLimiter
-			if _, isReadOnly := readOnlyProcedures[proc]; isReadOnly && readLimiter != nil {
-				activeLimiter = readLimiter
+			if r.Header.Get("Authorization") == "" {
+				if _, isReadOnly := readOnlyProcedures[r.URL.Path]; isReadOnly && readLimiter != nil {
+					activeLimiter = readLimiter
+				}
 			}
 
-			ip := extractIP(req.Peer().Addr)
+			ip := extractIP(r.RemoteAddr)
 			if activeLimiter == nil || !activeLimiter.getLimiter(ip).Allow() {
-				return nil, connect.NewError(
-					connect.CodeResourceExhausted,
-					nil,
-				)
+				if errWriter.IsSupported(r) {
+					_ = errWriter.Write(w, r, connect.NewError(connect.CodeResourceExhausted, nil))
+					return
+				}
+				http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+				return
 			}
 
-			return next(ctx, req)
+			next.ServeHTTP(w, r)
 		})
 	}
-	return connect.UnaryInterceptorFunc(interceptor)
 }

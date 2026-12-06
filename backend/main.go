@@ -208,13 +208,12 @@ func execStart(ctx context.Context) (retErr error) {
 
 	allowedOrigins := strings.Split(conf.allowedOrigins, ",")
 
-	// Per-IP rate limiters: strict limit for mutations & sensitive endpoints, higher limit for reads
+	// Per-IP rate limiters: strict limit for mutations, sensitive & authenticated endpoints, higher limit for anonymous reads
 	mutationRateLimiter := NewRateLimiter(10, 20, 5*time.Minute)
 	readRateLimiter := NewRateLimiter(100, 200, 5*time.Minute)
 
 	path, handler := zenaov1connect.NewZenaoServiceHandler(zenao,
 		connect.WithInterceptors(
-			NewRateLimitInterceptor(mutationRateLimiter, readRateLimiter),
 			NewLoggingInterceptor(logger),
 			NewMaintenanceInterceptor(conf.maintenance),
 		),
@@ -223,6 +222,7 @@ func execStart(ctx context.Context) (retErr error) {
 	mux.Handle(path, http.MaxBytesHandler(middlewares(handler,
 		withTracing(),
 		withConnectCORS(allowedOrigins...),
+		withConnectRateLimit(mutationRateLimiter, readRateLimiter),
 		auth.WithAuth(),
 	), maxRequestBodyBytes))
 
