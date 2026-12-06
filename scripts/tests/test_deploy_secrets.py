@@ -123,10 +123,8 @@ class DeploymentSecretsTest(unittest.TestCase):
 
     def test_standalone_configuration_needs_no_new_remote_helper(self):
         (self.repo / "scripts/update-stripe-env.sh").unlink()
-        block = step("configure-staging-stripe.yml", "Configure Stripe env vars + add admin SSH key")
-        # Exclude the unchanged authorized_keys operation; never touch HOME.
-        script = literal(block, "script", 10).split("# Add Stripe + app config to backend.env (idempotent)\n", 1)[1]
-        script = 'set -e\nAPP_BASE_URL="https://deploy-preview-123--zenao.netlify.app"\n' + script
+        block = step("configure-staging-stripe.yml", "Configure Stripe env vars")
+        script = literal(block, "script", 10)
         script = transferred_script(block, script, {"PR_NUMBER": "123", "STRIPE_SECRET_KEY": SECRET})
         result = self.execute(script)
         self.assertEqual(result.returncode, 0, result.stderr)

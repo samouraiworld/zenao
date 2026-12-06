@@ -12,7 +12,7 @@ jobs:
   configure-stripe:
     runs-on: ubuntu-latest
     steps:
-      - name: Configure Stripe env vars + add admin SSH key
+      - name: Configure Stripe env vars
         uses: appleboy/ssh-action@v1
         env:
           PR_NUMBER: ${{ inputs.pr_number }}
@@ -37,12 +37,6 @@ jobs:
             fi
 
             APP_BASE_URL="https://deploy-preview-${PR_NUMBER}--zenao.netlify.app"
-
-            # Add admin SSH key for future direct access
-            mkdir -p ~/.ssh
-            echo 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQDO7KCKP2Ezy8bu7/lbkY4EEJe6eCSc1RVoU8QyLrnJzuoz9uCz+tXpjio2UTeELUPhq4OIWqdOFS3vxh8e1tcWe0NWJGRVJLe6ANTWevkdFjhhr55atlo3XvoYLuEFo0/fHv8f1xuVSWw0dAuzQxBcstprzXMqMqg5erJ6y0mCcRwGmJL2gxh0J/WIpa71UVT3KAz/gQdAJjECodqYVqBkv0S9S/+CO0OKUBwGyIA6xLg6r9rPzGtD4N1dIaoPibD2+xzKDDrZHi2ODHvxVxkXC+Zg/Hth7ehnnUvvnpBQepwmZ68A8Z6WpA5ZyzBXUyrvxgLWNROHmyKMGBmp8RhSby+7AO3NXF1yTKc3EWkODRV+v1EcYtEBBI7NpelD/H6VAnyPVBDqj0vQ4rMkjgm9LbTQgqZSXgzZ1q2xPW4U3vts9YkcMbtFL6BmoXGcEvXjGDRfPSywOgLh5ktX5pEzxB377/dwYP3/h1BdQK418Fiw3iGY4FPe5BGILjLHkJh8RGAPy2FEDJolGoWwZ5VdU+vzdLnDI996XF6KIdpjhcdDh3uCoGEXWECnaMt364TKOxRZ0g3MtAQg4jEVGTqJPR/PjLdnWXuUrNOJT81hQS04JcoIvJ3JSSwSVpIy+DTTjtAKWkRAWu/aznFtJiyYcDKWKcPiOZCP6qe6xy8gkw== tajsurf@gmail.com' >> ~/.ssh/authorized_keys
-            sort -u -o ~/.ssh/authorized_keys ~/.ssh/authorized_keys
-            chmod 600 ~/.ssh/authorized_keys
 
             # Add Stripe + app config to backend.env (idempotent)
             cd zenao
