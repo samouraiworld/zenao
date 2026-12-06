@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,13 +99,38 @@ func TestCheckoutOrdersAreImmutable(t *testing.T) {
 	account := price.PaymentAccount
 	other, err := db.CreatePrice(account, &zeni.Price{PriceGroupID: price.PriceGroupID, PaymentAccountID: account.ID, AmountMinor: 7500, CurrencyCode: "USD"})
 	require.NoError(t, err)
+	originalNew := zpstripe.CheckoutSessionNew
+	originalGet := zpstripe.CheckoutSessionGet
+	t.Cleanup(func() {
+		zpstripe.CheckoutSessionNew = originalNew
+		zpstripe.CheckoutSessionGet = originalGet
+	})
+	var seq int
+	zpstripe.CheckoutSessionNew = func(p *stripe.CheckoutSessionParams) (*stripe.CheckoutSession, error) {
+		require.Equal(t, "ticket_checkout", p.Metadata["zenao_source"])
+		seq++
+		return &stripe.CheckoutSession{ID: fmt.Sprintf("cs_immut_%d", seq), URL: fmt.Sprintf("https://checkout.stripe.test/%d", seq)}, nil
+	}
+	sessions := map[string]*stripe.CheckoutSession{}
+	zpstripe.CheckoutSessionGet = func(id string, _ *stripe.CheckoutSessionParams) (*stripe.CheckoutSession, error) {
+		sess, ok := sessions[id]
+		require.True(t, ok, "unexpected session lookup %s", id)
+		return sess, nil
+	}
 	for _, guest := range []bool{false, true} {
+		prefix := "auth"
 		if guest {
 			auth.user = nil
+			prefix = "guest"
 		}
-		first, err := server.StartTicketPayment(context.Background(), testCheckoutRequest(eventID, price.ID, "buyer@example.com"))
+		firstEmail := prefix + "1@example.com"
+		secondEmail := prefix + "2@example.com"
+		first, err := server.StartTicketPayment(context.Background(), testCheckoutRequest(eventID, price.ID, firstEmail))
 		require.NoError(t, err)
-		second, err := server.StartTicketPayment(context.Background(), testCheckoutRequest(eventID, other.ID, "buyer@example.com"))
+		// Same attendee cannot hold two overlapping checkouts for the same event.
+		_, err = server.StartTicketPayment(context.Background(), testCheckoutRequest(eventID, other.ID, firstEmail))
+		require.ErrorContains(t, err, "active checkout reservation")
+		second, err := server.StartTicketPayment(context.Background(), testCheckoutRequest(eventID, other.ID, secondEmail))
 		require.NoError(t, err)
 		require.NotEqual(t, first.Msg.OrderId, second.Msg.OrderId)
 		for _, tc := range []struct {
@@ -119,8 +145,37 @@ func TestCheckoutOrdersAreImmutable(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, attendees, 1)
 			require.Equal(t, tc.price.ID, attendees[0].PriceID)
+			sessions[order.PaymentSessionID] = &stripe.CheckoutSession{
+				ID:                order.PaymentSessionID,
+				Metadata:          map[string]string{"order_id": order.ID},
+				ClientReferenceID: order.ID,
+				Currency:          stripe.Currency(strings.ToLower(tc.price.CurrencyCode)),
+				AmountTotal:       tc.price.AmountMinor,
+				PaymentStatus:     stripe.CheckoutSessionPaymentStatusPaid,
+				PaymentIntent:     &stripe.PaymentIntent{ID: "pi_" + order.PaymentSessionID},
+			}
+		}
+		for _, id := range []string{first.Msg.OrderId, second.Msg.OrderId} {
+			order, err := db.GetOrder(id)
+			require.NoError(t, err)
+			_, err = server.confirmAndIssueOrder(context.Background(), id, order.PaymentSessionID)
+			require.NoError(t, err)
+			updated, err := db.GetOrder(id)
+			require.NoError(t, err)
+			require.Equal(t, zeni.OrderStatusSuccess, updated.Status)
+			require.Equal(t, zeni.TicketIssueStatusIssued, updated.TicketIssueStatus)
+			tickets, err := db.GetOrderTickets(id)
+			require.NoError(t, err)
+			require.Len(t, tickets, 1)
 		}
 	}
+	// Once an unpaid hold expires, the same attendee can start a fresh checkout.
+	retryOrder, err := server.StartTicketPayment(context.Background(), testCheckoutRequest(eventID, price.ID, "retry@example.com"))
+	require.NoError(t, err)
+	_, err = sqlDB.Exec("UPDATE ticket_holds SET expires_at = 0 WHERE order_id = ?", retryOrder.Msg.OrderId)
+	require.NoError(t, err)
+	_, err = server.StartTicketPayment(context.Background(), testCheckoutRequest(eventID, price.ID, "retry@example.com"))
+	require.NoError(t, err)
 }
 
 func TestConfirmRejectsSessionMismatch(t *testing.T) {
@@ -227,10 +282,24 @@ func TestConfirmRechecksCapacityAfterHoldExpires(t *testing.T) {
 	original := zpstripe.CheckoutSessionGet
 	t.Cleanup(func() { zpstripe.CheckoutSessionGet = original })
 	zpstripe.CheckoutSessionGet = func(id string, _ *stripe.CheckoutSessionParams) (*stripe.CheckoutSession, error) {
-		return &stripe.CheckoutSession{ID: id, Metadata: map[string]string{"order_id": orderID}, Currency: stripe.CurrencyEUR, AmountTotal: 2500, PaymentStatus: stripe.CheckoutSessionPaymentStatusPaid}, nil
+		return &stripe.CheckoutSession{
+			ID:            id,
+			Metadata:      map[string]string{"order_id": orderID},
+			Currency:      stripe.CurrencyEUR,
+			AmountTotal:   2500,
+			PaymentStatus: stripe.CheckoutSessionPaymentStatusPaid,
+			PaymentIntent: &stripe.PaymentIntent{ID: "pi_expired_hold"},
+		}, nil
 	}
 	_, err = server.confirmAndIssueOrder(context.Background(), orderID, sessionID)
 	require.ErrorContains(t, err, "sold out")
+	updated, err := db.GetOrder(orderID)
+	require.NoError(t, err)
+	require.Equal(t, zeni.OrderStatusSuccess, updated.Status)
+	require.Equal(t, "pi_expired_hold", updated.PaymentIntentID)
+	require.NotNil(t, updated.ConfirmedAt)
+	require.Equal(t, zeni.TicketIssueStatusFailed, updated.TicketIssueStatus)
+	require.Contains(t, updated.TicketIssueError, "sold out")
 	tickets, err := db.GetOrderTickets(orderID)
 	require.NoError(t, err)
 	require.Empty(t, tickets)
@@ -282,21 +351,28 @@ func TestCheckoutFeatureAndVerificationGates(t *testing.T) {
 
 func TestStripeWebhookMaintenanceAPIVersionAndNonOrderNoop(t *testing.T) {
 	const secret = "whsec_fixture"
-	server := &ZenaoServer{Logger: zap.NewNop(), StripeWebhookSecret: secret, Maintenance: true}
+	db, _, _, _, auth := setupPaymentConfirmationFixture(t)
+	server := &ZenaoServer{DB: db, Auth: auth, Logger: zap.NewNop(), StripeWebhookSecret: secret, Maintenance: true}
 	otherPayload, err := json.Marshal(map[string]any{
 		"id": "evt_other", "object": "event", "type": "checkout.session.completed", "api_version": "2020-08-27",
 		"data": map[string]any{"object": map[string]any{"id": "cs_external", "metadata": map[string]string{}}},
 	})
 	require.NoError(t, err)
-	header := webhook.GenerateTestSignedPayload(&webhook.UnsignedPayload{Payload: otherPayload, Secret: secret}).Header
-	post := func() int {
-		req := httptest.NewRequest(http.MethodPost, "/webhooks/stripe", bytes.NewReader(otherPayload))
+	foreignOrderPayload, err := json.Marshal(map[string]any{
+		"id": "evt_foreign", "object": "event", "type": "checkout.session.completed", "api_version": "2020-08-27",
+		"data": map[string]any{"object": map[string]any{"id": "cs_foreign", "metadata": map[string]string{"order_id": "foreign-order"}}},
+	})
+	require.NoError(t, err)
+	post := func(payload []byte) int {
+		header := webhook.GenerateTestSignedPayload(&webhook.UnsignedPayload{Payload: payload, Secret: secret}).Header
+		req := httptest.NewRequest(http.MethodPost, "/webhooks/stripe", bytes.NewReader(payload))
 		req.Header.Set("Stripe-Signature", header)
 		res := httptest.NewRecorder()
 		server.handleStripeWebhook(res, req)
 		return res.Code
 	}
-	require.Equal(t, http.StatusServiceUnavailable, post())
+	require.Equal(t, http.StatusServiceUnavailable, post(otherPayload))
 	server.Maintenance = false
-	require.Equal(t, http.StatusOK, post())
+	require.Equal(t, http.StatusOK, post(otherPayload))
+	require.Equal(t, http.StatusOK, post(foreignOrderPayload))
 }

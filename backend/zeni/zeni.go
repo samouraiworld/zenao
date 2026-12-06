@@ -418,6 +418,7 @@ type DB interface {
 	DeleteTicketHoldsByOrderID(orderID string) error
 	DeleteExpiredTicketHolds(eventID string, nowUnix int64) error
 	EventHasTicketsForUsers(eventID string, userIDs []string) (bool, error)
+	EventHasActiveHoldsForUsers(eventID string, userIDs []string, nowUnix int64) (bool, error)
 	CountEventSoldTickets(eventID string, priceGroupID string) (uint32, error)
 	CountActiveTicketHolds(eventID string, priceGroupID string, nowUnix int64) (uint32, error)
 	ListOrderAttendeeTicketIDs(orderID string) ([]string, error)

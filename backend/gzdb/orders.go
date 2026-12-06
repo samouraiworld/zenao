@@ -478,6 +478,20 @@ func (g *gormZenaoDB) EventHasTicketsForUsers(eventID string, userIDs []string) 
 	return exists, err
 }
 
+// EventHasActiveHoldsForUsers checks whether any user has an unexpired ticket hold on the event.
+func (g *gormZenaoDB) EventHasActiveHoldsForUsers(eventID string, userIDs []string, nowUnix int64) (bool, error) {
+	if len(userIDs) == 0 {
+		return false, nil
+	}
+	var exists bool
+	query := g.db.Model(&OrderAttendee{}).
+		Select("1").
+		Joins("JOIN ticket_holds ON ticket_holds.order_id = order_attendees.order_id").
+		Where("ticket_holds.event_id = ? AND ticket_holds.expires_at > ? AND order_attendees.user_id IN ?", eventID, nowUnix, userIDs)
+	err := g.db.Raw("SELECT EXISTS (?)", query).Scan(&exists).Error
+	return exists, err
+}
+
 // CountEventSoldTickets implements zeni.DB.
 func (g *gormZenaoDB) CountEventSoldTickets(eventID string, priceGroupID string) (uint32, error) {
 	query := g.db.Model(&SoldTicket{}).Where("event_id = ?", eventID)

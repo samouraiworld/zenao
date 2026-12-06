@@ -38,13 +38,30 @@ func (s *ZenaoServer) handleStripeWebhook(w http.ResponseWriter, r *http.Request
 			http.Error(w, "invalid checkout session", http.StatusBadRequest)
 			return
 		}
-		if session.Metadata["order_id"] == "" {
+		orderID := strings.TrimSpace(session.Metadata["order_id"])
+		if orderID == "" {
 			// Connected accounts are Standard and may run checkout sessions unrelated to Zenao.
 			w.WriteHeader(http.StatusOK)
 			return
 		}
+		if session.Metadata["zenao_source"] != "ticket_checkout" {
+			if s.DB == nil {
+				http.Error(w, "checkout confirmation failed", http.StatusInternalServerError)
+				return
+			}
+			order, err := s.DB.WithContext(r.Context()).GetOrder(orderID)
+			if err != nil {
+				s.Logger.Error("lookup-stripe-webhook-order", zap.String("event-id", event.ID), zap.Error(err))
+				http.Error(w, "checkout confirmation failed", http.StatusInternalServerError)
+				return
+			}
+			if order == nil || order.PaymentSessionID != session.ID {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+		}
 		// Retrieve the session under the order's persisted connected account.
-		if _, err := s.confirmAndIssueOrder(r.Context(), session.Metadata["order_id"], session.ID); err != nil {
+		if _, err := s.confirmAndIssueOrder(r.Context(), orderID, session.ID); err != nil {
 			s.Logger.Error("confirm-stripe-webhook", zap.String("event-id", event.ID), zap.Error(err))
 			http.Error(w, "checkout confirmation failed", http.StatusInternalServerError)
 			return

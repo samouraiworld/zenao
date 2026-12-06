@@ -76,6 +76,7 @@ func (s *ZenaoServer) confirmAndIssueOrder(ctx context.Context, orderID, request
 	}
 
 	var confirmed, issued bool
+	var verifiedPaid bool
 	var issueErr error
 	err = db.TxWithSpan(ctx, "db.ConfirmAndIssueOrder", func(tx zeni.DB) error {
 		claimed, err := tx.ClaimOrderTicketIssue(order.ID)
@@ -99,13 +100,11 @@ func (s *ZenaoServer) confirmAndIssueOrder(ctx context.Context, orderID, request
 		if err := verifyCheckoutTotal(order, attendees, session); err != nil {
 			return err
 		}
+		verifiedPaid = true
 
-		// A savepoint restores this order's holds and any partial tickets on failure.
-		issueErr = tx.Tx(func(issueTx zeni.DB) error {
-			return issueOrderTickets(issueTx, order, attendees)
-		})
-		if issueErr != nil {
-			return tx.UpdateOrderTicketIssue(order.ID, zeni.TicketIssueStatusFailed, trimTicketIssueError(issueErr))
+		if err := issueOrderTickets(tx, order, attendees); err != nil {
+			issueErr = err
+			return err
 		}
 		confirmed, err = tx.UpdateOrderConfirmationOnce(order.ID, zeni.OrderStatusSuccess, session.PaymentIntentID, time.Now().Unix())
 		if err != nil {
@@ -115,10 +114,19 @@ func (s *ZenaoServer) confirmAndIssueOrder(ctx context.Context, orderID, request
 		return tx.UpdateOrderTicketIssue(order.ID, zeni.TicketIssueStatusIssued, "")
 	})
 	if err != nil {
+		if issueErr != nil && verifiedPaid {
+			recordErr := db.TxWithSpan(ctx, "db.RecordPaidOrderIssueFailure", func(tx zeni.DB) error {
+				if _, err := tx.UpdateOrderConfirmationOnce(order.ID, zeni.OrderStatusSuccess, session.PaymentIntentID, time.Now().Unix()); err != nil {
+					return err
+				}
+				return tx.UpdateOrderTicketIssue(order.ID, zeni.TicketIssueStatusFailed, trimTicketIssueError(issueErr))
+			})
+			if recordErr != nil {
+				return nil, errors.Join(issueErr, recordErr)
+			}
+			return nil, issueErr
+		}
 		return nil, err
-	}
-	if issueErr != nil {
-		return nil, issueErr
 	}
 	if confirmed {
 		purchaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)

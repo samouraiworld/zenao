@@ -33,6 +33,7 @@ func (s *Stripe) CreateCheckoutSession(ctx context.Context, input payment.Checko
 	params := s.buildCheckoutSessionParams(input)
 	params.Context = ctx
 	params.AddMetadata("order_id", input.OrderID)
+	params.AddMetadata("zenao_source", "ticket_checkout")
 	params.PaymentIntentData.AddMetadata("order_id", input.OrderID)
 	params.SetIdempotencyKey("checkout-session.order." + input.OrderID)
 	params.SetStripeAccount(input.ProviderAccountID)

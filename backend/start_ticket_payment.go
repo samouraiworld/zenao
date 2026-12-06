@@ -122,7 +122,12 @@ func (s *ZenaoServer) StartTicketPayment(
 		}
 
 		userIDs := make([]string, len(orderAttendees))
+		seenUsers := make(map[string]struct{}, len(orderAttendees))
 		for i, attendee := range orderAttendees {
+			if _, dup := seenUsers[attendee.UserID]; dup {
+				return errors.New("duplicate attendee in checkout")
+			}
+			seenUsers[attendee.UserID] = struct{}{}
 			userIDs[i] = attendee.UserID
 		}
 		hasTickets, err := tx.EventHasTicketsForUsers(evt.ID, userIDs)
@@ -131,6 +136,13 @@ func (s *ZenaoServer) StartTicketPayment(
 		}
 		if hasTickets {
 			return errors.New("attendee already has a ticket for this event")
+		}
+		hasActiveHolds, err := tx.EventHasActiveHoldsForUsers(evt.ID, userIDs, nowUnix)
+		if err != nil {
+			return err
+		}
+		if hasActiveHolds {
+			return errors.New("attendee already has an active checkout reservation for this event")
 		}
 
 		createdOrder, err = tx.CreateOrder(&zeni.Order{

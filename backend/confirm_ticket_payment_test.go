@@ -572,10 +572,17 @@ func TestConfirmTicketPaymentIssuanceFailureFlagsOrder(t *testing.T) {
 	require.NoError(t, row.Scan(&ticketCount))
 	require.Equal(t, int64(0), ticketCount)
 
-	row = sqlDB.QueryRow("SELECT ticket_issue_status, ticket_issue_error FROM orders WHERE id = ?", orderID)
+	row = sqlDB.QueryRow("SELECT status, payment_intent_id, confirmed_at, ticket_issue_status, ticket_issue_error FROM orders WHERE id = ?", orderID)
+	var status sql.NullString
+	var paymentIntentID sql.NullString
+	var confirmedAt sql.NullInt64
 	var issueStatus sql.NullString
 	var issueError sql.NullString
-	require.NoError(t, row.Scan(&issueStatus, &issueError))
+	require.NoError(t, row.Scan(&status, &paymentIntentID, &confirmedAt, &issueStatus, &issueError))
+	require.Equal(t, string(zeni.OrderStatusSuccess), status.String)
+	require.Equal(t, "pi_test_123", paymentIntentID.String)
+	require.True(t, confirmedAt.Valid)
+	require.Positive(t, confirmedAt.Int64)
 	require.Equal(t, "failed", issueStatus.String)
 	require.NotEmpty(t, issueError.String)
 }
