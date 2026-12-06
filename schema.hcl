@@ -453,7 +453,7 @@ table "payment_accounts" {
 table "orders" {
   schema = schema.main
   column "id" {
-    null = true
+    null = false
     type = text
   }
   column "created_at" {
@@ -653,7 +653,7 @@ table "prices" {
 table "order_attendees" {
   schema = schema.main
   column "id" {
-    null = true
+    null = false
     type = text
   }
   column "created_at" {

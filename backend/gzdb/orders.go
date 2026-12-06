@@ -13,7 +13,7 @@ import (
 )
 
 type Order struct {
-	ID                string `gorm:"primaryKey;type:text"`
+	ID                string `gorm:"primaryKey;type:text;not null"`
 	CreatedAt         int64  `gorm:"not null"`
 	EventID           uint   `gorm:"index;not null"`
 	BuyerID           uint   `gorm:"index;not null"`
@@ -35,7 +35,7 @@ type Order struct {
 }
 
 type OrderAttendee struct {
-	ID           string      `gorm:"primaryKey;type:text"`
+	ID           string      `gorm:"primaryKey;type:text;not null"`
 	CreatedAt    int64       `gorm:"not null"`
 	OrderID      string      `gorm:"index;not null"`
 	PriceID      uint        `gorm:"index;not null"`

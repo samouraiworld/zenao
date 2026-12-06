@@ -217,13 +217,15 @@ func execStart(ctx context.Context) (retErr error) {
 	return newHTTPServer(conf.bindAddr, mux).ListenAndServe()
 }
 
+const maxRequestBodyBytes = 4 << 20
+
 // newHTTPServer builds the API server with timeouts so slow or idle clients
 // cannot hold connections (and goroutines) open indefinitely.
 func newHTTPServer(addr string, handler http.Handler) *http.Server {
 	return &http.Server{
 		Addr: addr,
-		// Use h2c so we can serve HTTP/2 without TLS.
-		Handler:           h2c.NewHandler(handler, &http2.Server{}),
+		// Cap request body sizes before h2c buffering and use h2c so we can serve HTTP/2 without TLS.
+		Handler:           http.MaxBytesHandler(h2c.NewHandler(handler, &http2.Server{}), maxRequestBodyBytes),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,

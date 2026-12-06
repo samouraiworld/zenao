@@ -260,6 +260,7 @@ func TestJWKStoreServesStaleKeyWhenUpstreamFails(t *testing.T) {
 
 	_, err := s.Get(context.Background(), "kid-A")
 	require.NoError(t, err)
+	require.Equal(t, int32(1), f.fetches.Load())
 
 	f.fail(errors.New("clerk down"))
 	clock.Advance(DefaultJWKTTL + time.Second)
@@ -267,9 +268,35 @@ func TestJWKStoreServesStaleKeyWhenUpstreamFails(t *testing.T) {
 	jwk, err := s.Get(context.Background(), "kid-A")
 	require.NoError(t, err)
 	require.Same(t, keyA.jwk, jwk)
+	require.Equal(t, int32(2), f.fetches.Load())
+
+	// Failed refresh enters cooldown so immediate retries do not hammer upstream.
+	jwk, err = s.Get(context.Background(), "kid-A")
+	require.NoError(t, err)
+	require.Same(t, keyA.jwk, jwk)
+	require.Equal(t, int32(2), f.fetches.Load())
 
 	_, err = s.Get(context.Background(), "kid-never-seen")
 	require.Error(t, err)
+
+	// Past the bounded stale window, an expired key is rejected instead of trusted indefinitely.
+	clock.Advance(defaultMaxStaleDuration)
+	_, err = s.Get(context.Background(), "kid-A")
+	require.Error(t, err)
+	require.Equal(t, int32(3), f.fetches.Load())
+}
+
+func TestJWKStoreGetHonorsCallerContextCancellation(t *testing.T) {
+	keyA := newTestKey(t, "kid-A")
+	f := &fakeJWKS{delay: 100 * time.Millisecond}
+	f.set(keyA.jwk)
+	clock := newFakeClock()
+	s := newTestStore(f, clock)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	_, err := s.Get(ctx, "kid-A")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
 func signToken(t *testing.T, key *rsa.PrivateKey, kid string, claims map[string]any) string {
@@ -328,6 +355,7 @@ func TestVerifySessionTokenRotationAndForgery(t *testing.T) {
 	f.set(keyA.jwk, keyB.jwk)
 	a.store.mu.Lock()
 	a.store.lastRefresh = time.Time{} // allow an immediate refresh
+	a.store.lastRefreshAttempt = time.Time{}
 	a.store.mu.Unlock()
 	claims, err = a.verifySessionToken(ctx, signToken(t, keyB.priv, "kid-B", sessionClaims("")))
 	require.NoError(t, err)

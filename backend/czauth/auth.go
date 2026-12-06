@@ -336,6 +336,10 @@ const (
 	// JWKS is fetched again.
 	DefaultJWKTTL = 15 * time.Minute
 
+	// defaultMaxStaleDuration limits how long an expired cached key can still
+	// verify tokens when Clerk JWKS cannot be reached.
+	defaultMaxStaleDuration = 4 * time.Hour
+
 	// defaultMinRefreshInterval bounds how often a cache miss can trigger a
 	// JWKS fetch, so tokens carrying random/unknown 'kid' values cannot be
 	// used to hammer the Clerk API.
@@ -365,6 +369,7 @@ func ClerkJWKSFetcher(client *jwks.Client) JWKSFetcher {
 
 type cachedJWK struct {
 	jwk       *clerk.JSONWebKey
+	fetchedAt time.Time
 	expiresAt time.Time
 }
 
@@ -372,18 +377,20 @@ type cachedJWK struct {
 //
 // A lookup that misses (unknown kid, e.g. after a Clerk key rotation) or hits
 // an expired entry triggers a JWKS refresh. Concurrent refreshes are collapsed
-// into a single upstream call, and refreshes caused by unknown kids are rate
-// limited by minRefreshInterval.
+// into a single upstream call, and refreshes caused by unknown kids or failed
+// attempts are rate limited by minRefreshInterval.
 type JWKStore struct {
 	fetch              JWKSFetcher
 	ttl                time.Duration
+	maxStale           time.Duration
 	minRefreshInterval time.Duration
 	now                func() time.Time
 	logger             *zap.Logger
 
-	mu          sync.RWMutex
-	keys        map[string]cachedJWK
-	lastRefresh time.Time
+	mu                 sync.RWMutex
+	keys               map[string]cachedJWK
+	lastRefresh        time.Time
+	lastRefreshAttempt time.Time
 
 	group singleflight.Group
 }
@@ -397,13 +404,17 @@ func NewJWKStore(fetch JWKSFetcher, ttl time.Duration) *JWKStore {
 	return &JWKStore{
 		fetch:              fetch,
 		ttl:                ttl,
+		maxStale:           defaultMaxStaleDuration,
 		minRefreshInterval: defaultMinRefreshInterval,
 		now:                time.Now,
 		keys:               make(map[string]cachedJWK),
 	}
 }
 
-var errUnknownKID = errors.New("unknown jwk kid")
+var (
+	errUnknownKID          = errors.New("unknown jwk kid")
+	errJWKSRefreshCooldown = errors.New("jwks refresh in cooldown")
+)
 
 // Get returns the JSON Web Key for kid, refreshing the key set when needed.
 func (s *JWKStore) Get(ctx context.Context, kid string) (*clerk.JSONWebKey, error) {
@@ -411,35 +422,42 @@ func (s *JWKStore) Get(ctx context.Context, kid string) (*clerk.JSONWebKey, erro
 		return nil, errors.New("missing jwt kid header")
 	}
 
-	if jwk, fresh := s.lookup(kid); jwk != nil && fresh {
+	if jwk, fresh, _ := s.lookup(kid); jwk != nil && fresh {
 		return jwk, nil
 	}
 
 	// All refreshes share one flight key: the whole set is fetched at once, so
-	// concurrent misses for different kids (e.g. during a rotation) collapse
-	// into a single upstream call. The flight returns no value because callers
-	// may be waiting on different kids; each re-reads the cache afterwards.
-	// A caller that joined a flight led for another kid (which may have
-	// short-circuited without fetching) gets one more attempt of its own.
+	// concurrent misses for different kids collapse into a single upstream call.
+	// Waiters honor their own context cancellation and only retry once when the
+	// shared call short-circuited without fetching.
 	var lastErr error
 	for attempt := 0; attempt < 2; attempt++ {
-		_, err, _ := s.group.Do("jwks", func() (any, error) {
-			// Another flight may have refreshed the set while we were waiting.
-			if jwk, fresh := s.lookup(kid); jwk != nil && fresh {
-				return nil, nil
+		ch := s.group.DoChan("jwks", func() (any, error) {
+			if jwk, fresh, _ := s.lookup(kid); jwk != nil && fresh {
+				return false, nil
 			}
-			return nil, s.refresh(ctx, kid)
+			return s.refresh(ctx, kid)
 		})
-		if jwk, fresh := s.lookup(kid); jwk != nil && fresh {
+		var res singleflight.Result
+		select {
+		case res = <-ch:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		if jwk, fresh, _ := s.lookup(kid); jwk != nil && fresh {
 			return jwk, nil
 		}
-		lastErr = err
+		lastErr = res.Err
+		didFetch, _ := res.Val.(bool)
+		if didFetch || !res.Shared {
+			break
+		}
 	}
 
 	if lastErr != nil && !errors.Is(lastErr, errUnknownKID) {
-		// Upstream unavailable: keep serving a previously trusted key rather
-		// than locking every user out during a Clerk JWKS outage.
-		if jwk, _ := s.lookup(kid); jwk != nil {
+		// Upstream unavailable: serve a recently trusted key only within the
+		// bounded stale window so withdrawn/compromised keys cannot persist indefinitely.
+		if jwk, _, staleValid := s.lookup(kid); jwk != nil && staleValid {
 			if s.logger != nil {
 				s.logger.Warn("jwks-refresh-failed-serving-stale-key", zap.String("kid", kid), zap.Error(lastErr))
 			}
@@ -450,50 +468,64 @@ func (s *JWKStore) Get(ctx context.Context, kid string) (*clerk.JSONWebKey, erro
 	return nil, errUnknownKID
 }
 
-// lookup returns the cached key for kid (nil when absent) and whether it is
-// still within its TTL.
-func (s *JWKStore) lookup(kid string) (*clerk.JSONWebKey, bool) {
+// lookup returns the cached key for kid (nil when absent), whether it is
+// within its fresh TTL, and whether it is still within the bounded stale window.
+func (s *JWKStore) lookup(kid string) (*clerk.JSONWebKey, bool, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	entry, ok := s.keys[kid]
 	if !ok {
-		return nil, false
+		return nil, false, false
 	}
-	return entry.jwk, s.now().Before(entry.expiresAt)
+	now := s.now()
+	fresh := now.Before(entry.expiresAt)
+	staleValid := s.maxStale > 0 && now.Sub(entry.fetchedAt) <= s.maxStale
+	return entry.jwk, fresh, staleValid
 }
 
 // refresh replaces the cached key set with the upstream one. Must only be
 // called from within the singleflight group.
-func (s *JWKStore) refresh(ctx context.Context, kid string) error {
+func (s *JWKStore) refresh(ctx context.Context, kid string) (bool, error) {
+	now := s.now()
 	s.mu.RLock()
 	_, known := s.keys[kid]
-	recentlyRefreshed := !s.lastRefresh.IsZero() && s.now().Sub(s.lastRefresh) < s.minRefreshInterval
+	recentlyAttempted := !s.lastRefreshAttempt.IsZero() && now.Sub(s.lastRefreshAttempt) < s.minRefreshInterval
 	s.mu.RUnlock()
-	if !known && recentlyRefreshed {
-		// The set was just fetched and does not contain this kid.
-		return errUnknownKID
+	if recentlyAttempted {
+		if !known {
+			return false, errUnknownKID
+		}
+		return false, errJWKSRefreshCooldown
 	}
 
 	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jwksFetchTimeout)
 	defer cancel()
 	keys, err := s.fetch(fetchCtx)
+	attemptAt := s.now()
 	if err != nil {
-		return fmt.Errorf("fetch jwks: %w", err)
+		s.mu.Lock()
+		s.lastRefreshAttempt = attemptAt
+		s.mu.Unlock()
+		return true, fmt.Errorf("fetch jwks: %w", err)
 	}
 
-	now := s.now()
 	next := make(map[string]cachedJWK, len(keys))
 	for _, k := range keys {
 		if k == nil || k.KeyID == "" {
 			continue
 		}
-		next[k.KeyID] = cachedJWK{jwk: k, expiresAt: now.Add(s.ttl)}
+		next[k.KeyID] = cachedJWK{
+			jwk:       k,
+			fetchedAt: attemptAt,
+			expiresAt: attemptAt.Add(s.ttl),
+		}
 	}
 
 	s.mu.Lock()
 	// Keys absent from the new set (revoked/rotated out) are dropped.
 	s.keys = next
-	s.lastRefresh = now
+	s.lastRefresh = attemptAt
+	s.lastRefreshAttempt = attemptAt
 	s.mu.Unlock()
-	return nil
+	return true, nil
 }

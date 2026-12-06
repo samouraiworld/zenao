@@ -65,10 +65,12 @@ func TestVerifyTicketSignature(t *testing.T) {
 	raw[0] ^= 0x01
 	require.ErrorIs(t, VerifyTicketSignature(ticket.Pubkey(), "42", base64.RawURLEncoding.EncodeToString(raw)), ErrInvalidCheckinSignature)
 
-	// Malformed inputs never verify.
+	// Malformed / non-canonical inputs never verify.
 	require.Error(t, VerifyTicketSignature(ticket.Pubkey(), "42", ""))
 	require.Error(t, VerifyTicketSignature(ticket.Pubkey(), "42", "dummy-signature"))
 	require.Error(t, VerifyTicketSignature(ticket.Pubkey(), "42", sig[:len(sig)-4]))
+	require.Error(t, VerifyTicketSignature(ticket.Pubkey(), "42", sig[:40]+"\n"+sig[40:]))
+	require.Error(t, VerifyTicketSignature(ticket.Pubkey()[:20]+"\r"+ticket.Pubkey()[20:], "42", sig))
 	require.Error(t, VerifyTicketSignature("", "42", sig))
 	require.Error(t, VerifyTicketSignature(ticket.Pubkey()[:10], "42", sig))
 	require.Error(t, VerifyTicketSignature(ticket.Pubkey(), "", sig))

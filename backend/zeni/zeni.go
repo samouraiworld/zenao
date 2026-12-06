@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ringsaturn/tzf"
@@ -345,14 +346,17 @@ type Checkin struct {
 	Signature    string
 }
 
-var tzFinder tzf.F
+var (
+	tzFinderOnce sync.Once
+	tzFinder     tzf.F
+	tzFinderErr  error
+)
 
-func init() {
-	var err error
-	tzFinder, err = tzf.NewDefaultFinder()
-	if err != nil {
-		panic(err)
-	}
+func getTZFinder() (tzf.F, error) {
+	tzFinderOnce.Do(func() {
+		tzFinder, tzFinderErr = tzf.NewDefaultFinder()
+	})
+	return tzFinder, tzFinderErr
 }
 
 func (e *Event) Timezone() (*time.Location, error) {
@@ -364,7 +368,11 @@ func (e *Event) Timezone() (*time.Location, error) {
 		return time.LoadLocation(val.Custom.GetTimezone())
 
 	case *zenaov1.EventLocation_Geo:
-		name := tzFinder.GetTimezoneName(float64(val.Geo.Lng), float64(val.Geo.Lat))
+		finder, err := getTZFinder()
+		if err != nil {
+			return nil, err
+		}
+		name := finder.GetTimezoneName(float64(val.Geo.Lng), float64(val.Geo.Lat))
 		return time.LoadLocation(name)
 
 	default:

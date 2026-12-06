@@ -55,19 +55,27 @@ func NewTicketFromSecret(secret string) (*Ticket, error) {
 // are unpadded base64url, as produced by Ticket.Pubkey / Ticket.Signature and
 // by the frontend scanner.
 func VerifyTicketSignature(pubkey string, signerID string, signature string) error {
+	expectedPubkeyLen := base64.RawURLEncoding.EncodedLen(ed25519.PublicKeySize)
+	if len(pubkey) != expectedPubkeyLen {
+		return fmt.Errorf("invalid ticket pubkey encoded length: got %d, want %d", len(pubkey), expectedPubkeyLen)
+	}
+	expectedSigLen := base64.RawURLEncoding.EncodedLen(ed25519.SignatureSize)
+	if len(signature) != expectedSigLen {
+		return fmt.Errorf("invalid checkin signature encoded length: got %d, want %d", len(signature), expectedSigLen)
+	}
 	pkBz, err := base64.RawURLEncoding.DecodeString(pubkey)
 	if err != nil {
 		return fmt.Errorf("decode ticket pubkey: %w", err)
 	}
-	if len(pkBz) != ed25519.PublicKeySize {
-		return fmt.Errorf("invalid ticket pubkey length: got %d bytes, want %d", len(pkBz), ed25519.PublicKeySize)
+	if len(pkBz) != ed25519.PublicKeySize || base64.RawURLEncoding.EncodeToString(pkBz) != pubkey {
+		return errors.New("invalid ticket pubkey encoding")
 	}
 	sigBz, err := base64.RawURLEncoding.DecodeString(signature)
 	if err != nil {
 		return fmt.Errorf("decode checkin signature: %w", err)
 	}
-	if len(sigBz) != ed25519.SignatureSize {
-		return fmt.Errorf("invalid checkin signature length: got %d bytes, want %d", len(sigBz), ed25519.SignatureSize)
+	if len(sigBz) != ed25519.SignatureSize || base64.RawURLEncoding.EncodeToString(sigBz) != signature {
+		return errors.New("invalid checkin signature encoding")
 	}
 	if signerID == "" {
 		return errors.New("empty checkin signer")
