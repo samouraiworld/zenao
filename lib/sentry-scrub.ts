@@ -5,11 +5,12 @@ import type { Event } from "@sentry/nextjs";
 // authorization, proxy-authorization, the Clerk headers that the middleware
 // forwards to route handlers (x-clerk-auth-token holds the session JWT,
 // x-clerk-auth-signature its HMAC, x-clerk-request-data encrypted keys) and
-// platform tokens such as x-vercel-oidc-token.
+// platform tokens such as x-vercel-oidc-token. Non-secret diagnostics such as
+// x-clerk-auth-status and x-clerk-auth-reason are kept.
 const SENSITIVE_HEADER_FRAGMENTS = [
   "api_key",
   "apikey",
-  "auth",
+  "authorization",
   "clerk_request_data",
   "cookie",
   "jwt",
@@ -22,8 +23,9 @@ const SENSITIVE_HEADER_FRAGMENTS = [
 
 // Sentry copies headers into span attributes named
 // `http.<request|response>.header.<name>[.<cookie name>]`, with "-" in the
-// header name turned into "_".
-const HEADER_ATTRIBUTE = /^http\.(?:request|response)\.header\.([^.]+)/;
+// header name turned into "_". The whole rest of the key is checked, because a
+// header name may itself contain dots.
+const HEADER_ATTRIBUTE = /^http\.(?:request|response)\.header\.(.+)$/;
 
 function isSensitiveHeader(name: string): boolean {
   const normalized = name.toLowerCase().replace(/-/g, "_");
