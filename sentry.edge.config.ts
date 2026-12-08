@@ -5,6 +5,7 @@
 
 import * as Sentry from "@sentry/nextjs";
 import { tracesSampleRate } from "@/lib/env";
+import { scrubRequestData } from "@/lib/sentry-scrub";
 
 Sentry.init({
   dsn: process.env.NEXT_PUBLIC_SENTRY_DSN,
@@ -18,4 +19,8 @@ Sentry.init({
   // Setting this option to true will print useful information to the console while you're setting up Sentry.
   debug: false,
   skipOpenTelemetrySetup: true,
+
+  // Never store request cookies or credential headers in Sentry.
+  beforeSend: scrubRequestData,
+  beforeSendTransaction: scrubRequestData,
 });
