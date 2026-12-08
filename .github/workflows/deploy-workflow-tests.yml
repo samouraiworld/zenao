@@ -8,6 +8,7 @@ on:
       - .github/workflows/configure-staging-stripe.yml
       - .github/workflows/deploy-workflow-tests.yml
       - scripts/update-stripe-env.sh
+      - scripts/update-backend-env.sh
       - scripts/tests/test_deploy_secrets.py
   merge_group:
 

@@ -73,6 +73,8 @@ type config struct {
 	ipfsGatewayURL      string
 	pinataJWT           string
 	pinataGroup         string
+	kuraAPIURL          string
+	kuraAPIKey          string
 }
 
 func (conf *config) RegisterFlags(flset *flag.FlagSet) {
@@ -91,11 +93,12 @@ func (conf *config) RegisterFlags(flset *flag.FlagSet) {
 	flset.StringVar(&conf.stripeSecretKey, "stripe-secret-key", "", "Stripe secret key")
 	flset.StringVar(&conf.stripeWebhookSecret, "stripe-webhook-secret", "", "Stripe webhook signing secret")
 	flset.BoolVar(&conf.paidEventsEnabled, "paid-events", false, "Enable paid events feature")
-	flset.StringVar(&conf.fileStore, "file-store", fileStoreKubo, "Where uploaded files are stored: kubo or pinata")
+	flset.StringVar(&conf.fileStore, "file-store", fileStoreKubo, "Where uploaded files are stored: kubo, kura or pinata")
 	flset.StringVar(&conf.ipfsAPIURL, "ipfs-api-url", defaultIPFSAPIURL, "kubo RPC API URL, never exposed publicly (file-store kubo)")
 	flset.StringVar(&conf.ipfsGatewayURL, "ipfs-gateway-url", defaultIPFSGatewayURL, "Public IPFS gateway URL used to render ipfs:// URIs")
 	flset.StringVar(&conf.pinataJWT, "pinata-jwt", "", "Pinata API JWT (file-store pinata)")
 	flset.StringVar(&conf.pinataGroup, "pinata-group", "", "Optional Pinata group ID (file-store pinata)")
+	flset.StringVar(&conf.kuraAPIURL, "kura-api-url", defaultKuraAPIURL, "Kura API URL (file-store kura)")
 }
 
 var conf config
@@ -133,6 +136,8 @@ func injectStartEnv() {
 		"ZENAO_IPFS_GATEWAY_URL":         &conf.ipfsGatewayURL,
 		"ZENAO_PINATA_JWT":               &conf.pinataJWT,
 		"ZENAO_PINATA_GROUP":             &conf.pinataGroup,
+		"ZENAO_KURA_API_URL":             &conf.kuraAPIURL,
+		"ZENAO_KURA_API_KEY":             &conf.kuraAPIKey, // env only: no flag, so the key stays out of argv
 	}
 
 	for key, ps := range mappings {
@@ -249,7 +254,7 @@ func execStart(ctx context.Context) (retErr error) {
 			zap.String("ipfs-gateway-url", ipfsGatewayURL))
 	}
 
-	fileStore, err := newFileStore(conf.fileStore, conf.ipfsAPIURL, conf.pinataJWT, conf.pinataGroup)
+	fileStore, err := newFileStore(conf.fileStore, conf.ipfsAPIURL, conf.pinataJWT, conf.pinataGroup, conf.kuraAPIURL, conf.kuraAPIKey)
 	if err != nil {
 		return err
 	}

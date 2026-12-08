@@ -8,7 +8,7 @@ export const isValidURL = (url: string, urlPattern: RegExp) => {
 
 // Public IPFS gateway that serves ipfs:// URIs (scheme included, no trailing slash).
 export const ipfsGatewayURL = (
-  process.env.NEXT_PUBLIC_IPFS_GATEWAY_URL || "https://ipfs.zenao.io"
+  process.env.NEXT_PUBLIC_IPFS_GATEWAY_URL || "https://ipfs.samourai.live"
 ).replace(/\/+$/, "");
 
 export const web2URL = (uri: string) => {

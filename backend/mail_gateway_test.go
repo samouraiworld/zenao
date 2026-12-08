@@ -50,3 +50,14 @@ func TestSetIPFSGatewayURLValidation(t *testing.T) {
 	}
 	require.Equal(t, "https://ipfs.zenao.io", ipfsGatewayURL)
 }
+
+func TestKuraGatewayURLs(t *testing.T) {
+	old := ipfsGatewayURL
+	defer func() { _ = setIPFSGatewayURL(old) }()
+
+	const gateway = "https://ipfs.samourai.live"
+	require.True(t, isPublicHTTPSURL(gateway))
+	require.NoError(t, setIPFSGatewayURL(gateway+"/"))
+	require.Equal(t, gateway+"/ipfs/"+testCIDA, web2URL("ipfs://"+testCIDA))
+	require.Equal(t, gateway, currentTicketImageFetcher().policy.gatewayURL)
+}

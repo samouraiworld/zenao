@@ -132,13 +132,14 @@ jobs:
         uses: appleboy/ssh-action@v1
         env:
           STRIPE_SECRET_KEY: ${{ secrets.STRIPE_LIVE_SECRET_KEY }}
+          KURA_API_KEY: ${{ secrets.KURA_API_KEY }}
         with:
           host: 62.210.92.144
           username: root
           key: ${{ secrets.PROD_SSH_KEY }}
           debug: false
           allenvs: false
-          envs: STRIPE_SECRET_KEY
+          envs: STRIPE_SECRET_KEY,KURA_API_KEY
           # Disable remote startup tracing before the credential export itself.
           envs_format: |
             set +vx
@@ -149,28 +150,20 @@ jobs:
             set -e
             cd zenao
 
-            # The helper reads the credential from its environment, never argv.
-            sh scripts/update-stripe-env.sh
+            # The helper reads the credentials from its environment, never
+            # argv, and writes them in one step. The Kura key serves the kura
+            # file store that the compose file selects.
+            sh scripts/update-backend-env.sh \
+              ZENAO_STRIPE_SECRET_KEY STRIPE_SECRET_KEY \
+              ZENAO_KURA_API_KEY KURA_API_KEY
 
             grep -q '^ZENAO_PAID_EVENTS_ENABLED=' backend.env 2>/dev/null && \
               sed -i 's|^ZENAO_PAID_EVENTS_ENABLED=.*|ZENAO_PAID_EVENTS_ENABLED=true|' backend.env || \
               echo 'ZENAO_PAID_EVENTS_ENABLED=true' >> backend.env
 
-            # Public IPFS gateway for the links in mails and ticket PDFs. Set
-            # only when missing or empty (the backend ignores an empty value):
-            # moving back to Pinata sets another value here.
-            grep -q '^ZENAO_IPFS_GATEWAY_URL=[^[:space:]]' backend.env 2>/dev/null || {
-              sed -i '/^ZENAO_IPFS_GATEWAY_URL=/d' backend.env 2>/dev/null || true
-              echo 'ZENAO_IPFS_GATEWAY_URL=https://ipfs.zenao.io' >> backend.env
-            }
-
             docker compose -f prod.backend.docker-compose.yml up -d --wait otel-collector jaeger
             git restore prod.backend.docker-compose.yml
             docker compose -f prod.backend.docker-compose.yml up -d --build --wait --wait-timeout 120 backend
-
-            # IPFS node for file uploads, started after the backend leaves
-            # maintenance mode: if it fails, only uploads are affected.
-            docker compose -f prod.backend.docker-compose.yml up -d --wait ipfs
 
       - name: Rollback maintenance on deployment failure
         if: ${{ (failure() || cancelled()) && steps.maintenance.outcome != 'skipped' && steps.migrate.outcome != 'success' }}
@@ -209,6 +202,8 @@ jobs:
             else
               docker compose -f prod.backend.docker-compose.yml up -d --build backend
             fi
+            # A previous version from before the move to Kura runs its own
+            # kubo node: start it again with that version.
             if [ ! -s "${RUN_STATE_PREFIX}.prev-maintenance" ] && docker compose -f prod.backend.docker-compose.yml config --services | grep -qx ipfs; then
               docker compose -f prod.backend.docker-compose.yml up -d --wait ipfs
             fi

@@ -2,6 +2,8 @@ const STATIC_ALLOWED_HOSTNAMES = new Set([
   "zenao.io",
   "upload.wikimedia.org",
   "img.clerk.com",
+  // Kura IPFS gateway, the production file store.
+  "ipfs.samourai.live",
 ]);
 
 export function getGatewayHostname(

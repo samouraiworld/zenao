@@ -154,7 +154,7 @@ NEXT_PUBLIC_ZENAO_NAMESPACE=zenao
 NEXT_PUBLIC_STRIPE_DASHBOARD_URL=https://dashboard.stripe.com/test
 
 # File uploads - See README "File Uploads (IPFS)" section
-NEXT_PUBLIC_IPFS_GATEWAY_URL=http://127.0.0.1:8080  # IPFS gateway, scheme included (default: https://ipfs.zenao.io)
+NEXT_PUBLIC_IPFS_GATEWAY_URL=http://127.0.0.1:8080  # IPFS gateway, scheme included (default: https://ipfs.samourai.live)
 
 # Observability (optional)
 OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
@@ -186,11 +186,13 @@ ZENAO_STRIPE_WEBHOOK_SECRET=                          # Default: empty (signing 
 ZENAO_PAID_EVENTS_ENABLED=false                       # Default: false (paid events disabled)
 ZENAO_APP_BASE_URL=                                   # Default: https://zenao.io/
 DISCORD_TOKEN=                                        # Default: empty (Discord disabled)
-ZENAO_FILE_STORE=kubo                                 # Default: kubo (or pinata), see "File Uploads (IPFS)"
+ZENAO_FILE_STORE=kubo                                 # Default: kubo (or kura, pinata), see "File Uploads (IPFS)"
 ZENAO_IPFS_API_URL=http://127.0.0.1:5001              # Default: http://127.0.0.1:5001 (kubo RPC API, never public)
 ZENAO_IPFS_GATEWAY_URL=http://127.0.0.1:8080          # Default: http://127.0.0.1:8080 (local gateway for links in mails and PDFs; set in production and staging)
 ZENAO_PINATA_JWT=                                     # Default: empty (only with ZENAO_FILE_STORE=pinata)
 ZENAO_PINATA_GROUP=                                   # Default: empty (optional, with ZENAO_FILE_STORE=pinata)
+ZENAO_KURA_API_KEY=                                   # Default: empty (required with ZENAO_FILE_STORE=kura; env only, no flag)
+ZENAO_KURA_API_URL=                                   # Default: https://kura-api.samourai.app
 ```
 
 ## Testing
@@ -282,30 +284,42 @@ export ZENAO_CLERK_SECRET_KEY=sk_test_your_key_here
 
 ## File Uploads (IPFS)
 
-Uploaded files (event images, avatars, audio) are stored on a self-hosted IPFS node
-([kubo](https://github.com/ipfs/kubo)) and referenced in the database as `ipfs://<CIDv1>`.
+Uploaded files (event images, avatars, audio) are stored on IPFS and referenced in the database as
+`ipfs://<CIDv1>`. The backend setting `ZENAO_FILE_STORE` picks the store:
+
+- `kura` (production): [Kura](https://kura-api.samourai.app), the pinning service of Samourai Coop.
+  Files are shown through the Kura gateway `https://ipfs.samourai.live/ipfs/<cid>`, which serves
+  only the CIDs pinned on the Zenao account.
+- `kubo` (default, local development and rollback): a self-hosted
+  [kubo](https://github.com/ipfs/kubo) node, described below.
+- `pinata`: kept for a move back to Pinata, see "Moving back to Pinata".
+
+All stores add files with CIDv1, raw leaves, 256 KiB chunks and sha2-256, so the same file gives the
+same CID on each of them, and the `ipfs://` URIs stay valid when the store changes.
 
 How it works:
 
 - The browser posts the file (multipart field `file`) to the backend endpoint `POST /files` with
   the Clerk session token. The backend rejects anonymous and banned users, files over 5 MiB, HTML
-  files and users over 20 MiB per day, then adds the file to kubo through its RPC API and returns
+  files and users over 20 MiB per day, then adds the file to the store and returns
   `{"uri": "ipfs://<cid>"}`. Once all users together reach 1 GiB in a day, uploads answer HTTP 503
   and the backend logs `daily upload capacity reached`. Quotas are kept in memory: restarting the
   backend (`docker compose -f prod.backend.docker-compose.yml restart backend`, or
   `staging.docker-compose.yml` on staging) resets them. A failed
-  upload counts too once its bytes reached kubo, which can keep the blocks of an add whose client
-  went away.
-- Uploaded files are kept forever. The backend refuses uploads with HTTP 507 once the node reaches
-  its `Datastore.StorageMax` (`ZENAO_IPFS_STORAGE_MAX`, default `20GB`).
-- The kubo RPC API (port 5001) gives full control of the node: it is never published, and only the
-  backend shares the `ipfs` Docker network with it.
-- Files are shown through the kubo gateway (`/ipfs/<cid>`), served by the host nginx on
-  `https://ipfs.zenao.io` (`https://ipfs.staging.zenao.io` on staging).
-- The node is isolated (`ipfs/zenao-config.sh`): it does not join the public IPFS network and its
-  gateway serves only local files (`Gateway.NoFetch`), so it cannot be used as an open gateway.
-- Files are added with `cid-version=1`, `raw-leaves`, 256 KiB chunks and sha2-256, the same
-  parameters as the former Pinata uploads: the same file gives the same CID on kubo and on Pinata.
+  upload counts too once its bytes reached the store, which can keep the blocks of an add whose
+  client went away.
+- Uploaded files are kept forever. The backend refuses uploads with HTTP 507 once the store is
+  full: the Kura account quota (storage or file count), or the kubo `Datastore.StorageMax`
+  (`ZENAO_IPFS_STORAGE_MAX`, default `20GB`).
+- Kura: the backend sends the file under the neutral name `file`, never the user's file name. A
+  file the account already holds (`409 file_already_pinned`) returns the CID of the existing file.
+  An upload succeeds once Kura has the file (`pinning`); replication on two nodes follows. Kura
+  allows 300 requests per minute and 50 pending pins per account.
+- Zenao does not remove or unpin files when content is deleted, on any store.
+- kubo: the RPC API (port 5001) gives full control of the node: it is never published, and only
+  the backend shares the `ipfs` Docker network with it. The node is isolated
+  (`ipfs/zenao-config.sh`): it does not join the public IPFS network and its gateway serves only
+  local files (`Gateway.NoFetch`), so it cannot be used as an open gateway.
 
 ### Local development
 
@@ -327,11 +341,35 @@ ZENAO_TEST_KUBO_API_URL=http://127.0.0.1:5001 ZENAO_TEST_KUBO_GATEWAY_URL=http:/
   go test ./backend -run TestKuboFileStoreIntegration
 ```
 
-### Server runbook
+### Kura in production
 
-Production is `62.210.92.144` (`prod.backend.docker-compose.yml`), staging is `51.159.98.163`
-(`staging.docker-compose.yml`, domain `ipfs.staging.zenao.io`). Run the steps below on each server,
-as root, in the `zenao` checkout; replace the compose file and domains for staging.
+Production (`62.210.92.144`, `prod.backend.docker-compose.yml`) sets `ZENAO_FILE_STORE=kura` and
+`ZENAO_IPFS_GATEWAY_URL=https://ipfs.samourai.live` in the compose file, and no longer runs kubo.
+
+- API key: the GitHub secret `KURA_API_KEY`. The "Deploy Prod" workflow writes it to `backend.env`
+  as `ZENAO_KURA_API_KEY` and stops before any container change when the secret is missing. Never
+  put the key in a file of the repository. The key is valid one year: create the new key in the
+  Kura client space, update the secret, run "Deploy Prod", then delete the old key.
+- `ZENAO_KURA_API_URL` overrides the API URL (default `https://kura-api.samourai.app`).
+- Netlify: set `NEXT_PUBLIC_IPFS_GATEWAY_URL=https://ipfs.samourai.live` (also the default).
+- The former kubo container, its `ipfs-data` volume and the `ipfs.zenao.io` nginx site stay on the
+  host for rollback, and so that links in mails sent before the move keep working. Remove the
+  hourly `scripts/ipfs-backup.sh` cron job: the compose file no longer defines the `ipfs` service,
+  so the job fails, and the node receives no new file. The deploy does
+  not use `--remove-orphans`: do not add it while this rollback is kept.
+
+**Moving back to kubo.** Revert the commit that moved production to Kura and run "Deploy Prod": the
+compose file then starts the kubo node again on its volume, and the backend uploads to it. Files
+uploaded to Kura in between are not on the node: list their CIDs from the database and pin them on
+the node by CID (or copy them from Kura as CAR files) before the gateway switches back.
+
+### Server runbook (kubo)
+
+These steps set up the kubo node. Production used them before the move to Kura; they apply again
+after a move back to kubo. Production is `62.210.92.144` (`prod.backend.docker-compose.yml`),
+staging was `51.159.98.163` (`staging.docker-compose.yml`, domain `ipfs.staging.zenao.io`). Run the
+steps below on each server, as root, in the `zenao` checkout; replace the compose file and domains
+for staging.
 
 **1. DNS (Gandi, zone `zenao.io`).**
 
@@ -439,7 +477,7 @@ EOF
 
 Other files uploaded to Pinata before it stopped are lost unless someone has a copy.
 
-**6. Backups.** `scripts/ipfs-backup.sh` exports each new pinned file once as a CAR file, without
+**6. Backups (kubo only).** `scripts/ipfs-backup.sh` exports each new pinned file once as a CAR file, without
 stopping kubo, copies it to a Scaleway Object Storage bucket with rclone (run from a pinned Docker
 image), then deletes the local copy; `/root/ipfs-backup/exported.txt` lists the files already
 backed up. Until a run succeeds, a new upload exists only on the server disk. Create the bucket and
@@ -484,18 +522,19 @@ applied. Back up first (step 6), then check `docker compose -f prod.backend.dock
 
 **7. Environment variables.**
 
-- Netlify: set `NEXT_PUBLIC_IPFS_GATEWAY_URL` (`https://ipfs.zenao.io` in production, which is also
-  the default; `https://ipfs.staging.zenao.io` for staging). Remove `PINATA_JWT`, `PINATA_GROUP`
-  and `NEXT_PUBLIC_GATEWAY_URL`.
-- `backend.env`: the deploy workflows add `ZENAO_IPFS_GATEWAY_URL=https://ipfs.zenao.io`
-  (staging: `https://ipfs.staging.zenao.io`) when the line is missing or empty, and never change a
-  set value. The backend default is the local gateway; without this line, mails and ticket PDFs link
-  `127.0.0.1` and the backend logs a warning at start when mails are enabled.
+- Netlify: set `NEXT_PUBLIC_IPFS_GATEWAY_URL` (`https://ipfs.zenao.io` for the kubo node,
+  `https://ipfs.staging.zenao.io` for staging). Remove `PINATA_JWT`, `PINATA_GROUP` and
+  `NEXT_PUBLIC_GATEWAY_URL`.
+- `backend.env`: `ZENAO_FILE_STORE=kubo` and `ZENAO_IPFS_GATEWAY_URL=https://ipfs.zenao.io`
+  (staging: `https://ipfs.staging.zenao.io`; the staging deploy workflow adds this line when it is
+  missing or empty). The backend default is the local gateway; without this line, mails and ticket
+  PDFs link `127.0.0.1` and the backend logs a warning at start when mails are enabled.
 - GitHub: the `TEST_PINATA_JWT` secret is no longer used.
 
 ### Moving back to Pinata
 
-The backend can store files on Pinata instead of kubo, with configuration only. CIDs stay the same.
+These steps start from the kubo node (after a move back to kubo). The backend can store files on
+Pinata instead of kubo, with configuration only. CIDs stay the same.
 Docker compose reads `backend.env` only when it creates the backend container (`docker compose up`,
 as the deploy workflows do); `docker compose restart` keeps the old values. Run no other workflow
 between steps 1 and 4: any `docker compose up` of the backend would apply step 1 early.

@@ -12,7 +12,7 @@ const isDevelopment = process.env.NODE_ENV === "development";
 
 // Public IPFS gateway that serves ipfs:// URIs (see lib/uris.ts).
 const ipfsGateway = new URL(
-  process.env.NEXT_PUBLIC_IPFS_GATEWAY_URL || "https://ipfs.zenao.io",
+  process.env.NEXT_PUBLIC_IPFS_GATEWAY_URL || "https://ipfs.samourai.live",
 );
 
 const nextConfig: NextConfig = {
@@ -38,6 +38,11 @@ const nextConfig: NextConfig = {
       {
         protocol: "https",
         hostname: "img.clerk.com",
+      },
+      {
+        // Kura IPFS gateway, the production file store.
+        protocol: "https",
+        hostname: "ipfs.samourai.live",
       },
       ...(ipfsGateway.protocol === "https:" &&
       ipfsGateway.hostname !== "zenao.io" &&

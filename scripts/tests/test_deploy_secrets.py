@@ -16,10 +16,11 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-HELPER = ROOT / "scripts/update-stripe-env.sh"
+HELPERS = ["scripts/update-stripe-env.sh", "scripts/update-backend-env.sh"]
 WORKFLOWS = ROOT / ".github/workflows"
 SECRET_MARKER = "sk_test_fixture_"
 SECRET = f"{SECRET_MARKER}'\"|&$(touch injected)-not-a-real-key"
+KURA_SECRET = f"{SECRET_MARKER}kura-`touch injected`$HOME-not-a-real-key"
 
 
 def step(file, name):
@@ -64,13 +65,15 @@ class DeploymentSecretsTest(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.repo = self.root / "zenao"
         (self.repo / "scripts").mkdir(parents=True)
-        shutil.copyfile(HELPER, self.repo / "scripts/update-stripe-env.sh")
+        for helper in HELPERS:
+            shutil.copyfile(ROOT / helper, self.repo / helper)
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.log = self.root / "commands"
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"])
         self.env["FIXTURE_COMMAND_LOG"] = str(self.log)
         self.env["STRIPE_SECRET_KEY"] = SECRET
+        self.env["KURA_API_KEY"] = KURA_SECRET
         for command in ["git", "docker"]:
             self.stub(command, 'printf "%s\\n" "$0 $*" >> "$FIXTURE_COMMAND_LOG"\n')
 
@@ -91,15 +94,19 @@ class DeploymentSecretsTest(unittest.TestCase):
             timeout=10,
         )
         self.assertNotIn(SECRET, result.stdout + result.stderr)
+        self.assertNotIn(KURA_SECRET, result.stdout + result.stderr)
         self.assertNotIn(SECRET_MARKER, result.stdout + result.stderr)
         self.assertFalse((self.root / "injected").exists())
         self.assertFalse((self.repo / "injected").exists())
         return result
 
     def test_actual_remote_upgrades_keep_value_data_and_deploy_order(self):
-        for file, name, compose, gateway in [
-            ("deploy-prod.yml", "Upgrade backend", "prod.backend.docker-compose.yml", "https://ipfs.zenao.io"),
-            ("deploy-staging.yml", "Upgrade services", "staging.docker-compose.yml", "https://ipfs.staging.zenao.io"),
+        prod_env = f"UNRELATED=retained\nZENAO_STRIPE_SECRET_KEY={SECRET}\nZENAO_KURA_API_KEY={KURA_SECRET}\nZENAO_PAID_EVENTS_ENABLED=true\n"
+        staging_env = f"UNRELATED=retained\nZENAO_STRIPE_SECRET_KEY={SECRET}\nZENAO_PAID_EVENTS_ENABLED=true\nZENAO_IPFS_GATEWAY_URL=https://ipfs.staging.zenao.io\n"
+        for file, name, compose, expected_env, starts_ipfs in [
+            # Production stores files on Kura: the deploy no longer starts kubo.
+            ("deploy-prod.yml", "Upgrade backend", "prod.backend.docker-compose.yml", prod_env, False),
+            ("deploy-staging.yml", "Upgrade services", "staging.docker-compose.yml", staging_env, True),
         ]:
             with self.subTest(file=file):
                 target = self.repo / "backend.env"
@@ -109,22 +116,21 @@ class DeploymentSecretsTest(unittest.TestCase):
                 block = step(file, name)
                 self.assertIn("          debug: false\n", block)
                 self.assertIn("          allenvs: false\n", block)
-                script = transferred_script(block, literal(block, "script", 10), {"STRIPE_SECRET_KEY": SECRET})
+                script = transferred_script(
+                    block, literal(block, "script", 10), {"STRIPE_SECRET_KEY": SECRET, "KURA_API_KEY": KURA_SECRET}
+                )
                 result = self.execute(script)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(
-                    target.read_text(),
-                    f"UNRELATED=retained\nZENAO_STRIPE_SECRET_KEY={SECRET}\nZENAO_PAID_EVENTS_ENABLED=true\nZENAO_IPFS_GATEWAY_URL={gateway}\n",
-                )
+                self.assertEqual(target.read_text(), expected_env)
                 self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o640)
                 commands = self.log.read_text()
                 self.assertNotIn(SECRET, commands)
+                self.assertNotIn(KURA_SECRET, commands)
                 expected = [
                     f"docker compose -f {compose} up -d --wait otel-collector jaeger",
                     f"git restore {compose}",
                     f"docker compose -f {compose} up -d --build --wait --wait-timeout 120 backend",
-                    f"docker compose -f {compose} up -d --wait ipfs",
-                ]
+                ] + ([f"docker compose -f {compose} up -d --wait ipfs"] if starts_ipfs else [])
                 self.assertEqual([line.split("/bin/")[1] for line in commands.splitlines()], expected)
 
     def test_standalone_configuration_needs_no_new_remote_helper(self):
@@ -146,15 +152,33 @@ class DeploymentSecretsTest(unittest.TestCase):
         self.assertEqual(outside.read_text(), "UNRELATED=retained\n")
         self.assertTrue((self.repo / "backend.env").is_symlink())
 
+    def test_helper_refuses_bad_names_and_keeps_original(self):
+        target = self.repo / "backend.env"
+        original = "UNRELATED=retained\nZENAO_KURA_API_KEY=old\nZENAO_KURA_API_KEY=duplicate\n"
+        for args in ["", "ZENAO_KURA_API_KEY", "ZENAO_KURA_API_KEY 'KURA API KEY'", "'A=B' KURA_API_KEY", "1A KURA_API_KEY"]:
+            with self.subTest(args=args):
+                target.write_text(original)
+                result = self.execute(f"sh scripts/update-backend-env.sh {args}", cwd=self.repo)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(target.read_text(), original)
+        result = self.execute("sh scripts/update-backend-env.sh ZENAO_KURA_API_KEY KURA_API_KEY", cwd=self.repo)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(target.read_text(), f"UNRELATED=retained\nZENAO_KURA_API_KEY={KURA_SECRET}\n")
+
     def test_invalid_or_failed_write_keeps_original_and_stops_docker(self):
         target = self.repo / "backend.env"
         original = "UNRELATED=retained\nZENAO_STRIPE_SECRET_KEY=old\n"
         block = step("deploy-prod.yml", "Upgrade backend")
-        for value in ["", "line1\nline2", "line1\rline2"]:
-            with self.subTest(value_kind=repr(value)):
+        for name, value in [
+            (name, value)
+            for name in ["STRIPE_SECRET_KEY", "KURA_API_KEY"]
+            for value in ["", "line1\nline2", "line1\rline2"]
+        ]:
+            with self.subTest(name=name, value_kind=repr(value)):
                 target.write_text(original)
                 self.log.write_text("")
-                script = transferred_script(block, literal(block, "script", 10), {"STRIPE_SECRET_KEY": value})
+                values = {"STRIPE_SECRET_KEY": SECRET, "KURA_API_KEY": KURA_SECRET, name: value}
+                script = transferred_script(block, literal(block, "script", 10), values)
                 result = self.execute(script)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(target.read_text(), original)
@@ -164,7 +188,9 @@ class DeploymentSecretsTest(unittest.TestCase):
         real_awk = shutil.which("awk")
         self.stub("awk", f'if [ "$#" -eq 1 ]; then exec {shlex.quote(real_awk)} "$@"; fi\nexit 7\n')
         target.write_text(original)
-        result = self.execute(transferred_script(block, literal(block, "script", 10), {"STRIPE_SECRET_KEY": SECRET}))
+        result = self.execute(
+            transferred_script(block, literal(block, "script", 10), {"STRIPE_SECRET_KEY": SECRET, "KURA_API_KEY": KURA_SECRET})
+        )
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(target.read_text(), original)
         self.assertEqual(list(self.repo.glob("backend.env.tmp.*")), [])

@@ -6,6 +6,10 @@
 # <backup-dir>/exported.txt lists the CIDs already backed up, so local disk
 # use stays small.
 #
+# kubo only: production stores files on Kura and no longer runs kubo; use this
+# script in development or after a move back to kubo (README "File Uploads
+# (IPFS)"). The compose file must define the ipfs service.
+#
 # Usage (from the zenao checkout on the server):
 #   scripts/ipfs-backup.sh <compose-file> <backup-dir> [<rclone-destination> <rclone-env-file>]
 #
