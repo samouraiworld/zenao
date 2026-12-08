@@ -54,6 +54,15 @@ jobs:
                 exit 1
             fi
           done
+          # A wrong, revoked or expired key would pass the backend health
+          # check and fail every upload: try it with a read-only request. The
+          # header goes through stdin, never argv.
+          if ! printf 'Authorization: Bearer %s\n' "$KURA_API_KEY" | \
+            curl -q -s -f --max-time 30 --header @- --output /dev/null \
+              "https://kura-api.samourai.app/v1/files?limit=1"; then
+            printf '%s\n' 'Kura refused KURA_API_KEY or is unreachable' >&2
+            exit 1
+          fi
 
       - name: Enable maintenance mode
         id: maintenance

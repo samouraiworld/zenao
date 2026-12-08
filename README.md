@@ -350,8 +350,10 @@ Production (`62.210.92.144`, `prod.backend.docker-compose.yml`) sets `ZENAO_FILE
 
 - API key: the GitHub secret `KURA_API_KEY`. The "Deploy Prod" workflow checks it before
   maintenance mode (a missing secret stops the deploy before any container change), then writes it
-  to `backend.env` as `ZENAO_KURA_API_KEY`. During maintenance mode the backend keeps the default
-  store, so the previous image runs whatever store the new compose file selects. Never
+  to `backend.env` as `ZENAO_KURA_API_KEY`. The check also tries the key with a read-only Kura
+  request, so a wrong, revoked or expired key stops the deploy too. During maintenance mode the
+  backend keeps the default store: the previous image never needs the store or the key of the new
+  compose file. Never
   put the key in a file of the repository. The key is valid one year: create the new key in the
   Kura client space, update the secret, run "Deploy Prod", then delete the old key.
 - `ZENAO_KURA_API_URL` overrides the API URL (default `https://kura-api.samourai.app`).

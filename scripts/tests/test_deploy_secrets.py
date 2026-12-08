@@ -160,7 +160,11 @@ class DeploymentSecretsTest(unittest.TestCase):
         )
         script = literal(step("deploy-prod.yml", "Validate Stripe and Kura credentials"), "run", 8)
         self.assertNotIn("${{ secrets.", script)
+        # The Kura key travels in a header on stdin, never in argv.
+        self.stub("curl", 'test "$1" = -q || exit 9\ncase "$*" in *"$KURA_API_KEY"*) exit 12;; esac\nheaders=$(cat)\ncase "$headers" in *"Bearer $KURA_API_KEY"*) ;; *) exit 10;; esac\nexit "${FIXTURE_CURL_EXIT:-0}"\n')
         self.assertEqual(self.execute(script).returncode, 0)
+        refused = self.execute(script, env=dict(self.env, FIXTURE_CURL_EXIT="22"))
+        self.assertNotEqual(refused.returncode, 0)
         for name in ["STRIPE_SECRET_KEY", "KURA_API_KEY"]:
             for value in ["", "line1\nline2", "line1\rline2"]:
                 with self.subTest(name=name, value_kind=repr(value)):
