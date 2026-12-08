@@ -1,7 +1,12 @@
+// Kura IPFS gateway, the production file store. Written as a URL: the i18n
+// check reads a bare "ipfs.<...>" string as a translation key.
+const KURA_GATEWAY_HOSTNAME = new URL("https://ipfs.samourai.live").hostname;
+
 const STATIC_ALLOWED_HOSTNAMES = new Set([
   "zenao.io",
   "upload.wikimedia.org",
   "img.clerk.com",
+  KURA_GATEWAY_HOSTNAME,
 ]);
 
 export function getGatewayHostname(

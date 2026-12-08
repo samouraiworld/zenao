@@ -65,7 +65,7 @@ func TestKuboFileStoreAdd(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	store, err := newFileStore(fileStoreKubo, srv.URL+"/", "", "")
+	store, err := newFileStore(fileStoreKubo, srv.URL+"/", "", "", "", "")
 	require.NoError(t, err)
 
 	cid, err := store.Add(context.Background(), "cat.png", []byte("image bytes"))
@@ -148,7 +148,7 @@ func TestKuboFileStoreAddErrors(t *testing.T) {
 			srv := httptest.NewServer(tt.handler)
 			defer srv.Close()
 
-			store, err := newFileStore(fileStoreKubo, srv.URL, "", "")
+			store, err := newFileStore(fileStoreKubo, srv.URL, "", "", "", "")
 			require.NoError(t, err)
 
 			_, err = store.Add(context.Background(), "cat.png", []byte("image bytes"))
@@ -246,16 +246,16 @@ func TestPinataFileStoreAdd(t *testing.T) {
 }
 
 func TestNewFileStoreErrors(t *testing.T) {
-	_, err := newFileStore("s3", "http://127.0.0.1:5001", "", "")
+	_, err := newFileStore("s3", "http://127.0.0.1:5001", "", "", "", "")
 	require.ErrorContains(t, err, "unknown file store")
 
-	_, err = newFileStore(fileStorePinata, "", "", "")
+	_, err = newFileStore(fileStorePinata, "", "", "", "", "")
 	require.ErrorContains(t, err, "Pinata JWT")
 
-	_, err = newFileStore(fileStoreKubo, "", "", "")
+	_, err = newFileStore(fileStoreKubo, "", "", "", "", "")
 	require.ErrorContains(t, err, "IPFS API URL")
 
-	store, err := newFileStore(fileStorePinata, "", "jwt", "")
+	store, err := newFileStore(fileStorePinata, "", "jwt", "", "", "")
 	require.NoError(t, err)
 	require.IsType(t, &pinataFileStore{}, store)
 }
@@ -324,7 +324,7 @@ func TestKuboFileStoreIntegration(t *testing.T) {
 		t.Skip("ZENAO_TEST_KUBO_API_URL and ZENAO_TEST_KUBO_GATEWAY_URL not set")
 	}
 
-	store, err := newFileStore(fileStoreKubo, apiURL, "", "")
+	store, err := newFileStore(fileStoreKubo, apiURL, "", "", "", "")
 	require.NoError(t, err)
 	h := newUploadFileHandler(zap.NewNop(), &stubAuth{user: &zeni.AuthUser{ID: "user-1"}}, store, false)
 

@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/ipfs/go-cid"
+	"github.com/multiformats/go-multihash"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"google.golang.org/protobuf/encoding/protowire"
 )
 
 // ErrStorageFull is returned by FileStore.Add when the store has no room left.
@@ -61,6 +63,7 @@ type FileStore interface {
 const (
 	fileStoreKubo   = "kubo"
 	fileStorePinata = "pinata"
+	fileStoreKura   = "kura"
 
 	// defaultIPFSAPIURL is the kubo RPC API of dev.docker-compose.yml.
 	defaultIPFSAPIURL = "http://127.0.0.1:5001"
@@ -68,6 +71,11 @@ const (
 	// defaultPinataAPIURL is the Pinata pinning API used by the former
 	// pinata-web3 SDK; it produces the same CIDs as kuboAddParams.
 	defaultPinataAPIURL = "https://api.pinata.cloud"
+
+	// defaultKuraAPIURL is the Kura API. Kura adds files through IPFS Cluster
+	// with CIDv1 and raw leaves, and the cluster defaults for the rest (256 KiB
+	// chunks, sha2-256, balanced layout): the same CIDs as kuboAddParams.
+	defaultKuraAPIURL = "https://kura-api.samourai.app"
 )
 
 // kuboAddParams are the /api/v0/add parameters. They match the parameters
@@ -89,8 +97,22 @@ func newFileStoreHTTPClient() *http.Client {
 }
 
 // newFileStore returns the FileStore selected by kind.
-func newFileStore(kind, kuboAPIURL, pinataJWT, pinataGroup string) (FileStore, error) {
+func newFileStore(kind, kuboAPIURL, pinataJWT, pinataGroup, kuraAPIURL, kuraAPIKey string) (FileStore, error) {
 	switch kind {
+	case fileStoreKura:
+		if kuraAPIURL == "" {
+			return nil, errors.New("kura file store needs a Kura API URL")
+		}
+		if kuraAPIKey == "" {
+			return nil, errors.New("kura file store needs a Kura API key")
+		}
+		if u, err := url.Parse(kuraAPIURL); err != nil || u.Scheme != "https" || u.Host == "" {
+			return nil, fmt.Errorf("kura file store needs an https API URL, got %q", kuraAPIURL)
+		}
+		client := newFileStoreHTTPClient()
+		// Never follow a redirect with the API key.
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		return newKuraFileStore(kuraAPIURL, kuraAPIKey, client), nil
 	case fileStoreKubo:
 		if kuboAPIURL == "" {
 			return nil, errors.New("kubo file store needs an IPFS API URL")
@@ -102,7 +124,7 @@ func newFileStore(kind, kuboAPIURL, pinataJWT, pinataGroup string) (FileStore, e
 		}
 		return &pinataFileStore{apiURL: defaultPinataAPIURL, jwt: pinataJWT, group: pinataGroup, client: newFileStoreHTTPClient()}, nil
 	default:
-		return nil, fmt.Errorf("unknown file store %q, expected %q or %q", kind, fileStoreKubo, fileStorePinata)
+		return nil, fmt.Errorf("unknown file store %q, expected %q, %q or %q", kind, fileStoreKura, fileStoreKubo, fileStorePinata)
 	}
 }
 
@@ -324,6 +346,220 @@ func (p *pinataFileStore) Add(ctx context.Context, name string, data []byte) (st
 		return "", errors.New("pinata upload: empty CID in response")
 	}
 	return res.IpfsHash, nil
+}
+
+// kuraFileStore adds files to Kura (https://kura-api.samourai.app), the
+// pinning service of Samourai Coop. Its gateway serves only the CIDs pinned on
+// the account.
+type kuraFileStore struct {
+	apiURL string
+	apiKey string
+	client *http.Client
+}
+
+func newKuraFileStore(apiURL, apiKey string, client *http.Client) *kuraFileStore {
+	return &kuraFileStore{apiURL: strings.TrimSuffix(apiURL, "/"), apiKey: apiKey, client: client}
+}
+
+var _ FileStore = (*kuraFileStore)(nil)
+
+// kuraFile is the part of the Kura File object that Zenao reads.
+type kuraFile struct {
+	ID            string `json:"id"`
+	CID           string `json:"cid"`
+	Status        string `json:"status"`
+	FailureReason string `json:"failure_reason"`
+}
+
+// kuraError is the error shape of the Kura API.
+type kuraError struct {
+	Code      string `json:"code"`
+	Message   string `json:"message"`
+	RequestID string `json:"request_id"`
+	Details   struct {
+		FileID string `json:"file_id"`
+	} `json:"details"`
+}
+
+// Add uploads data with a neutral multipart file name, never the user's:
+// Kura shows the name in its console. The name does not change the CID.
+func (k *kuraFileStore) Add(ctx context.Context, name string, data []byte) (string, error) {
+	body, contentType, err := multipartFile(data, nil)
+	if err != nil {
+		return "", nothingStored(err)
+	}
+
+	// A *bytes.Buffer body sets Content-Length, which Kura requires.
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, k.apiURL+"/v1/files", body)
+	if err != nil {
+		return "", nothingStored(err)
+	}
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("Authorization", "Bearer "+k.apiKey)
+
+	resp, err := sendRequest(k.client, req, "kura upload")
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	var got string
+	switch resp.StatusCode {
+	case http.StatusCreated:
+		var file kuraFile
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&file); err != nil {
+			return "", fmt.Errorf("kura upload: decode response: %w", err)
+		}
+		if got, err = file.pinnedCID("kura upload"); err != nil {
+			return "", err
+		}
+	case http.StatusConflict:
+		// The account already holds these bytes (file_already_pinned): the
+		// answer names the existing file but not its CID.
+		kerr := decodeKuraError(resp.Body)
+		if kerr.Code != "file_already_pinned" || kerr.Details.FileID == "" {
+			return "", kerr.asError("kura upload", resp.StatusCode)
+		}
+		if got, err = k.fileCID(ctx, kerr.Details.FileID); err != nil {
+			return "", err
+		}
+	default:
+		// Kura keeps no file of a refused upload (4xx, or a full store):
+		// the caller can give the upload quotas back.
+		kerr := decodeKuraError(resp.Body)
+		switch kerr.Code {
+		case "quota_storage_exceeded", "quota_files_exceeded", "capacity_exhausted":
+			return "", nothingStored(ErrStorageFull)
+		}
+		err := kerr.asError("kura upload", resp.StatusCode)
+		if resp.StatusCode >= 400 && resp.StatusCode < 500 {
+			return "", nothingStored(err)
+		}
+		return "", err
+	}
+
+	// The ipfs:// URIs must keep their meaning on every store: refuse a CID
+	// that differs from the one kuboAddParams give for the same bytes.
+	want, err := unixfsCID(data)
+	if err != nil {
+		return "", fmt.Errorf("kura upload: compute expected CID: %w", err)
+	}
+	if got != want {
+		return "", fmt.Errorf("kura upload: Kura returned CID %s, expected %s for the same bytes", got, want)
+	}
+	return got, nil
+}
+
+// unixfsMaxLinks is the number of links of a balanced UnixFS node (kubo
+// default): unixfsCID builds the one-level DAGs only, up to 174 chunks.
+const (
+	unixfsChunkSize = 256 << 10
+	unixfsMaxLinks  = 174
+)
+
+// unixfsCID returns the CID that kuboAddParams give for data: raw leaves of
+// 256 KiB, under one dag-pb UnixFS file node when there is more than one
+// chunk. It covers files up to 174 chunks (43.5 MiB), far above the upload
+// limit.
+func unixfsCID(data []byte) (string, error) {
+	sum := func(codec uint64, b []byte) (cid.Cid, error) {
+		h, err := multihash.Sum(b, multihash.SHA2_256, -1)
+		if err != nil {
+			return cid.Undef, err
+		}
+		return cid.NewCidV1(codec, h), nil
+	}
+	if len(data) <= unixfsChunkSize {
+		c, err := sum(cid.Raw, data)
+		return c.String(), err
+	}
+	if len(data) > unixfsMaxLinks*unixfsChunkSize {
+		return "", fmt.Errorf("file of %d bytes needs more than one DAG level", len(data))
+	}
+
+	var links, unixfs []byte
+	unixfs = protowire.AppendTag(unixfs, 1, protowire.VarintType)
+	unixfs = protowire.AppendVarint(unixfs, 2) // Type: File
+	unixfs = protowire.AppendTag(unixfs, 3, protowire.VarintType)
+	unixfs = protowire.AppendVarint(unixfs, uint64(len(data)))
+	for start := 0; start < len(data); start += unixfsChunkSize {
+		leaf := data[start:min(start+unixfsChunkSize, len(data))]
+		leafCID, err := sum(cid.Raw, leaf)
+		if err != nil {
+			return "", err
+		}
+		// PBLink: Hash, Name (empty), Tsize.
+		var link []byte
+		link = protowire.AppendTag(link, 1, protowire.BytesType)
+		link = protowire.AppendBytes(link, leafCID.Bytes())
+		link = protowire.AppendTag(link, 2, protowire.BytesType)
+		link = protowire.AppendString(link, "")
+		link = protowire.AppendTag(link, 3, protowire.VarintType)
+		link = protowire.AppendVarint(link, uint64(len(leaf)))
+		links = protowire.AppendTag(links, 2, protowire.BytesType)
+		links = protowire.AppendBytes(links, link)
+		unixfs = protowire.AppendTag(unixfs, 4, protowire.VarintType) // blocksizes
+		unixfs = protowire.AppendVarint(unixfs, uint64(len(leaf)))
+	}
+	// PBNode: Links first, then Data, as dag-pb encodes them.
+	node := protowire.AppendTag(links, 1, protowire.BytesType)
+	node = protowire.AppendBytes(node, unixfs)
+	c, err := sum(cid.DagProtobuf, node)
+	return c.String(), err
+}
+
+// fileCID returns the CID of an existing Kura file.
+func (k *kuraFileStore) fileCID(ctx context.Context, fileID string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, k.apiURL+"/v1/files/"+url.PathEscape(fileID), nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+k.apiKey)
+
+	resp, err := k.client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("kura get file: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return "", decodeKuraError(resp.Body).asError("kura get file", resp.StatusCode)
+	}
+	var file kuraFile
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&file); err != nil {
+		return "", fmt.Errorf("kura get file: decode response: %w", err)
+	}
+	return file.pinnedCID("kura get file")
+}
+
+// pinnedCID returns the CID of a file that is pinned or on its way to be:
+// Kura answers an upload before the cluster has replicated it.
+func (f kuraFile) pinnedCID(prefix string) (string, error) {
+	switch f.Status {
+	case "queued", "pinning", "pinned":
+	case "failed":
+		return "", fmt.Errorf("%s: file %s failed: %s", prefix, f.ID, f.FailureReason)
+	default:
+		return "", fmt.Errorf("%s: file %s has unknown status %q", prefix, f.ID, f.Status)
+	}
+	parsed, err := cid.Decode(f.CID)
+	if err != nil {
+		return "", fmt.Errorf("%s: invalid CID %q in response: %w", prefix, f.CID, err)
+	}
+	return parsed.String(), nil
+}
+
+func decodeKuraError(body io.Reader) kuraError {
+	var kerr kuraError
+	_ = json.NewDecoder(io.LimitReader(body, 64<<10)).Decode(&kerr)
+	return kerr
+}
+
+func (e kuraError) asError(prefix string, status int) error {
+	if e.Code == "" {
+		return fmt.Errorf("%s: status %d", prefix, status)
+	}
+	return fmt.Errorf("%s: status %d: %s: %s (request %s)", prefix, status, e.Code, e.Message, e.RequestID)
 }
 
 // multipartFile builds a multipart body with the file in the "file" field,
