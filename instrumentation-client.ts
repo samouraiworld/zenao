@@ -4,6 +4,7 @@
 
 import * as Sentry from "@sentry/nextjs";
 import { APP_ENV, tracesSampleRate } from "@/lib/env";
+import { scrubRequestData } from "@/lib/sentry-scrub";
 
 // Single source of truth for client-side network blips (no connectivity, ad-blocker,
 // brief API downtime) that we cannot act on. Covers Chrome/Edge, Safari, Firefox and
@@ -132,8 +133,11 @@ Sentry.init({
       return null;
     }
 
-    return event;
+    return scrubRequestData(event);
   },
+
+  // Never store request cookies or credential headers in Sentry.
+  beforeSendTransaction: scrubRequestData,
 });
 
 export const onRouterTransitionStart = Sentry.captureRouterTransitionStart;
