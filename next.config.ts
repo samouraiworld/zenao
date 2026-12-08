@@ -40,9 +40,11 @@ const nextConfig: NextConfig = {
         hostname: "img.clerk.com",
       },
       {
-        // Kura IPFS gateway, the production file store.
+        // Kura IPFS gateway, the production file store. Other Kura accounts
+        // share the host: only /ipfs/ paths, which Zenao URIs use.
         protocol: "https",
         hostname: "ipfs.samourai.live",
+        pathname: "/ipfs/**",
       },
       ...(ipfsGateway.protocol === "https:" &&
       ipfsGateway.hostname !== "zenao.io" &&
@@ -52,6 +54,7 @@ const nextConfig: NextConfig = {
               protocol: "https" as const,
               hostname: ipfsGateway.hostname,
               port: ipfsGateway.port,
+              pathname: "/ipfs/**",
             },
           ]
         : gatewayHostname &&

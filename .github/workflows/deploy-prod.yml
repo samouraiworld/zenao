@@ -36,19 +36,24 @@ jobs:
         id: date
         run: echo "date=$(date +'%Y-%m-%d-%s')" >> "$GITHUB_OUTPUT"
 
-      - name: Validate Stripe credential
+      - name: Validate Stripe and Kura credentials
         shell: bash
         env:
           STRIPE_SECRET_KEY: ${{ secrets.STRIPE_LIVE_SECRET_KEY }}
+          KURA_API_KEY: ${{ secrets.KURA_API_KEY }}
         run: |
           set +vx
-          if ! awk 'BEGIN {
-              value = ENVIRON["STRIPE_SECRET_KEY"]
-              if (value == "" || index(value, "\r") || index(value, "\n")) exit 1
-          }' </dev/null; then
-              printf '%s\n' 'Stripe credential must be a nonempty single line' >&2
-              exit 1
-          fi
+          # Checked before maintenance mode: a missing secret stops the
+          # deploy before any container change.
+          for name in STRIPE_SECRET_KEY KURA_API_KEY; do
+            if ! NAME=$name awk 'BEGIN {
+                value = ENVIRON[ENVIRON["NAME"]]
+                if (value == "" || index(value, "\r") || index(value, "\n")) exit 1
+            }' </dev/null; then
+                printf '%s\n' "$name must be a nonempty single line" >&2
+                exit 1
+            fi
+          done
 
       - name: Enable maintenance mode
         id: maintenance
@@ -94,6 +99,10 @@ jobs:
             git checkout ${{ github.sha }}
             yq -iy 'del(.services.backend.command)' prod.backend.docker-compose.yml
             yq -iy '.services.backend |= ({"command": "--maintenance"} + .)' prod.backend.docker-compose.yml
+            # Maintenance runs the previous image, which may not know the file
+            # store of the new compose file (or lack its key yet): keep the
+            # default store, which makes no call at start and serves no upload.
+            yq -iy 'del(.services.backend.environment.ZENAO_FILE_STORE)' prod.backend.docker-compose.yml
             if [ -n "$PREV_IMAGE_ID" ]; then
               docker compose -f prod.backend.docker-compose.yml up -d --no-build backend
             else

@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/ipfs/go-cid"
+	"github.com/multiformats/go-multihash"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"google.golang.org/protobuf/encoding/protowire"
 )
 
 // ErrStorageFull is returned by FileStore.Add when the store has no room left.
@@ -104,7 +106,13 @@ func newFileStore(kind, kuboAPIURL, pinataJWT, pinataGroup, kuraAPIURL, kuraAPIK
 		if kuraAPIKey == "" {
 			return nil, errors.New("kura file store needs a Kura API key")
 		}
-		return newKuraFileStore(kuraAPIURL, kuraAPIKey, newFileStoreHTTPClient()), nil
+		if u, err := url.Parse(kuraAPIURL); err != nil || u.Scheme != "https" || u.Host == "" {
+			return nil, fmt.Errorf("kura file store needs an https API URL, got %q", kuraAPIURL)
+		}
+		client := newFileStoreHTTPClient()
+		// Never follow a redirect with the API key.
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		return newKuraFileStore(kuraAPIURL, kuraAPIKey, client), nil
 	case fileStoreKubo:
 		if kuboAPIURL == "" {
 			return nil, errors.New("kubo file store needs an IPFS API URL")
@@ -395,13 +403,16 @@ func (k *kuraFileStore) Add(ctx context.Context, name string, data []byte) (stri
 	}
 	defer resp.Body.Close()
 
+	var got string
 	switch resp.StatusCode {
 	case http.StatusCreated:
 		var file kuraFile
 		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&file); err != nil {
 			return "", fmt.Errorf("kura upload: decode response: %w", err)
 		}
-		return file.pinnedCID("kura upload")
+		if got, err = file.pinnedCID("kura upload"); err != nil {
+			return "", err
+		}
 	case http.StatusConflict:
 		// The account already holds these bytes (file_already_pinned): the
 		// answer names the existing file but not its CID.
@@ -409,15 +420,92 @@ func (k *kuraFileStore) Add(ctx context.Context, name string, data []byte) (stri
 		if kerr.Code != "file_already_pinned" || kerr.Details.FileID == "" {
 			return "", kerr.asError("kura upload", resp.StatusCode)
 		}
-		return k.fileCID(ctx, kerr.Details.FileID)
+		if got, err = k.fileCID(ctx, kerr.Details.FileID); err != nil {
+			return "", err
+		}
 	default:
+		// Kura keeps no file of a refused upload (4xx, or a full store):
+		// the caller can give the upload quotas back.
 		kerr := decodeKuraError(resp.Body)
 		switch kerr.Code {
 		case "quota_storage_exceeded", "quota_files_exceeded", "capacity_exhausted":
-			return "", ErrStorageFull
+			return "", nothingStored(ErrStorageFull)
 		}
-		return "", kerr.asError("kura upload", resp.StatusCode)
+		err := kerr.asError("kura upload", resp.StatusCode)
+		if resp.StatusCode >= 400 && resp.StatusCode < 500 {
+			return "", nothingStored(err)
+		}
+		return "", err
 	}
+
+	// The ipfs:// URIs must keep their meaning on every store: refuse a CID
+	// that differs from the one kuboAddParams give for the same bytes.
+	want, err := unixfsCID(data)
+	if err != nil {
+		return "", fmt.Errorf("kura upload: compute expected CID: %w", err)
+	}
+	if got != want {
+		return "", fmt.Errorf("kura upload: Kura returned CID %s, expected %s for the same bytes", got, want)
+	}
+	return got, nil
+}
+
+// unixfsMaxLinks is the number of links of a balanced UnixFS node (kubo
+// default): unixfsCID builds the one-level DAGs only, up to 174 chunks.
+const (
+	unixfsChunkSize = 256 << 10
+	unixfsMaxLinks  = 174
+)
+
+// unixfsCID returns the CID that kuboAddParams give for data: raw leaves of
+// 256 KiB, under one dag-pb UnixFS file node when there is more than one
+// chunk. It covers files up to 174 chunks (43.5 MiB), far above the upload
+// limit.
+func unixfsCID(data []byte) (string, error) {
+	sum := func(codec uint64, b []byte) (cid.Cid, error) {
+		h, err := multihash.Sum(b, multihash.SHA2_256, -1)
+		if err != nil {
+			return cid.Undef, err
+		}
+		return cid.NewCidV1(codec, h), nil
+	}
+	if len(data) <= unixfsChunkSize {
+		c, err := sum(cid.Raw, data)
+		return c.String(), err
+	}
+	if len(data) > unixfsMaxLinks*unixfsChunkSize {
+		return "", fmt.Errorf("file of %d bytes needs more than one DAG level", len(data))
+	}
+
+	var links, unixfs []byte
+	unixfs = protowire.AppendTag(unixfs, 1, protowire.VarintType)
+	unixfs = protowire.AppendVarint(unixfs, 2) // Type: File
+	unixfs = protowire.AppendTag(unixfs, 3, protowire.VarintType)
+	unixfs = protowire.AppendVarint(unixfs, uint64(len(data)))
+	for start := 0; start < len(data); start += unixfsChunkSize {
+		leaf := data[start:min(start+unixfsChunkSize, len(data))]
+		leafCID, err := sum(cid.Raw, leaf)
+		if err != nil {
+			return "", err
+		}
+		// PBLink: Hash, Name (empty), Tsize.
+		var link []byte
+		link = protowire.AppendTag(link, 1, protowire.BytesType)
+		link = protowire.AppendBytes(link, leafCID.Bytes())
+		link = protowire.AppendTag(link, 2, protowire.BytesType)
+		link = protowire.AppendString(link, "")
+		link = protowire.AppendTag(link, 3, protowire.VarintType)
+		link = protowire.AppendVarint(link, uint64(len(leaf)))
+		links = protowire.AppendTag(links, 2, protowire.BytesType)
+		links = protowire.AppendBytes(links, link)
+		unixfs = protowire.AppendTag(unixfs, 4, protowire.VarintType) // blocksizes
+		unixfs = protowire.AppendVarint(unixfs, uint64(len(leaf)))
+	}
+	// PBNode: Links first, then Data, as dag-pb encodes them.
+	node := protowire.AppendTag(links, 1, protowire.BytesType)
+	node = protowire.AppendBytes(node, unixfs)
+	c, err := sum(cid.DagProtobuf, node)
+	return c.String(), err
 }
 
 // fileCID returns the CID of an existing Kura file.

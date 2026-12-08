@@ -152,6 +152,21 @@ class DeploymentSecretsTest(unittest.TestCase):
         self.assertEqual(outside.read_text(), "UNRELATED=retained\n")
         self.assertTrue((self.repo / "backend.env").is_symlink())
 
+    def test_prod_validates_both_credentials_before_maintenance(self):
+        workflow = (WORKFLOWS / "deploy-prod.yml").read_text()
+        self.assertLess(
+            workflow.index("name: Validate Stripe and Kura credentials"),
+            workflow.index("name: Enable maintenance mode"),
+        )
+        script = literal(step("deploy-prod.yml", "Validate Stripe and Kura credentials"), "run", 8)
+        self.assertNotIn("${{ secrets.", script)
+        self.assertEqual(self.execute(script).returncode, 0)
+        for name in ["STRIPE_SECRET_KEY", "KURA_API_KEY"]:
+            for value in ["", "line1\nline2", "line1\rline2"]:
+                with self.subTest(name=name, value_kind=repr(value)):
+                    result = self.execute(script, env=dict(self.env, **{name: value}))
+                    self.assertNotEqual(result.returncode, 0)
+
     def test_helper_refuses_bad_names_and_keeps_original(self):
         target = self.repo / "backend.env"
         original = "UNRELATED=retained\nZENAO_KURA_API_KEY=old\nZENAO_KURA_API_KEY=duplicate\n"

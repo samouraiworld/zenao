@@ -313,8 +313,10 @@ How it works:
   (`ZENAO_IPFS_STORAGE_MAX`, default `20GB`).
 - Kura: the backend sends the file under the neutral name `file`, never the user's file name. A
   file the account already holds (`409 file_already_pinned`) returns the CID of the existing file.
-  An upload succeeds once Kura has the file (`pinning`); replication on two nodes follows. Kura
-  allows 300 requests per minute and 50 pending pins per account.
+  The backend computes the CID of the bytes itself and refuses an answer with another CID. An
+  upload succeeds once Kura has the file (`pinning`); replication on two nodes follows, and a later
+  pin failure shows only in the Kura console. A refused upload (4xx, full account) gives the
+  upload quotas back. Kura allows 300 requests per minute and 50 pending pins per account.
 - Zenao does not remove or unpin files when content is deleted, on any store.
 - kubo: the RPC API (port 5001) gives full control of the node: it is never published, and only
   the backend shares the `ipfs` Docker network with it. The node is isolated
@@ -346,12 +348,16 @@ ZENAO_TEST_KUBO_API_URL=http://127.0.0.1:5001 ZENAO_TEST_KUBO_GATEWAY_URL=http:/
 Production (`62.210.92.144`, `prod.backend.docker-compose.yml`) sets `ZENAO_FILE_STORE=kura` and
 `ZENAO_IPFS_GATEWAY_URL=https://ipfs.samourai.live` in the compose file, and no longer runs kubo.
 
-- API key: the GitHub secret `KURA_API_KEY`. The "Deploy Prod" workflow writes it to `backend.env`
-  as `ZENAO_KURA_API_KEY` and stops before any container change when the secret is missing. Never
+- API key: the GitHub secret `KURA_API_KEY`. The "Deploy Prod" workflow checks it before
+  maintenance mode (a missing secret stops the deploy before any container change), then writes it
+  to `backend.env` as `ZENAO_KURA_API_KEY`. During maintenance mode the backend keeps the default
+  store, so the previous image runs whatever store the new compose file selects. Never
   put the key in a file of the repository. The key is valid one year: create the new key in the
   Kura client space, update the secret, run "Deploy Prod", then delete the old key.
 - `ZENAO_KURA_API_URL` overrides the API URL (default `https://kura-api.samourai.app`).
-- Netlify: set `NEXT_PUBLIC_IPFS_GATEWAY_URL=https://ipfs.samourai.live` (also the default).
+- Netlify: set `NEXT_PUBLIC_IPFS_GATEWAY_URL=https://ipfs.samourai.live` (also the default) and
+  redeploy the frontend together with the backend: with `https://ipfs.zenao.io` still set, new
+  uploads do not render on the site.
 - The former kubo container, its `ipfs-data` volume and the `ipfs.zenao.io` nginx site stay on the
   host for rollback, and so that links in mails sent before the move keep working. Remove the
   hourly `scripts/ipfs-backup.sh` cron job: the compose file no longer defines the `ipfs` service,

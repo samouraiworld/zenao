@@ -8,11 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/ipfs/go-cid"
-	"github.com/multiformats/go-multihash"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/encoding/protowire"
 )
 
 const testKuraKey = "kura-test-key"
@@ -26,7 +23,9 @@ var kuboVectors = []struct {
 }{
 	{1000, "bafkreicojquuwmy7piqjti3zx3buxh47ya64i2vumxmzr5gwqpnfgsd6nu"},
 	{262144, "bafkreibruh455iawsviqslif5c7uurdcfdemh22mtnytyzvnzn75kpejxy"},
+	{524288, "bafybeihjlsmgtdumwxouubhh32wpo5k73zuptoz5bcxxcx3tflxmhyct2a"},
 	{614400, "bafybeib7rtiuapefdrbklxz5ysik3bixpon5h6cdrim7jhclqfyaz2t5cu"},
+	{5242880, "bafybeihqelb6aubsafst7trdwenmqtqrwg3k2yijt43wridokfoxkka3aq"},
 }
 
 func patternBytes(size int) []byte {
@@ -37,50 +36,21 @@ func patternBytes(size int) []byte {
 	return data
 }
 
-// referenceCID computes the CID that kuboAddParams give, for files of at most
-// 174 chunks (one level of the balanced layout): raw leaves of 256 KiB under
-// a dag-pb UnixFS file node.
-func referenceCID(t *testing.T, data []byte) string {
-	t.Helper()
-	const chunk = 256 << 10
-	sum := func(codec uint64, b []byte) cid.Cid {
-		h, err := multihash.Sum(b, multihash.SHA2_256, -1)
+func TestUnixfsCIDMatchesKubo(t *testing.T) {
+	for _, v := range kuboVectors {
+		got, err := unixfsCID(patternBytes(v.size))
 		require.NoError(t, err)
-		return cid.NewCidV1(codec, h)
+		require.Equal(t, v.cid, got, "size %d", v.size)
 	}
-	if len(data) <= chunk {
-		return sum(cid.Raw, data).String()
-	}
-	require.LessOrEqual(t, len(data), 174*chunk, "referenceCID covers one level only")
-
-	var links, unixfs []byte
-	unixfs = protowire.AppendTag(unixfs, 1, protowire.VarintType)
-	unixfs = protowire.AppendVarint(unixfs, 2) // Type: File
-	unixfs = protowire.AppendTag(unixfs, 3, protowire.VarintType)
-	unixfs = protowire.AppendVarint(unixfs, uint64(len(data)))
-	for start := 0; start < len(data); start += chunk {
-		leaf := data[start:min(start+chunk, len(data))]
-		var link []byte
-		link = protowire.AppendTag(link, 1, protowire.BytesType)
-		link = protowire.AppendBytes(link, sum(cid.Raw, leaf).Bytes())
-		link = protowire.AppendTag(link, 2, protowire.BytesType)
-		link = protowire.AppendString(link, "")
-		link = protowire.AppendTag(link, 3, protowire.VarintType)
-		link = protowire.AppendVarint(link, uint64(len(leaf)))
-		links = protowire.AppendTag(links, 2, protowire.BytesType)
-		links = protowire.AppendBytes(links, link)
-		unixfs = protowire.AppendTag(unixfs, 4, protowire.VarintType)
-		unixfs = protowire.AppendVarint(unixfs, uint64(len(leaf)))
-	}
-	node := protowire.AppendTag(links, 1, protowire.BytesType)
-	node = protowire.AppendBytes(node, unixfs)
-	return sum(cid.DagProtobuf, node).String()
+	_, err := unixfsCID(make([]byte, unixfsMaxLinks*unixfsChunkSize+1))
+	require.Error(t, err)
 }
 
-func TestReferenceCIDMatchesKubo(t *testing.T) {
-	for _, v := range kuboVectors {
-		require.Equal(t, v.cid, referenceCID(t, patternBytes(v.size)), "size %d", v.size)
-	}
+func mustUnixfsCID(t *testing.T, data []byte) string {
+	t.Helper()
+	c, err := unixfsCID(data)
+	require.NoError(t, err)
+	return c
 }
 
 func writeKuraJSON(w http.ResponseWriter, status int, body any) {
@@ -90,8 +60,7 @@ func writeKuraJSON(w http.ResponseWriter, status int, body any) {
 }
 
 // TestKuraFileStoreCIDParity checks that the Kura store sends the file bytes
-// unchanged, under a neutral name, and returns the CID Kura computes, which
-// equals the kubo CID of the same bytes.
+// unchanged, under a neutral name, and returns the kubo CID of these bytes.
 func TestKuraFileStoreCIDParity(t *testing.T) {
 	for _, v := range kuboVectors {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -103,7 +72,7 @@ func TestKuraFileStoreCIDParity(t *testing.T) {
 			name, data := readMultipartFile(t, r)
 			assert.Equal(t, "file", name, "user file names never reach Kura")
 			writeKuraJSON(w, http.StatusCreated, map[string]any{
-				"id": "fil_1", "cid": referenceCID(t, data), "status": "pinning", "failure_reason": nil,
+				"id": "fil_1", "cid": mustUnixfsCID(t, data), "status": "pinning", "failure_reason": nil,
 			})
 		}))
 		store := newKuraFileStore(srv.URL+"/", testKuraKey, srv.Client())
@@ -124,7 +93,7 @@ func TestKuraFileStoreAlreadyPinned(t *testing.T) {
 				"request_id": "req_1", "details": map[string]any{"file_id": "fil_old"},
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/files/fil_old":
-			writeKuraJSON(w, http.StatusOK, map[string]any{"id": "fil_old", "cid": testCIDA, "status": "pinned"})
+			writeKuraJSON(w, http.StatusOK, map[string]any{"id": "fil_old", "cid": mustUnixfsCID(t, []byte("image bytes")), "status": "pinned"})
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusTeapot)
@@ -134,24 +103,26 @@ func TestKuraFileStoreAlreadyPinned(t *testing.T) {
 
 	got, err := newKuraFileStore(srv.URL, testKuraKey, srv.Client()).Add(context.Background(), "x.png", []byte("image bytes"))
 	require.NoError(t, err)
-	require.Equal(t, testCIDA, got)
+	require.Equal(t, mustUnixfsCID(t, []byte("image bytes")), got)
 }
 
 func TestKuraFileStoreErrors(t *testing.T) {
 	for _, tc := range []struct {
-		name        string
-		status      int
-		body        any
-		full        bool
-		errContains string
+		name          string
+		status        int
+		body          any
+		full          bool
+		nothingStored bool
+		errContains   string
 	}{
-		{name: "storage quota", status: http.StatusForbidden, body: map[string]any{"code": "quota_storage_exceeded"}, full: true},
-		{name: "file quota", status: http.StatusForbidden, body: map[string]any{"code": "quota_files_exceeded"}, full: true},
-		{name: "capacity", status: http.StatusServiceUnavailable, body: map[string]any{"code": "capacity_exhausted"}, full: true},
-		{name: "bad key", status: http.StatusUnauthorized, body: map[string]any{"code": "unauthenticated", "message": "no", "request_id": "req_2"}, errContains: "status 401: unauthenticated"},
-		{name: "rate limited", status: http.StatusTooManyRequests, body: map[string]any{"code": "rate_limited"}, errContains: "status 429"},
+		{name: "storage quota", status: http.StatusForbidden, body: map[string]any{"code": "quota_storage_exceeded"}, full: true, nothingStored: true},
+		{name: "file quota", status: http.StatusForbidden, body: map[string]any{"code": "quota_files_exceeded"}, full: true, nothingStored: true},
+		{name: "capacity", status: http.StatusServiceUnavailable, body: map[string]any{"code": "capacity_exhausted"}, full: true, nothingStored: true},
+		{name: "bad key", status: http.StatusUnauthorized, body: map[string]any{"code": "unauthenticated", "message": "no", "request_id": "req_2"}, nothingStored: true, errContains: "status 401: unauthenticated"},
+		{name: "rate limited", status: http.StatusTooManyRequests, body: map[string]any{"code": "rate_limited"}, nothingStored: true, errContains: "status 429"},
 		{name: "no body", status: http.StatusBadGateway, errContains: "status 502"},
 		{name: "conflict without file", status: http.StatusConflict, body: map[string]any{"code": "file_already_pinned"}, errContains: "status 409"},
+		{name: "CID mismatch", status: http.StatusCreated, body: map[string]any{"id": "fil_1", "cid": testCIDA, "status": "pinning"}, errContains: "expected"},
 		{name: "failed pin", status: http.StatusCreated, body: map[string]any{"id": "fil_1", "cid": testCIDA, "status": "failed", "failure_reason": "cid_blocked"}, errContains: "cid_blocked"},
 		{name: "unknown status", status: http.StatusCreated, body: map[string]any{"id": "fil_1", "cid": testCIDA, "status": "lost"}, errContains: "unknown status"},
 		{name: "invalid CID", status: http.StatusCreated, body: map[string]any{"id": "fil_1", "cid": "not-a-cid", "status": "pinning"}, errContains: "invalid CID"},
@@ -169,6 +140,7 @@ func TestKuraFileStoreErrors(t *testing.T) {
 			_, err := newKuraFileStore(srv.URL, testKuraKey, srv.Client()).Add(context.Background(), "x.png", []byte("image bytes"))
 			require.Error(t, err)
 			require.NotContains(t, err.Error(), testKuraKey)
+			require.Equal(t, tc.nothingStored, errors.Is(err, errNothingStored))
 			if tc.full {
 				require.ErrorIs(t, err, ErrStorageFull)
 				return
@@ -195,8 +167,14 @@ func TestNewFileStoreKura(t *testing.T) {
 	_, err = newFileStore(fileStoreKura, "", "", "", defaultKuraAPIURL, "")
 	require.ErrorContains(t, err, "Kura API key")
 
+	for _, apiURL := range []string{"http://kura-api.samourai.app", "kura-api.samourai.app", "https://"} {
+		_, err = newFileStore(fileStoreKura, "", "", "", apiURL, testKuraKey)
+		require.ErrorContains(t, err, "https API URL", apiURL)
+	}
+
 	store, err := newFileStore(fileStoreKura, "", "", "", defaultKuraAPIURL, testKuraKey)
 	require.NoError(t, err)
 	require.IsType(t, &kuraFileStore{}, store)
 	require.Equal(t, defaultKuraAPIURL, store.(*kuraFileStore).apiURL)
+	require.NotNil(t, store.(*kuraFileStore).client.CheckRedirect, "the API key never follows a redirect")
 }

@@ -23,4 +23,5 @@ jobs:
       - name: Check shell syntax and exercise local dummy credentials
         run: |
           sh -n scripts/update-stripe-env.sh
+          sh -n scripts/update-backend-env.sh
           python3 -B -m unittest discover -s scripts/tests -p 'test_deploy_secrets.py' -v
