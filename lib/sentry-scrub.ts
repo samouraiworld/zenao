@@ -1,33 +1,71 @@
 import type { Event } from "@sentry/nextjs";
 
-// Request headers that carry credentials. Compared lower-cased.
-// `x-clerk-auth-token` holds the session JWT that the Clerk middleware forwards
-// to route handlers; `x-clerk-auth-signature` is its HMAC.
-const SENSITIVE_HEADERS = new Set([
-  "authorization",
+// A header is dropped when its name, lower-cased with "-" turned into "_",
+// contains one of these fragments. This covers cookie, set-cookie,
+// authorization, proxy-authorization, the Clerk headers that the middleware
+// forwards to route handlers (x-clerk-auth-token holds the session JWT,
+// x-clerk-auth-signature its HMAC, x-clerk-request-data encrypted keys) and
+// platform tokens such as x-vercel-oidc-token.
+const SENSITIVE_HEADER_FRAGMENTS = [
+  "api_key",
+  "apikey",
+  "auth",
+  "clerk_request_data",
   "cookie",
-  "set-cookie",
-  "x-clerk-auth-signature",
-  "x-clerk-auth-token",
-]);
+  "jwt",
+  "oidc",
+  "secret",
+  "session",
+  "signature",
+  "token",
+];
+
+// Sentry copies headers into span attributes named
+// `http.<request|response>.header.<name>[.<cookie name>]`, with "-" in the
+// header name turned into "_".
+const HEADER_ATTRIBUTE = /^http\.(?:request|response)\.header\.([^.]+)/;
+
+function isSensitiveHeader(name: string): boolean {
+  const normalized = name.toLowerCase().replace(/-/g, "_");
+  return SENSITIVE_HEADER_FRAGMENTS.some((fragment) =>
+    normalized.includes(fragment),
+  );
+}
+
+function scrubHeaderAttributes(data: Record<string, unknown> | undefined) {
+  if (!data) {
+    return;
+  }
+  for (const key of Object.keys(data)) {
+    const match = HEADER_ATTRIBUTE.exec(key.toLowerCase());
+    if (match && isSensitiveHeader(match[1])) {
+      delete data[key];
+    }
+  }
+}
 
 // Removes request cookies and credential-bearing headers from a Sentry event
-// before it leaves the process. Shared by the client, server and edge configs
-// for both `beforeSend` and `beforeSendTransaction`.
+// before it leaves the process: from `event.request`, and from the header
+// attributes of the trace context and spans that transactions carry. Shared by
+// the client, server and edge configs for both `beforeSend` and
+// `beforeSendTransaction`.
 export function scrubRequestData<T extends Event>(event: T): T {
   const request = event.request;
-  if (!request) {
-    return event;
-  }
+  if (request) {
+    delete request.cookies;
 
-  delete request.cookies;
-
-  if (request.headers) {
-    for (const name of Object.keys(request.headers)) {
-      if (SENSITIVE_HEADERS.has(name.toLowerCase())) {
-        delete request.headers[name];
+    if (request.headers) {
+      for (const name of Object.keys(request.headers)) {
+        if (isSensitiveHeader(name)) {
+          delete request.headers[name];
+        }
       }
     }
+  }
+
+  scrubHeaderAttributes(event.contexts?.trace?.data);
+  for (const span of event.spans ?? []) {
+    scrubHeaderAttributes(span.data);
   }
 
   return event;
