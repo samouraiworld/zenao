@@ -29,7 +29,8 @@ async function resolveSocialFeedAuth(
   const password = auth?.password || stored?.password || "";
 
   let token: string | null = null;
-  let effectiveTeamId: string | null | undefined = auth?.teamId ?? teamId;
+  let effectiveTeamId: string | null | undefined =
+    auth?.teamId !== undefined ? auth.teamId : teamId;
   if (auth?.token !== undefined) {
     token = auth.token;
   } else if (stored?.getToken) {
@@ -48,7 +49,7 @@ async function resolveSocialFeedAuth(
 export const feedPost = (
   postId: string,
   userId: string,
-  teamId?: string,
+  teamId?: string | null,
   auth?: SocialFeedAuthOpts,
 ) =>
   queryOptions({
@@ -84,7 +85,7 @@ export const feedPosts = (
   limit: number,
   tags: string,
   userId: string,
-  teamId?: string,
+  teamId?: string | null,
   auth?: SocialFeedAuthOpts,
 ) =>
   infiniteQueryOptions({
@@ -135,7 +136,7 @@ export const feedPostsChildren = (
   limit: number,
   tags: string,
   userId: string,
-  teamId?: string,
+  teamId?: string | null,
   auth?: SocialFeedAuthOpts,
 ) =>
   infiniteQueryOptions({
@@ -176,7 +177,7 @@ export const feedPostsChildren = (
 export const pollInfo = (
   pollId: string,
   userId: string,
-  teamId?: string,
+  teamId?: string | null,
   auth?: SocialFeedAuthOpts,
 ) =>
   queryOptions({

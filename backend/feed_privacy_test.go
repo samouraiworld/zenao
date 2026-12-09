@@ -20,7 +20,7 @@ func TestGuardedEventFeedPostPollAndHardening(t *testing.T) {
 	if ma.ProtocolWithName("poll").Name == "" {
 		require.NoError(t, RegisterMultiAddrProtocols())
 	}
-	db, _ := ztesting.SetupTestDB(t)
+	db, sqlDB := ztesting.SetupTestDB(t)
 
 	orgUser, err := db.CreateUser("org-auth-feed")
 	require.NoError(t, err)
@@ -290,4 +290,72 @@ func TestGuardedEventFeedPostPollAndHardening(t *testing.T) {
 	webhook.TrySendDiscordMessage(zap.NewNop(), "dummy-token", guardedEvt)
 	webhook.TrySendDiscordMessage(zap.NewNop(), "dummy-token", unlistedEvt)
 	webhook.TrySendDiscordMessage(zap.NewNop(), "dummy-token", nil)
+
+	// 9. Mixed cross-feed parent rows in DB do not consume GetChildrenPosts pagination slots or ChildrenCount.
+	commChildResp, err := orgServer.CreatePost(context.Background(), connect.NewRequest(&zenaov1.CreatePostRequest{
+		OrgType: zeni.EntityTypeCommunity,
+		OrgId:   comm.ID,
+		Content: "Legacy cross-feed child",
+	}))
+	require.NoError(t, err)
+	_, err = sqlDB.Exec(`UPDATE posts SET parent_uri = ? WHERE id = ?`, guardedPostID, commChildResp.Msg.PostId)
+	require.NoError(t, err)
+
+	postAfterInject, err := attendeeServer.GetPost(context.Background(), connect.NewRequest(&zenaov1.GetPostRequest{PostId: guardedPostID}))
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), postAfterInject.Msg.Post.ChildrenCount)
+
+	pagedChildren, err := attendeeServer.GetChildrenPosts(context.Background(), connect.NewRequest(&zenaov1.GetChildrenPostsRequest{
+		ParentId: guardedPostID,
+		Limit:    1,
+		Offset:   0,
+	}))
+	require.NoError(t, err)
+	require.Len(t, pagedChildren.Msg.Posts, 1)
+	require.Equal(t, "Secret reply", pagedChildren.Msg.Posts[0].Post.GetStandard().Content)
+
+	// 10. Team-mode actor isolation + stale team header resilience on public feeds.
+	team, err := db.CreateTeam(orgUser.ID, "Event crew team")
+	require.NoError(t, err)
+	teamEvt, err := db.CreateEvent(team.ID, []string{team.ID}, nil, &zenaov1.CreateEventRequest{
+		Title:        "Team Guarded Event",
+		Description:  "Team secret",
+		ImageUri:     "ipfs://team-secret",
+		StartDate:    1_900_020_000,
+		EndDate:      1_900_023_600,
+		Capacity:     20,
+		Discoverable: true,
+		Password:     "team-pass",
+		Location:     &zenaov1.EventLocation{Address: &zenaov1.EventLocation_Virtual{Virtual: &zenaov1.AddressVirtual{Uri: "https://team.zenao.test"}}},
+	})
+	require.NoError(t, err)
+	_, err = db.CreateFeed(zeni.EntityTypeEvent, teamEvt.ID, "main")
+	require.NoError(t, err)
+	teamFeedReq := connect.NewRequest(&zenaov1.GetFeedPostsRequest{
+		Org:   &zenaov1.Entity{EntityType: zeni.EntityTypeEvent, EntityId: teamEvt.ID},
+		Limit: 10,
+	})
+	teamFeedReq.Header().Set(TeamActorHeader, team.ID)
+	teamFeedResp, err := orgServer.GetFeedPosts(context.Background(), teamFeedReq)
+	require.NoError(t, err)
+	require.Empty(t, teamFeedResp.Msg.Posts)
+
+	// Unrelated team header sent for a personal member does not grant access (team role is empty),
+	// while omitting the team header grants access and stale team header still lets public community reads succeed.
+	attWithTeamReq := connect.NewRequest(&zenaov1.GetFeedPostsRequest{
+		Org:   &zenaov1.Entity{EntityType: zeni.EntityTypeEvent, EntityId: guardedEvt.ID},
+		Limit: 10,
+	})
+	attWithTeamReq.Header().Set(TeamActorHeader, team.ID)
+	_, err = attendeeServer.GetFeedPosts(context.Background(), attWithTeamReq)
+	assertPermissionDenied(err)
+
+	staleTeamPubReq := connect.NewRequest(&zenaov1.GetFeedPostsRequest{
+		Org:   &zenaov1.Entity{EntityType: zeni.EntityTypeCommunity, EntityId: comm.ID},
+		Limit: 10,
+	})
+	staleTeamPubReq.Header().Set(TeamActorHeader, "999999")
+	stalePubResp, err := outsiderServer.GetFeedPosts(context.Background(), staleTeamPubReq)
+	require.NoError(t, err)
+	require.Len(t, stalePubResp.Msg.Posts, 1)
 }

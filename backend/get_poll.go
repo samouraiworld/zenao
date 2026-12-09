@@ -15,10 +15,8 @@ func (s *ZenaoServer) GetPoll(ctx context.Context, req *connect.Request[zenaov1.
 		return nil, errors.New("poll ID is required")
 	}
 
-	actor, err := s.GetOptionalActor(ctx, req.Header())
-	if err != nil {
-		return nil, err
-	}
+	actor, _ := s.GetOptionalActor(ctx, req.Header())
+	var err error
 
 	var (
 		zPoll *zeni.Poll

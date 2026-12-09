@@ -16,10 +16,9 @@ func (s *ZenaoServer) GetFeedPosts(ctx context.Context, req *connect.Request[zen
 		return nil, errors.New("organization entity is required")
 	}
 
-	actor, err := s.GetOptionalActor(ctx, req.Header())
-	if err != nil {
-		return nil, err
-	}
+	// Public feeds remain readable if optional actor resolution fails (e.g. stale
+	// team cookie); guarded events require a valid authorized actor or password.
+	actor, _ := s.GetOptionalActor(ctx, req.Header())
 	if err := s.authorizeOrgFeedRead(ctx, actor, req.Msg.Org.EntityType, req.Msg.Org.EntityId, req.Msg.Password); err != nil {
 		return nil, err
 	}

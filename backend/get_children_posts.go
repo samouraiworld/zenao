@@ -15,10 +15,8 @@ func (s *ZenaoServer) GetChildrenPosts(ctx context.Context, req *connect.Request
 		return nil, errors.New("parent ID is required")
 	}
 
-	actor, err := s.GetOptionalActor(ctx, req.Header())
-	if err != nil {
-		return nil, err
-	}
+	actor, _ := s.GetOptionalActor(ctx, req.Header())
+	var err error
 
 	var (
 		parentPost *zeni.Post
