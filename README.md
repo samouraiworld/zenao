@@ -163,6 +163,7 @@ SEOBOT_API_KEY=
 # Sentry (optional — error monitoring)
 NEXT_PUBLIC_SENTRY_DSN= # Your Sentry DSN (leave empty to disable)
 NEXT_PUBLIC_ENV=development # Controls sourcemap upload and Sentry behavior
+NEXT_PUBLIC_ENABLE_DISCOVERY=true # Default: false in production (hides /discover and /communities from nav/sitemap while keeping direct /event/[id] & /community/[id] links working)
 ```
 
 ### Backend (Environment Variables)

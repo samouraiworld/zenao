@@ -1,5 +1,7 @@
+import type { Metadata } from "next";
 import { dehydrate, HydrationBoundary } from "@tanstack/react-query";
 import { getTranslations } from "next-intl/server";
+import { redirect } from "next/navigation";
 import { ScreenContainer } from "@/components/layout/screen-container";
 import { getQueryClient } from "@/lib/get-query-client";
 import {
@@ -7,14 +9,28 @@ import {
   DEFAULT_COMMUNITIES_LIMIT,
 } from "@/lib/queries/community";
 import Heading from "@/components/widgets/texts/heading";
+import { isPublicDiscoveryEnabled } from "@/lib/features";
 
 export const revalidate = 600;
+
+export const metadata: Metadata = isPublicDiscoveryEnabled
+  ? {}
+  : {
+      robots: {
+        index: false,
+        follow: false,
+      },
+    };
 
 type CommunitiesLayoutProps = {
   children: React.ReactNode;
 };
 
 async function CommunitiesLayout({ children }: CommunitiesLayoutProps) {
+  if (!isPublicDiscoveryEnabled) {
+    redirect("/");
+  }
+
   const queryClient = getQueryClient();
 
   try {

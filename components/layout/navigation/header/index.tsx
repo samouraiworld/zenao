@@ -31,6 +31,7 @@ import { UserMenu } from "@/components/features/user/user-menu";
 import { useActiveAccount } from "@/components/providers/active-account-provider";
 import { useAnalyticsEvents } from "@/hooks/use-analytics-events";
 import VersionTag from "@/components/widgets/version-tag";
+import { isPublicDiscoveryEnabled } from "@/lib/features";
 
 export type NavItem = {
   key: string;
@@ -50,20 +51,24 @@ const HeaderLinks = () => {
   const pathname = usePathname();
   const navItems: NavItem[] = useMemo(
     () => [
-      {
-        key: "discover",
-        to: "/discover",
-        icon: CompassIcon,
-        needsAuth: false,
-        children: t("discover"),
-      },
-      {
-        key: "communities",
-        to: "/communities",
-        icon: BoxesIcon,
-        needsAuth: false,
-        children: t("communities"),
-      },
+      ...(isPublicDiscoveryEnabled
+        ? [
+            {
+              key: "discover",
+              to: "/discover",
+              icon: CompassIcon,
+              needsAuth: false,
+              children: t("discover"),
+            },
+            {
+              key: "communities",
+              to: "/communities",
+              icon: BoxesIcon,
+              needsAuth: false,
+              children: t("communities"),
+            },
+          ]
+        : []),
       {
         key: "tickets",
         to: "/tickets",

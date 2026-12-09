@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 import { dehydrate, HydrationBoundary } from "@tanstack/react-query";
 import { redirect, RedirectType } from "next/navigation";
@@ -6,14 +7,28 @@ import { getQueryClient } from "@/lib/get-query-client";
 import { ScreenContainer } from "@/components/layout/screen-container";
 import { EventsListLayout } from "@/components/features/event/events-list-layout";
 import { DEFAULT_EVENTS_LIMIT, eventsList } from "@/lib/queries/events-list";
+import { isPublicDiscoveryEnabled } from "@/lib/features";
 
 export const revalidate = 60;
+
+export const metadata: Metadata = isPublicDiscoveryEnabled
+  ? {}
+  : {
+      robots: {
+        index: false,
+        follow: false,
+      },
+    };
 
 type PageProps = {
   params: Promise<{ from: string }>;
 };
 
 export default async function DiscoverPage({ params }: PageProps) {
+  if (!isPublicDiscoveryEnabled) {
+    redirect("/");
+  }
+
   const { from } = await params;
 
   const queryClient = getQueryClient();

@@ -1,12 +1,17 @@
 import type { MetadataRoute } from "next";
+import { isPublicDiscoveryEnabled } from "@/lib/features";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   return [
     {
       url: "https://zenao.io",
     },
-    {
-      url: "https://zenao.io/discover",
-    },
+    ...(isPublicDiscoveryEnabled
+      ? [
+          {
+            url: "https://zenao.io/discover",
+          },
+        ]
+      : []),
   ];
 }
