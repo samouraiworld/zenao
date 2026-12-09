@@ -67,7 +67,9 @@ export function ExclusiveEventGuard({
     [personalRoles],
   );
   const isMember = hasTeamRole || hasPersonalRole;
-  const memberTeamId = hasTeamRole ? teamId : undefined;
+  // Pass `null` rather than `undefined` when falling back to personal roles so
+  // `buildQueryHeaders` does not re-attach an unrelated active team cookie.
+  const memberTeamId = hasTeamRole ? teamId : null;
   const [canAccess, setCanAccess] = useState<boolean>(false);
   const [memberUnlocked, setMemberUnlocked] = useState<boolean>(false);
 

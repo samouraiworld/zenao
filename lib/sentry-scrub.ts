@@ -26,6 +26,12 @@ const SENSITIVE_HEADER_FRAGMENTS = [
 // header name turned into "_". The whole rest of the key is checked, because a
 // header name may itself contain dots.
 const HEADER_ATTRIBUTE = /^http\.(?:request|response)\.header\.(.+)$/;
+const URL_HEADER_NAMES = new Set([
+  "referer",
+  "referrer",
+  "x_original_url",
+  "x_rewrite_url",
+]);
 
 function isSensitiveHeader(name: string): boolean {
   const normalized = name.toLowerCase().replace(/-/g, "_");
@@ -40,8 +46,16 @@ function scrubHeaderAttributes(data: Record<string, unknown> | undefined) {
   }
   for (const key of Object.keys(data)) {
     const match = HEADER_ATTRIBUTE.exec(key.toLowerCase());
-    if (match && isSensitiveHeader(match[1])) {
+    if (!match) {
+      continue;
+    }
+    if (isSensitiveHeader(match[1])) {
       delete data[key];
+    } else if (
+      URL_HEADER_NAMES.has(match[1].replace(/-/g, "_")) &&
+      typeof data[key] === "string"
+    ) {
+      data[key] = scrubRequestUrl(data[key]);
     }
   }
 }
@@ -180,6 +194,11 @@ export function scrubRequestData<T extends Event>(event: T): T {
       for (const name of Object.keys(request.headers)) {
         if (isSensitiveHeader(name)) {
           delete request.headers[name];
+        } else if (
+          URL_HEADER_NAMES.has(name.toLowerCase().replace(/-/g, "_")) &&
+          typeof request.headers[name] === "string"
+        ) {
+          request.headers[name] = scrubRequestUrl(request.headers[name]);
         }
       }
     }

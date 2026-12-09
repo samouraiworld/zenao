@@ -8,14 +8,14 @@ import { eventInfoSchema } from "@/types/schemas";
 export type EventQueryAuthOpts = {
   token?: string | null;
   getToken?: GetToken;
-  teamId?: string;
+  teamId?: string | null;
   password?: string;
 };
 
 type BrowserEventAuth = {
   password?: string;
   getToken?: GetToken;
-  teamId?: string;
+  teamId?: string | null;
 };
 
 // Browser-only cache of the active unlock credentials for a given eventId so
@@ -53,7 +53,7 @@ export const fetchUnlockedEvent = async (
     const effectivePassword = opts?.password || stored?.password || "";
 
     let token: string | null = null;
-    let effectiveTeamId = opts?.teamId;
+    let effectiveTeamId: string | null | undefined = opts?.teamId;
     if (opts?.token !== undefined) {
       token = opts.token;
     } else if (stored?.getToken) {
