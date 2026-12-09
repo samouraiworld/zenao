@@ -529,6 +529,7 @@ func (x *GetUsersProfileResponse) GetProfiles() []*Profile {
 type GetEventRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	EventId       string                 `protobuf:"bytes,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
+	Password      string                 `protobuf:"bytes,2,opt,name=password,proto3" json:"password,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -566,6 +567,13 @@ func (*GetEventRequest) Descriptor() ([]byte, []int) {
 func (x *GetEventRequest) GetEventId() string {
 	if x != nil {
 		return x.EventId
+	}
+	return ""
+}
+
+func (x *GetEventRequest) GetPassword() string {
+	if x != nil {
+		return x.Password
 	}
 	return ""
 }
@@ -7557,9 +7565,10 @@ const file_zenao_v1_zenao_proto_rawDesc = "" +
 	"\x16GetUsersProfileRequest\x12\x10\n" +
 	"\x03ids\x18\x01 \x03(\tR\x03ids\"H\n" +
 	"\x17GetUsersProfileResponse\x12-\n" +
-	"\bprofiles\x18\x01 \x03(\v2\x11.zenao.v1.ProfileR\bprofiles\",\n" +
+	"\bprofiles\x18\x01 \x03(\v2\x11.zenao.v1.ProfileR\bprofiles\"H\n" +
 	"\x0fGetEventRequest\x12\x19\n" +
-	"\bevent_id\x18\x01 \x01(\tR\aeventId\"=\n" +
+	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x1a\n" +
+	"\bpassword\x18\x02 \x01(\tR\bpassword\"=\n" +
 	"\x10GetEventResponse\x12)\n" +
 	"\x05event\x18\x01 \x01(\v2\x13.zenao.v1.EventInfoR\x05event\"\xf7\x01\n" +
 	"\x11ListEventsRequest\x12\x14\n" +

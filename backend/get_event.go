@@ -23,6 +23,7 @@ func (s *ZenaoServer) GetEvent(ctx context.Context, req *connect.Request[zenaov1
 		participants uint32
 		checkedIn    uint32
 		priceGroups  []*zeni.PriceGroup
+		unlocked     bool
 	)
 
 	if err := s.DB.TxWithSpan(ctx, "GetEvent", func(tx zeni.DB) error {
@@ -30,6 +31,16 @@ func (s *ZenaoServer) GetEvent(ctx context.Context, req *connect.Request[zenaov1
 		evt, err = tx.GetEvent(req.Msg.EventId)
 		if err != nil {
 			return err
+		}
+		if evt.PasswordHash != "" && req.Msg.Password != "" {
+			valid, err := tx.ValidatePassword(&zenaov1.ValidatePasswordRequest{
+				EventId:  req.Msg.EventId,
+				Password: req.Msg.Password,
+			})
+			if err != nil {
+				return err
+			}
+			unlocked = valid
 		}
 		organizers, err = tx.GetOrgUsersWithRoles(zeni.EntityTypeEvent, req.Msg.EventId, []string{zeni.RoleOrganizer})
 		if err != nil {
@@ -59,6 +70,23 @@ func (s *ZenaoServer) GetEvent(ctx context.Context, req *connect.Request[zenaov1
 		return nil, err
 	}
 
+	if evt.PasswordHash != "" && !unlocked && s.Auth != nil {
+		if actor, actorErr := s.GetActor(ctx, req.Header()); actorErr == nil && actor != nil {
+			if err := s.DB.TxWithSpan(ctx, "GetEventMemberCheck", func(tx zeni.DB) error {
+				roles, err := tx.EntityRoles(zeni.EntityTypeUser, actor.ID(), zeni.EntityTypeEvent, req.Msg.EventId)
+				if err != nil {
+					return err
+				}
+				if len(roles) > 0 {
+					unlocked = true
+				}
+				return nil
+			}); err != nil {
+				return nil, err
+			}
+		}
+	}
+
 	orgIDs := mapsl.Map(organizers, func(u *zeni.User) string {
 		return u.ID
 	})
@@ -66,11 +94,6 @@ func (s *ZenaoServer) GetEvent(ctx context.Context, req *connect.Request[zenaov1
 	gkpIDs := mapsl.Map(gatekeepers, func(u *zeni.User) string {
 		return u.ID
 	})
-
-	privacy, err := zeni.EventPrivacyFromPasswordHash(evt.PasswordHash)
-	if err != nil {
-		return nil, err
-	}
 
 	info := zenaov1.EventInfo{
 		Id:           evt.ID,
@@ -86,7 +109,9 @@ func (s *ZenaoServer) GetEvent(ctx context.Context, req *connect.Request[zenaov1
 		Participants: participants,
 		CheckedIn:    checkedIn,
 		Discoverable: evt.Discoverable,
-		Privacy:      privacy,
+	}
+	if err := applyEventPrivacy(&info, evt.PasswordHash, unlocked); err != nil {
+		return nil, err
 	}
 	if len(priceGroups) > 0 {
 		info.PricesGroups = make([]*zenaov1.EventPriceGroup, 0, len(priceGroups))

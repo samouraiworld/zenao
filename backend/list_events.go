@@ -69,7 +69,7 @@ func (s *ZenaoServer) ListEvents(ctx context.Context, req *connect.Request[zenao
 			if st == nil {
 				st = &zeni.EventListStats{}
 			}
-			infos = append(infos, &zenaov1.EventInfo{
+			info := &zenaov1.EventInfo{
 				Id:           evt.ID,
 				Title:        evt.Title,
 				Description:  evt.Description,
@@ -83,7 +83,11 @@ func (s *ZenaoServer) ListEvents(ctx context.Context, req *connect.Request[zenao
 				Participants: st.Participants,
 				CheckedIn:    st.CheckedIn,
 				Discoverable: evt.Discoverable,
-			})
+			}
+			if err := applyEventPrivacy(info, evt.PasswordHash, false); err != nil {
+				return err
+			}
+			infos = append(infos, info)
 		}
 		return nil
 	}); err != nil {

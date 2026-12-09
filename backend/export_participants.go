@@ -16,6 +16,24 @@ import (
 	"go.uber.org/zap"
 )
 
+// sanitizeCSVCell neutralizes spreadsheet formula-injection prefixes while leaving normal text intact.
+func sanitizeCSVCell(val string) string {
+	if val == "" {
+		return val
+	}
+	if strings.HasPrefix(val, "\t") || strings.HasPrefix(val, "\r") {
+		return "'" + val
+	}
+	trimmed := strings.TrimLeft(val, " \t\r\n")
+	if trimmed != "" {
+		switch trimmed[0] {
+		case '=', '+', '-', '@':
+			return "'" + val
+		}
+	}
+	return val
+}
+
 func (s *ZenaoServer) ExportParticipants(ctx context.Context, req *connect.Request[zenaov1.ExportParticipantsRequest]) (*connect.Response[zenaov1.ExportParticipantsResponse], error) {
 	actor, err := s.GetActor(ctx, req.Header())
 	if err != nil {
@@ -107,8 +125,8 @@ func (s *ZenaoServer) ExportParticipants(ctx context.Context, req *connect.Reque
 	}
 	for _, data := range ticketDataList {
 		if err := writer.Write([]string{
-			data.email,
-			data.displayName,
+			sanitizeCSVCell(data.email),
+			sanitizeCSVCell(data.displayName),
 			data.createdAt.Format(time.RFC3339),
 		}); err != nil {
 			return nil, err

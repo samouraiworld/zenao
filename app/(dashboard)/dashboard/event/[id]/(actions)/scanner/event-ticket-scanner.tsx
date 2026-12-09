@@ -19,6 +19,7 @@ import { eventOptions } from "@/lib/queries/event";
 import { Skeleton } from "@/components/shadcn/skeleton";
 import { Button } from "@/components/shadcn/button";
 import { useAnalyticsEvents } from "@/hooks/use-analytics-events";
+import { useActiveAccount } from "@/components/providers/active-account-provider";
 import { SafeEventInfo } from "@/types/schemas";
 
 type EventTicketScannerProps = {
@@ -39,11 +40,13 @@ export function EventTicketScanner({
 }: EventTicketScannerProps) {
   const t = useTranslations("event-scanner");
   const { getToken, userId } = useAuth();
+  const { activeAccount } = useActiveAccount();
+  const teamId = activeAccount?.type === "team" ? activeAccount.id : undefined;
   const {
     data: { checkedIn },
     isFetching,
     refetch,
-  } = useSuspenseQuery(eventOptions(eventId));
+  } = useSuspenseQuery(eventOptions(eventId, { getToken, teamId }));
   const { trackEvent } = useAnalyticsEvents();
   const { data: userInfo } = useSuspenseQuery(
     userInfoOptions(getToken, userId),

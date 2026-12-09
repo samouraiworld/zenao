@@ -1,6 +1,10 @@
 "use client";
 
-import { useSuspenseInfiniteQuery } from "@tanstack/react-query";
+import { useAuth } from "@clerk/nextjs";
+import {
+  useSuspenseInfiniteQuery,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
 import { fromUnixTime } from "date-fns";
 import { format as formatTZ } from "date-fns-tz";
 import { Calendar, Banknote } from "lucide-react";
@@ -21,6 +25,7 @@ import {
   communitiesListByEvent,
   DEFAULT_COMMUNITIES_LIMIT,
 } from "@/lib/queries/community";
+import { eventOptions } from "@/lib/queries/event";
 import EventCommunitySection from "@/components/features/event/event-community-section";
 import { Skeleton } from "@/components/shadcn/skeleton";
 import { GoTopButton } from "@/components/widgets/buttons/go-top-button";
@@ -29,6 +34,8 @@ import { ParticipantsSection } from "@/components/features/event/event-participa
 import { EventSection } from "@/components/features/event/event-section";
 import { SafeEventInfo } from "@/types/schemas";
 import { usePriceLabel } from "@/components/widgets/price-label";
+import { useEventPassword } from "@/components/providers/event-password-provider";
+import { useActiveAccount } from "@/components/providers/active-account-provider";
 
 const EventParticipationInfo = dynamic(
   () => import("@/components/features/event/event-participation-info"),
@@ -39,11 +46,20 @@ const iconSize = 22;
 
 export function EventInfoLayout({
   eventId,
-  data,
+  data: initialData,
 }: {
   eventId: string;
-  data: SafeEventInfo;
+  data?: SafeEventInfo;
 }) {
+  const { getToken } = useAuth();
+  const { activeAccount } = useActiveAccount();
+  const { password } = useEventPassword();
+  const teamId = activeAccount?.type === "team" ? activeAccount.id : undefined;
+  const { data: liveData } = useSuspenseQuery(
+    eventOptions(eventId, { password, getToken, teamId }),
+  );
+  const data = liveData ?? initialData;
+
   const { data: communitiesPages } = useSuspenseInfiniteQuery(
     communitiesListByEvent(eventId, DEFAULT_COMMUNITIES_LIMIT),
   );
@@ -55,6 +71,7 @@ export function EventInfoLayout({
   const communityId = communities.length > 0 ? communities[0].id : null;
 
   const location = makeLocationFromEvent(data.location);
+  const hasLocation = data.location != null;
   const eventTimezone = locationTimezone(location);
   const timezone = useLayoutTimezone(eventTimezone);
 
@@ -66,11 +83,15 @@ export function EventInfoLayout({
     "@context": "https://schema.org",
     "@type": "Event",
     name: data.title,
-    description: data.description,
+    ...(data.description ? { description: data.description } : {}),
     startDate: new Date(Number(data.startDate) * 1000).toISOString(),
     endDate: new Date(Number(data.endDate) * 1000).toISOString(),
-    location:
-      location.kind === "virtual" ? location.location : location.address,
+    ...(hasLocation
+      ? {
+          location:
+            location.kind === "virtual" ? location.location : location.address,
+        }
+      : {}),
     maximumAttendeeCapacity: data.capacity,
     image: web2URL(data.imageUri),
   };
@@ -136,7 +157,7 @@ export function EventInfoLayout({
           </div>
 
           {/* Location */}
-          <EventLocationSection location={location} />
+          {hasLocation && <EventLocationSection location={location} />}
 
           {/* Community */}
           {communityId && <EventCommunitySection communityId={communityId} />}

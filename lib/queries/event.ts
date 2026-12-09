@@ -5,23 +5,85 @@ import { GetToken } from "@/lib/utils";
 import { zenaoClient } from "@/lib/zenao-client";
 import { eventInfoSchema } from "@/types/schemas";
 
-export const eventOptions = (id: string) =>
+export type EventQueryAuthOpts = {
+  token?: string | null;
+  getToken?: GetToken;
+  teamId?: string | null;
+  password?: string;
+};
+
+type BrowserEventAuth = {
+  password?: string;
+  getToken?: GetToken;
+  teamId?: string | null;
+};
+
+// Browser-only cache of the active unlock credentials for a given eventId so
+// `invalidateQueries(eventOptions(eventId))` (from mutations/polling) does not
+// drop the password or verified actor and overwrite unlocked fields with
+// server-redacted placeholders. Never read or written during SSR.
+const browserEventAuth = new Map<string, BrowserEventAuth>();
+
+export const setBrowserEventAuth = (id: string, auth: BrowserEventAuth) => {
+  if (typeof window === "undefined") {
+    return;
+  }
+  browserEventAuth.set(id, auth);
+};
+
+export const clearBrowserEventAuth = (id: string) => {
+  if (typeof window === "undefined") {
+    return;
+  }
+  browserEventAuth.delete(id);
+};
+
+export const fetchUnlockedEvent = async (
+  id: string,
+  opts?: EventQueryAuthOpts,
+) => {
+  return withSpan(`query:backend:event:${id}`, async () => {
+    // Reject non-numeric IDs before calling the backend (event IDs are
+    // numeric; this prevents bot-triggered parse errors downstream)
+    if (!/^\d+$/.test(id)) {
+      throw new Error("event not found");
+    }
+    const stored =
+      typeof window !== "undefined" ? browserEventAuth.get(id) : undefined;
+    const effectivePassword = opts?.password || stored?.password || "";
+
+    let token: string | null = null;
+    let effectiveTeamId: string | null | undefined = opts?.teamId;
+    if (opts?.token !== undefined) {
+      token = opts.token;
+    } else if (stored?.getToken) {
+      token = await stored.getToken();
+      effectiveTeamId = stored.teamId;
+    } else if (opts?.getToken) {
+      token = await opts.getToken();
+    }
+
+    const headers = token
+      ? buildQueryHeaders(token, effectiveTeamId)
+      : undefined;
+    const res = await zenaoClient.getEvent(
+      {
+        eventId: id,
+        password: effectivePassword,
+      },
+      headers ? { headers } : undefined,
+    );
+    if (res.event == null) {
+      throw new Error("event not found");
+    }
+    return eventInfoSchema.parse(res.event);
+  });
+};
+
+export const eventOptions = (id: string, opts?: EventQueryAuthOpts) =>
   queryOptions({
     queryKey: ["event", id],
-    queryFn: async () => {
-      return withSpan(`query:backend:event:${id}`, async () => {
-        // Reject non-numeric IDs before calling the backend (event IDs are
-        // numeric; this prevents bot-triggered parse errors downstream)
-        if (!/^\d+$/.test(id)) {
-          throw new Error("event not found");
-        }
-        const res = await zenaoClient.getEvent({ eventId: id });
-        if (res.event == null) {
-          throw new Error("event not found");
-        }
-        return eventInfoSchema.parse(res.event);
-      });
-    },
+    queryFn: () => fetchUnlockedEvent(id, opts),
     staleTime: Infinity,
   });
 

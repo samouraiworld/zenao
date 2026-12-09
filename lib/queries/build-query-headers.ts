@@ -9,7 +9,7 @@ function getTeamIdFromCookie(): string | undefined {
 
 export function buildQueryHeaders(
   token: string | null,
-  teamId?: string,
+  teamId?: string | null,
 ): HeadersInit {
   const headers: HeadersInit = {};
 
@@ -17,7 +17,8 @@ export function buildQueryHeaders(
     headers["Authorization"] = `Bearer ${token}`;
   }
 
-  const effectiveTeamId = teamId ?? getTeamIdFromCookie();
+  // `null` explicitly opts into the personal actor and skips the team cookie.
+  const effectiveTeamId = teamId === undefined ? getTeamIdFromCookie() : teamId;
   if (effectiveTeamId) {
     headers[TEAM_ACTOR_HEADER] = effectiveTeamId;
   }
