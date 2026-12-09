@@ -387,10 +387,11 @@ message CreatePollRequest {
 
 message CreatePollResponse { string post_id = 1; }
 
-message GetPollRequest { 
+message GetPollRequest {
   string poll_id = 1;
   string user_id = 2; // optional, to check if the user has voted
- }
+  string password = 3;
+}
 
 message GetPollResponse {
   polls.v1.Poll poll = 1;
@@ -416,6 +417,7 @@ message CreatePostResponse { string post_id = 1; }
 message GetPostRequest {
   string post_id = 1;
   string user_id = 2; // optional, to check if the user has reacted
+  string password = 3;
 }
 
 message GetPostResponse {
@@ -428,6 +430,7 @@ message GetFeedPostsRequest {
   uint32 offset = 3;
   repeated string tags = 4;
   string user_id = 5; // optional, to check if the user has reacted
+  string password = 6;
 }
 
 message GetFeedPostsResponse {
@@ -440,6 +443,7 @@ message GetChildrenPostsRequest {
   uint32 offset = 3;
   repeated string tags = 4;
   string user_id = 5; // optional, to check if the user has reacted
+  string password = 6;
 }
 
 message GetChildrenPostsResponse {

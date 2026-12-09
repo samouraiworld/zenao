@@ -29,6 +29,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/shadcn/tabs";
 import { Separator } from "@/components/shadcn/separator";
 import { EventInfoLayout } from "@/app/(general)/event/[id]/(general)/event-info-layout";
 import CommunityInfoLayout from "@/app/(general)/community/(general)/[id]/community-info-layout";
+import { useEventPassword } from "@/components/providers/event-password-provider";
 
 interface PostInfoProps {
   orgType: OrgType;
@@ -147,13 +148,18 @@ function EventPostPage({
   feedId: string;
 }) {
   const { userId, getToken } = useAuth();
+  const { password } = useEventPassword();
   const { data: userInfo } = useSuspenseQuery(
     userInfoOptions(getToken, userId),
   );
   const userProfileId = userInfo?.userId || "";
 
-  const { data: post } = useSuspenseQuery(feedPost(postId, userProfileId));
-  const { data: eventData } = useSuspenseQuery(eventOptions(eventId));
+  const { data: post } = useSuspenseQuery(
+    feedPost(postId, userProfileId, undefined, { eventId, getToken, password }),
+  );
+  const { data: eventData } = useSuspenseQuery(
+    eventOptions(eventId, { password, getToken }),
+  );
 
   const [editMode, setEditMode] = useState(false);
   const tabsRef = useRef<HTMLDivElement>(null);

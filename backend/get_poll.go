@@ -23,6 +23,7 @@ func (s *ZenaoServer) GetPoll(ctx context.Context, req *connect.Request[zenaov1.
 	var (
 		zPoll *zeni.Poll
 		zPost *zeni.Post
+		feed  *zeni.Feed
 	)
 
 	actorID := ""
@@ -38,8 +39,16 @@ func (s *ZenaoServer) GetPoll(ctx context.Context, req *connect.Request[zenaov1.
 		if err != nil {
 			return err
 		}
+		feed, err = tx.GetFeedByID(zPost.FeedID)
+		if err != nil {
+			return err
+		}
 		return nil
 	}); err != nil {
+		return nil, err
+	}
+
+	if err := s.authorizeOrgFeedRead(ctx, actor, feed.OrgType, feed.OrgID, req.Msg.Password); err != nil {
 		return nil, err
 	}
 

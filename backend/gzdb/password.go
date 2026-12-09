@@ -43,6 +43,12 @@ func newPasswordHash(password string) (string, error) {
 	return encodeHash(hashBz, saltBz, hashParams), nil
 }
 
+// ValidatePasswordHash verifies a plaintext event password against a stored
+// argon2id hash without requiring an active database transaction.
+func ValidatePasswordHash(password string, hash string) (bool, error) {
+	return validatePassword(password, hash)
+}
+
 func validatePassword(password string, hash string) (bool, error) {
 	if hash == "" && password == "" {
 		return true, nil

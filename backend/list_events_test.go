@@ -52,12 +52,13 @@ func createListTestEvent(t *testing.T, db zeni.DB, creatorID string, organizers,
 	t.Helper()
 	end := uint64(1_900_000_000 + i*3600)
 	evt, err := db.CreateEvent(creatorID, organizers, gatekeepers, &zenaov1.CreateEventRequest{
-		Title:       fmt.Sprintf("Event %d", i),
-		Description: "test",
-		ImageUri:    "ipfs://image",
-		StartDate:   end - 60,
-		EndDate:     end,
-		Capacity:    100,
+		Title:        fmt.Sprintf("Event %d", i),
+		Description:  "test",
+		ImageUri:     "ipfs://image",
+		StartDate:    end - 60,
+		EndDate:      end,
+		Capacity:     100,
+		Discoverable: true,
 		Location: &zenaov1.EventLocation{
 			Address: &zenaov1.EventLocation_Virtual{
 				Virtual: &zenaov1.AddressVirtual{Uri: "https://example.com"},

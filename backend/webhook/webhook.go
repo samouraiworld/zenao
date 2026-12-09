@@ -51,8 +51,14 @@ func SendDiscordWebhook(logger *zap.Logger, token, eventName, eventStart, eventE
 	return nil
 }
 
+// ShouldSendDiscordAnnouncement returns true only when a webhook token is configured
+// and the event is public/unlisted-safe (discoverable and not password-guarded).
+func ShouldSendDiscordAnnouncement(token string, evt *zeni.Event) bool {
+	return token != "" && evt != nil && evt.PasswordHash == "" && evt.Discoverable
+}
+
 func TrySendDiscordMessage(logger *zap.Logger, token string, evt *zeni.Event) {
-	if token == "" {
+	if !ShouldSendDiscordAnnouncement(token, evt) {
 		return
 	}
 

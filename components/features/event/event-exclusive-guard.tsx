@@ -179,7 +179,7 @@ export function ExclusiveEventGuard({
 
   if (pass) {
     return (
-      <EventPasswordProvider password={password}>
+      <EventPasswordProvider password={password} eventId={eventId}>
         {children}
       </EventPasswordProvider>
     );

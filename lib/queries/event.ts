@@ -38,6 +38,15 @@ export const clearBrowserEventAuth = (id: string) => {
   browserEventAuth.delete(id);
 };
 
+export const getBrowserEventAuth = (
+  id: string,
+): BrowserEventAuth | undefined => {
+  if (typeof window === "undefined") {
+    return undefined;
+  }
+  return browserEventAuth.get(id);
+};
+
 export const fetchUnlockedEvent = async (
   id: string,
   opts?: EventQueryAuthOpts,

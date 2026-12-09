@@ -20,6 +20,9 @@ func (s *ZenaoServer) GetFeedPosts(ctx context.Context, req *connect.Request[zen
 	if err != nil {
 		return nil, err
 	}
+	if err := s.authorizeOrgFeedRead(ctx, actor, req.Msg.Org.EntityType, req.Msg.Org.EntityId, req.Msg.Password); err != nil {
+		return nil, err
+	}
 
 	var (
 		zPosts     []*zeni.Post

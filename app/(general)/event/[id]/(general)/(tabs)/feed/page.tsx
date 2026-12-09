@@ -18,6 +18,7 @@ import useFeedPostEditHandler from "@/hooks/use-feed-post-edit-handler";
 import { SocialFeedPostFormSchemaType } from "@/types/schemas";
 import { PostsList } from "@/components/social-feed/lists/posts-list";
 import usePinPostHandler from "@/hooks/use-pin-post-handler";
+import { useEventPassword } from "@/components/providers/event-password-provider";
 
 type EventFeedProps = {
   params: Promise<{ id: string }>;
@@ -26,6 +27,7 @@ type EventFeedProps = {
 function EventFeed({ params }: EventFeedProps) {
   const { id: eventId } = React.use(params);
   const { getToken, userId } = useAuth();
+  const { password } = useEventPassword();
   const { data: userInfo } = useSuspenseQuery(
     userInfoOptions(getToken, userId),
   );
@@ -53,7 +55,11 @@ function EventFeed({ params }: EventFeedProps) {
     fetchNextPage,
     isFetching,
   } = useSuspenseInfiniteQuery(
-    feedPosts(feedId, DEFAULT_FEED_POSTS_LIMIT, "", userProfileId),
+    feedPosts(feedId, DEFAULT_FEED_POSTS_LIMIT, "", userProfileId, undefined, {
+      eventId,
+      getToken,
+      password,
+    }),
   );
 
   const posts = useMemo(() => {

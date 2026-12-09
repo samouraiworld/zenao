@@ -33,6 +33,9 @@ func (a *Actor) UserID() string {
 }
 
 func (s *ZenaoServer) GetOptionalActor(ctx context.Context, header http.Header) (*Actor, error) {
+	if s.Auth == nil {
+		return nil, nil
+	}
 	authUser := s.Auth.GetUser(ctx)
 	if authUser == nil {
 		return nil, nil

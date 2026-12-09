@@ -1,8 +1,10 @@
 "use client";
 
+import { useAuth } from "@clerk/nextjs";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { PollPostCard } from "../cards/poll-post-card";
+import { useEventPassword } from "@/components/providers/event-password-provider";
 import { PollPostView, PollPostViewInfo } from "@/lib/social-feed";
 import { pollInfo } from "@/lib/queries/social-feed";
 
@@ -31,7 +33,15 @@ export function PollPost({
   isOwner?: boolean;
   canInteract?: boolean;
 }) {
-  const { data } = useSuspenseQuery(pollInfo(pollId, userId || ""));
+  const { getToken } = useAuth();
+  const { password, eventId } = useEventPassword();
+  const { data } = useSuspenseQuery(
+    pollInfo(pollId, userId || "", undefined, {
+      eventId,
+      getToken,
+      password,
+    }),
+  );
 
   const combined: PollPostViewInfo = useMemo(() => {
     return {

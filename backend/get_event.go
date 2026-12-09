@@ -6,6 +6,7 @@ import (
 	"sort"
 
 	"connectrpc.com/connect"
+	"github.com/samouraiworld/zenao/backend/gzdb"
 	"github.com/samouraiworld/zenao/backend/mapsl"
 	zenaov1 "github.com/samouraiworld/zenao/backend/zenao/v1"
 	"github.com/samouraiworld/zenao/backend/zeni"
@@ -14,6 +15,11 @@ import (
 func (s *ZenaoServer) GetEvent(ctx context.Context, req *connect.Request[zenaov1.GetEventRequest]) (*connect.Response[zenaov1.GetEventResponse], error) {
 	if req.Msg.EventId == "" {
 		return nil, errors.New("event ID is required")
+	}
+	if req.Msg.Password != "" {
+		if err := validatePasswordLength(req.Msg.Password); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
 	}
 
 	var (
@@ -31,16 +37,6 @@ func (s *ZenaoServer) GetEvent(ctx context.Context, req *connect.Request[zenaov1
 		evt, err = tx.GetEvent(req.Msg.EventId)
 		if err != nil {
 			return err
-		}
-		if evt.PasswordHash != "" && req.Msg.Password != "" {
-			valid, err := tx.ValidatePassword(&zenaov1.ValidatePasswordRequest{
-				EventId:  req.Msg.EventId,
-				Password: req.Msg.Password,
-			})
-			if err != nil {
-				return err
-			}
-			unlocked = valid
 		}
 		organizers, err = tx.GetOrgUsersWithRoles(zeni.EntityTypeEvent, req.Msg.EventId, []string{zeni.RoleOrganizer})
 		if err != nil {
@@ -70,20 +66,29 @@ func (s *ZenaoServer) GetEvent(ctx context.Context, req *connect.Request[zenaov1
 		return nil, err
 	}
 
-	if evt.PasswordHash != "" && !unlocked && s.Auth != nil {
-		if actor, actorErr := s.GetActor(ctx, req.Header()); actorErr == nil && actor != nil {
-			if err := s.DB.TxWithSpan(ctx, "GetEventMemberCheck", func(tx zeni.DB) error {
-				roles, err := tx.EntityRoles(zeni.EntityTypeUser, actor.ID(), zeni.EntityTypeEvent, req.Msg.EventId)
-				if err != nil {
-					return err
+	if evt.PasswordHash != "" {
+		if s.Auth != nil {
+			if actor, actorErr := s.GetActor(ctx, req.Header()); actorErr == nil && actor != nil {
+				if err := s.DB.TxWithSpan(ctx, "GetEventMemberCheck", func(tx zeni.DB) error {
+					roles, err := tx.EntityRoles(zeni.EntityTypeUser, actor.ID(), zeni.EntityTypeEvent, req.Msg.EventId)
+					if err != nil {
+						return err
+					}
+					if len(roles) > 0 {
+						unlocked = true
+					}
+					return nil
+				}); err != nil {
+					return nil, err
 				}
-				if len(roles) > 0 {
-					unlocked = true
-				}
-				return nil
-			}); err != nil {
+			}
+		}
+		if !unlocked && req.Msg.Password != "" {
+			valid, err := gzdb.ValidatePasswordHash(req.Msg.Password, evt.PasswordHash)
+			if err != nil {
 				return nil, err
 			}
+			unlocked = valid
 		}
 	}
 
