@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+
+- **Server-side redaction for password-guarded events**: redacted `description` and `location` on `EventPrivacy_Guarded` events in `GetEvent`, `ListEvents`, and `ListEventsByUserRoles` until unlocked by a valid password (`GetEventRequest.password`) or authenticated event/self role, and wired client unlock/member fetching cleanly without leaking details in SSR payloads.
+- **CSV formula injection protection**: prefixed spreadsheet formula-triggering values (`=`, `+`, `-`, `@`, leading tab/CR) in `ExportParticipants` CSV cells.
+- **Sentry query & request body scrubbing**: extended `lib/sentry-scrub.ts` to filter sensitive query parameters (`__clerk_handshake*`, `__clerk_db_jwt`, tokens/secrets) and drop `request.data`.
+
 ### Added
 
 - **Public discovery feature gate**: added `NEXT_PUBLIC_ENABLE_DISCOVERY` (`false` by default in production; set to `true` in `.env.example` for local/E2E coverage). When disabled, `/discover` and `/communities` are hidden from navigation and `sitemap.xml`, marked `noindex, nofollow`, and redirected to `/`, while direct `/event/[id]`, `/community/[id]`, and `/dashboard` links remain accessible.

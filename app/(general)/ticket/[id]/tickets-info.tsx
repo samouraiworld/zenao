@@ -25,7 +25,7 @@ type TicketsInfoProps = {
 
 export function TicketsInfo({ id }: TicketsInfoProps) {
   const { getToken } = useAuth();
-  const { data: event } = useSuspenseQuery(eventOptions(id));
+  const { data: event } = useSuspenseQuery(eventOptions(id, { getToken }));
   const { data: tickets } = useSuspenseQuery(eventTickets(id, getToken));
 
   const location = makeLocationFromEvent(event.location);

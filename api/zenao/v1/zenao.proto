@@ -131,6 +131,7 @@ message GetUsersProfileResponse {
 
 message GetEventRequest {
   string event_id = 1;
+  string password = 2;
 }
 
 message GetEventResponse {

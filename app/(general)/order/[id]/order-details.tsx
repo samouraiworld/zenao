@@ -37,7 +37,9 @@ export function OrderDetails({ orderId }: OrderDetailsProps) {
   const tickets = orderData.tickets ?? [];
   const isPaid = tickets.length > 0;
 
-  const { data: event } = useSuspenseQuery(eventOptions(order?.eventId ?? ""));
+  const { data: event } = useSuspenseQuery(
+    eventOptions(order?.eventId ?? "", { getToken }),
+  );
   const eventStarted = Date.now() > Number(event.startDate) * 1000;
   const location = makeLocationFromEvent(event.location);
   const eventTimezone = locationTimezone(location);

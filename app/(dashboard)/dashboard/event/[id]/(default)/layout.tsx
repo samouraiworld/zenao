@@ -41,19 +41,20 @@ async function DashboardEventInfoLayoutProps({
     );
   }
 
+  const entityId = actor.actingAs;
+  const teamId = actor.type === "team" ? actor.actingAs : undefined;
+
   let eventInfo;
 
   try {
     eventInfo = await queryClient.fetchQuery({
-      ...eventOptions(eventId),
+      ...eventOptions(eventId, { token, teamId }),
     });
   } catch (err) {
     console.error("error", err);
     notFound();
   }
 
-  const entityId = actor.actingAs;
-  const teamId = actor.type === "team" ? actor.actingAs : undefined;
   const roles = await queryClient.fetchQuery(eventUserRoles(eventId, entityId));
 
   queryClient.prefetchInfiniteQuery(

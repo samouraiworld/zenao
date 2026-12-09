@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
+import { EventDescription } from "./event-description";
 import { eventOptions } from "@/lib/queries/event";
 import { getQueryClient } from "@/lib/get-query-client";
-import { MarkdownPreview } from "@/components/widgets/markdown-preview";
 import { isValidUint64Id } from "@/lib/route-id";
 
 type Props = {
@@ -17,13 +17,11 @@ export default async function DescriptionPage({ params }: Props) {
 
   const queryClient = getQueryClient();
 
-  let data;
-
   try {
-    data = await queryClient.fetchQuery(eventOptions(id));
+    await queryClient.fetchQuery(eventOptions(id));
   } catch {
     notFound();
   }
 
-  return <MarkdownPreview markdownString={data.description} />;
+  return <EventDescription id={id} />;
 }

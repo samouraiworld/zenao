@@ -5,23 +5,48 @@ import { GetToken } from "@/lib/utils";
 import { zenaoClient } from "@/lib/zenao-client";
 import { eventInfoSchema } from "@/types/schemas";
 
-export const eventOptions = (id: string) =>
+export type EventQueryAuthOpts = {
+  token?: string | null;
+  getToken?: GetToken;
+  teamId?: string;
+  password?: string;
+};
+
+export const fetchUnlockedEvent = async (
+  id: string,
+  opts?: EventQueryAuthOpts,
+) => {
+  return withSpan(`query:backend:event:${id}`, async () => {
+    // Reject non-numeric IDs before calling the backend (event IDs are
+    // numeric; this prevents bot-triggered parse errors downstream)
+    if (!/^\d+$/.test(id)) {
+      throw new Error("event not found");
+    }
+    const token =
+      opts?.token !== undefined
+        ? opts.token
+        : opts?.getToken
+          ? await opts.getToken()
+          : null;
+    const headers = token ? buildQueryHeaders(token, opts?.teamId) : undefined;
+    const res = await zenaoClient.getEvent(
+      {
+        eventId: id,
+        password: opts?.password ?? "",
+      },
+      headers ? { headers } : undefined,
+    );
+    if (res.event == null) {
+      throw new Error("event not found");
+    }
+    return eventInfoSchema.parse(res.event);
+  });
+};
+
+export const eventOptions = (id: string, opts?: EventQueryAuthOpts) =>
   queryOptions({
     queryKey: ["event", id],
-    queryFn: async () => {
-      return withSpan(`query:backend:event:${id}`, async () => {
-        // Reject non-numeric IDs before calling the backend (event IDs are
-        // numeric; this prevents bot-triggered parse errors downstream)
-        if (!/^\d+$/.test(id)) {
-          throw new Error("event not found");
-        }
-        const res = await zenaoClient.getEvent({ eventId: id });
-        if (res.event == null) {
-          throw new Error("event not found");
-        }
-        return eventInfoSchema.parse(res.event);
-      });
-    },
+    queryFn: () => fetchUnlockedEvent(id, opts),
     staleTime: Infinity,
   });
 

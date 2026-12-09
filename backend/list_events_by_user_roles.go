@@ -22,16 +22,23 @@ func (s *ZenaoServer) ListEventsByUserRoles(ctx context.Context, req *connect.Re
 		}
 	}
 
+	var actor *Actor
+	if s.Auth != nil {
+		if a, err := s.GetActor(ctx, req.Header()); err == nil {
+			actor = a
+		}
+	}
+
 	// Viewing undiscoverable events is restricted to the user themselves (or their team)
 	if req.Msg.DiscoverableFilter != zenaov1.DiscoverableFilter_DISCOVERABLE_FILTER_DISCOVERABLE {
-		actor, err := s.GetActor(ctx, req.Header())
-		if err != nil {
+		if actor == nil {
 			return nil, errors.New("unauthorized: authentication required to view undiscoverable events")
 		}
 		if actor.ID() != req.Msg.UserId {
 			return nil, errors.New("unauthorized: user_id must match authenticated user or team")
 		}
 	}
+	isSelf := actor != nil && actor.ID() == req.Msg.UserId
 
 	var eventUsers []*zenaov1.EventUser
 	if err := s.DB.TxWithSpan(ctx, "ListEventsByUserRoles", func(tx zeni.DB) error {
@@ -75,22 +82,26 @@ func (s *ZenaoServer) ListEventsByUserRoles(ctx context.Context, req *connect.Re
 			})
 
 			sort.Strings(ewr.Roles)
+			eventInfo := &zenaov1.EventInfo{
+				Id:           ewr.Event.ID,
+				Title:        ewr.Event.Title,
+				Description:  ewr.Event.Description,
+				ImageUri:     ewr.Event.ImageURI,
+				Organizers:   orgIDs,
+				Gatekeepers:  gkpIDs,
+				StartDate:    ewr.Event.StartDate.Unix(),
+				EndDate:      ewr.Event.EndDate.Unix(),
+				Capacity:     ewr.Event.Capacity,
+				Location:     ewr.Event.Location,
+				Participants: participants,
+				CheckedIn:    checkedIn,
+				Discoverable: ewr.Event.Discoverable,
+			}
+			if err := applyEventPrivacy(eventInfo, ewr.Event.PasswordHash, isSelf); err != nil {
+				return err
+			}
 			eventUsers = append(eventUsers, &zenaov1.EventUser{
-				Event: &zenaov1.EventInfo{
-					Id:           ewr.Event.ID,
-					Title:        ewr.Event.Title,
-					Description:  ewr.Event.Description,
-					ImageUri:     ewr.Event.ImageURI,
-					Organizers:   orgIDs,
-					Gatekeepers:  gkpIDs,
-					StartDate:    ewr.Event.StartDate.Unix(),
-					EndDate:      ewr.Event.EndDate.Unix(),
-					Capacity:     ewr.Event.Capacity,
-					Location:     ewr.Event.Location,
-					Participants: participants,
-					CheckedIn:    checkedIn,
-					Discoverable: ewr.Event.Discoverable,
-				},
+				Event: eventInfo,
 				Roles: ewr.Roles,
 			})
 		}

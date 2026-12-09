@@ -2,12 +2,13 @@
 
 import { useAuth } from "@clerk/nextjs";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { Loader2, Lock } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { EventPasswordProvider } from "@/components/providers/event-password-provider";
+import { useActiveAccount } from "@/components/providers/active-account-provider";
 import { AspectRatio } from "@/components/shadcn/aspect-ratio";
 import { Form } from "@/components/shadcn/form";
 import { ButtonWithChildren } from "@/components/widgets/buttons/button-with-children";
@@ -16,6 +17,7 @@ import { Web3Image } from "@/components/widgets/images/web3-image";
 import Heading from "@/components/widgets/texts/heading";
 import Text from "@/components/widgets/texts/text";
 import { useToast } from "@/hooks/use-toast";
+import { fetchUnlockedEvent } from "@/lib/queries/event";
 import { eventUserRoles } from "@/lib/queries/event-users";
 import { userInfoOptions } from "@/lib/queries/user";
 import { captureException } from "@/lib/report";
@@ -41,6 +43,9 @@ export function ExclusiveEventGuard({
   exclusive,
 }: ExclusiveEventGuardProps) {
   const { getToken, userId, isLoaded } = useAuth();
+  const { activeAccount } = useActiveAccount();
+  const teamId = activeAccount?.type === "team" ? activeAccount.id : undefined;
+  const queryClient = useQueryClient();
   const { data: info } = useSuspenseQuery(userInfoOptions(getToken, userId));
   const userProfileId = info?.userId;
   const { data: roles } = useSuspenseQuery(
@@ -49,7 +54,8 @@ export function ExclusiveEventGuard({
 
   const [isPending, setIsPending] = useState(false);
   const isMember = useMemo(() => roles.length > 0, [roles]);
-  const [canAccess, setCanAccess] = useState<boolean>(isMember);
+  const [canAccess, setCanAccess] = useState<boolean>(false);
+  const [memberUnlocked, setMemberUnlocked] = useState<boolean>(false);
 
   const t = useTranslations("event-protection-guard");
   const tImages = useTranslations("images");
@@ -63,18 +69,47 @@ export function ExclusiveEventGuard({
   const password = form.watch("password");
   const { toast } = useToast();
 
+  useEffect(() => {
+    if (!exclusive || !isLoaded || !isMember) {
+      setMemberUnlocked(false);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const token = await getToken();
+        const unlocked = await fetchUnlockedEvent(eventId, { token, teamId });
+        if (!cancelled) {
+          queryClient.setQueryData(["event", eventId], unlocked);
+          setMemberUnlocked(true);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          captureException(error);
+          setMemberUnlocked(true);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [exclusive, isLoaded, isMember, eventId, getToken, teamId, queryClient]);
+
   const onSubmit = async (data: EventProtectionFormSchemaType) => {
-    // Call the API to check if the password is correct
+    // Call the API to check if the password is correct, then fetch unlocked event fields
     try {
       setIsPending(true);
       const res = await zenaoClient.validatePassword({
         eventId,
         password: data.password,
       });
-      setIsPending(false);
       if (!res.valid) {
         throw new Error("Invalid password");
       }
+      const unlocked = await fetchUnlockedEvent(eventId, {
+        password: data.password,
+      });
+      queryClient.setQueryData(["event", eventId], unlocked);
       setCanAccess(true);
     } catch (error: unknown) {
       if (error instanceof Error && error.message !== "Invalid password") {
@@ -89,11 +124,13 @@ export function ExclusiveEventGuard({
             ? t("toast-access-invalid-password")
             : t("toast-access-error"),
       });
+    } finally {
+      setIsPending(false);
     }
-    setIsPending(false);
   };
 
-  const pass = isLoaded && (!exclusive || isMember || canAccess);
+  const pass =
+    isLoaded && (!exclusive || (isMember && memberUnlocked) || canAccess);
 
   if (pass) {
     return (
@@ -102,6 +139,10 @@ export function ExclusiveEventGuard({
       </EventPasswordProvider>
     );
   }
+
+  const waitingForMemberUnlock = Boolean(
+    exclusive && isLoaded && isMember && !memberUnlocked,
+  );
 
   return (
     <>
@@ -126,7 +167,7 @@ export function ExclusiveEventGuard({
         </Heading>
         <Text className="text-center">{t("description")}</Text>
 
-        {!isLoaded ? (
+        {!isLoaded || waitingForMemberUnlock ? (
           <div className="w-full flex justify-center items-center">
             <Loader2 size={24} className="animate-spin" />
           </div>

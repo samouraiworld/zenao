@@ -40,7 +40,7 @@ export default async function TicketsPage({ params }: PageProps) {
   let eventData;
   try {
     eventData = await queryClient.fetchQuery({
-      ...eventOptions(id),
+      ...eventOptions(id, { token }),
     });
   } catch (err) {
     console.error("error", err);
