@@ -9,6 +9,7 @@ import { SignedIn } from "@clerk/nextjs";
 import { NavItem } from "./header";
 import { usePwaContext } from "@/components/providers/pwa-state-provider";
 import { cn } from "@/lib/tailwind";
+import { isPublicDiscoveryEnabled } from "@/lib/features";
 
 function PwaBottomBar() {
   const t = useTranslations("navigation");
@@ -17,20 +18,24 @@ function PwaBottomBar() {
 
   const navItems: NavItem[] = useMemo(
     () => [
-      {
-        key: "discover",
-        to: "/discover",
-        icon: CompassIcon,
-        needsAuth: false,
-        children: t("discover"),
-      },
-      {
-        key: "communities",
-        to: "/communities",
-        icon: BoxesIcon,
-        needsAuth: false,
-        children: t("communities"),
-      },
+      ...(isPublicDiscoveryEnabled
+        ? [
+            {
+              key: "discover",
+              to: "/discover",
+              icon: CompassIcon,
+              needsAuth: false,
+              children: t("discover"),
+            },
+            {
+              key: "communities",
+              to: "/communities",
+              icon: BoxesIcon,
+              needsAuth: false,
+              children: t("communities"),
+            },
+          ]
+        : []),
 
       {
         key: "tickets",

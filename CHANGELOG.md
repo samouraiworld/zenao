@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Public discovery feature gate**: added `NEXT_PUBLIC_ENABLE_DISCOVERY` (`false` by default in production; set to `true` in `.env.example` for local/E2E coverage). When disabled, `/discover` and `/communities` are hidden from navigation and `sitemap.xml`, marked `noindex, nofollow`, and redirected to `/`, while direct `/event/[id]`, `/community/[id]`, and `/dashboard` links remain accessible.
+
 ### Changed
 
 - **File storage on Kura**: production uploads go to Kura (`ZENAO_FILE_STORE=kura`, key in the `KURA_API_KEY` secret) and files are served from `https://ipfs.samourai.live`. The kubo node leaves the production compose file and deploy; it stays the default for local development and the rollback path. CIDs and `ipfs://` URIs are unchanged.
