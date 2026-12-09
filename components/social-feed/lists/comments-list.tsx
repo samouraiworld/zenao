@@ -15,6 +15,7 @@ import { isStandardPost } from "@/lib/social-feed";
 import useFeedPostReactionHandler from "@/hooks/use-feed-post-reaction-handler";
 import useFeedPostDeleteHandler from "@/hooks/use-feed-post-delete-handler";
 import { OrgType } from "@/lib/organization";
+import { useEventPassword } from "@/components/providers/event-password-provider";
 
 export default function CommentsList({
   orgType,
@@ -28,6 +29,8 @@ export default function CommentsList({
   feedId: string;
 }) {
   const { getToken, userId } = useAuth();
+  const { password, eventId: guardedEventId } = useEventPassword();
+  const eventId = guardedEventId ?? (orgType === "event" ? orgId : undefined);
   const { data: userInfo } = useSuspenseQuery(
     userInfoOptions(getToken, userId),
   );
@@ -44,6 +47,8 @@ export default function CommentsList({
       DEFAULT_FEED_POSTS_COMMENTS_LIMIT,
       "",
       userProfileId,
+      undefined,
+      eventId ? { eventId, getToken, password } : undefined,
     ),
   );
   const comments = useMemo(() => {

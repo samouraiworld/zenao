@@ -15,13 +15,12 @@ func (s *ZenaoServer) GetPost(ctx context.Context, req *connect.Request[zenaov1.
 		return nil, errors.New("post ID is required")
 	}
 
-	actor, err := s.GetOptionalActor(ctx, req.Header())
-	if err != nil {
-		return nil, err
-	}
+	actor, _ := s.GetOptionalActor(ctx, req.Header())
+	var err error
 
 	var (
 		zPost *zeni.Post
+		feed  *zeni.Feed
 		count uint64
 	)
 
@@ -31,12 +30,20 @@ func (s *ZenaoServer) GetPost(ctx context.Context, req *connect.Request[zenaov1.
 		if err != nil {
 			return err
 		}
+		feed, err = tx.GetFeedByID(zPost.FeedID)
+		if err != nil {
+			return err
+		}
 		count, err = tx.CountChildrenPosts(req.Msg.PostId)
 		if err != nil {
 			return err
 		}
 		return nil
 	}); err != nil {
+		return nil, err
+	}
+
+	if err := s.authorizeOrgFeedRead(ctx, actor, feed.OrgType, feed.OrgID, req.Msg.Password); err != nil {
 		return nil, err
 	}
 

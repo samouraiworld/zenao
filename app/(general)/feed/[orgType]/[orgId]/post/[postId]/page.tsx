@@ -4,10 +4,10 @@ import PostInfo from "./post-info";
 import { getQueryClient } from "@/lib/get-query-client";
 import { OrgType } from "@/lib/organization";
 import { ScreenContainer } from "@/components/layout/screen-container";
+import { EventScreenContainer } from "@/components/features/event/event-screen-container";
 import { feedPost } from "@/lib/queries/social-feed";
 import { eventOptions } from "@/lib/queries/event";
 import { communityInfo } from "@/lib/queries/community";
-import { imageHeight, imageWidth } from "@/components/features/event/constants";
 
 interface PageProps {
   params: Promise<{ orgType: string; orgId: string; postId: string }>;
@@ -23,6 +23,40 @@ export default async function SocialFeedPostPage({ params }: PageProps) {
     notFound();
   }
 
+  const feedId = `${orgType}:${orgId}:main`;
+
+  if (orgType === "event") {
+    let eventData;
+    try {
+      eventData = await queryClient.fetchQuery(eventOptions(orgId));
+    } catch {
+      notFound();
+    }
+
+    const exclusive = eventData.privacy?.eventPrivacy.case === "guarded";
+    if (!exclusive) {
+      try {
+        await queryClient.fetchQuery(feedPost(postId, ""));
+      } catch (error) {
+        console.error("Error fetching post:", error);
+        notFound();
+      }
+    }
+
+    return (
+      <HydrationBoundary state={dehydrate(queryClient)}>
+        <EventScreenContainer id={orgId}>
+          <PostInfo
+            orgType={orgType as OrgType}
+            orgId={orgId}
+            postId={postId}
+            feedId={feedId}
+          />
+        </EventScreenContainer>
+      </HydrationBoundary>
+    );
+  }
+
   try {
     await queryClient.fetchQuery(feedPost(postId, ""));
   } catch (error) {
@@ -34,30 +68,17 @@ export default async function SocialFeedPostPage({ params }: PageProps) {
   let backgroundWidth = 0;
   let backgroundHeight = 0;
 
-  if (orgType === "event") {
-    try {
-      const eventData = await queryClient.fetchQuery(eventOptions(orgId));
-      backgroundSrc = eventData.imageUri;
-      backgroundWidth = imageWidth;
-      backgroundHeight = imageHeight;
-    } catch {
-      notFound();
-    }
-  } else {
-    try {
-      const communityData = await queryClient.fetchQuery(communityInfo(orgId));
-      backgroundSrc =
-        communityData.bannerUri.length > 0
-          ? communityData.bannerUri
-          : COMMUNITY_BANNER_FALLBACK;
-      backgroundWidth = 3840;
-      backgroundHeight = 720;
-    } catch {
-      notFound();
-    }
+  try {
+    const communityData = await queryClient.fetchQuery(communityInfo(orgId));
+    backgroundSrc =
+      communityData.bannerUri.length > 0
+        ? communityData.bannerUri
+        : COMMUNITY_BANNER_FALLBACK;
+    backgroundWidth = 3840;
+    backgroundHeight = 720;
+  } catch {
+    notFound();
   }
-
-  const feedId = `${orgType}:${orgId}:main`;
 
   return (
     <HydrationBoundary state={dehydrate(queryClient)}>

@@ -46,7 +46,9 @@ func (s *ZenaoServer) ListEvents(ctx context.Context, req *connect.Request[zenao
 	offset := int(req.Msg.Offset)
 
 	if err := s.DB.TxWithSpan(ctx, "ListEvents", func(tx zeni.DB) error {
-		evts, err := tx.ListEvents(limit, offset, req.Msg.From, req.Msg.To, req.Msg.DiscoverableFilter, locFilter)
+		// Public listings only ever expose discoverable events; ignore any broader
+		// caller-supplied filter so unlisted events cannot be enumerated.
+		evts, err := tx.ListEvents(limit, offset, req.Msg.From, req.Msg.To, zenaov1.DiscoverableFilter_DISCOVERABLE_FILTER_DISCOVERABLE, locFilter)
 		if err != nil {
 			return err
 		}

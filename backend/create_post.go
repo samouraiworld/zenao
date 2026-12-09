@@ -42,13 +42,6 @@ func (s *ZenaoServer) CreatePost(ctx context.Context, req *connect.Request[zenao
 		return nil, errors.New("user is not a member of the event")
 	}
 
-	if req.Msg.ParentId != "" {
-		_, err := s.DB.WithContext(ctx).GetPostByID(req.Msg.ParentId)
-		if err != nil {
-			return nil, err
-		}
-	}
-
 	post := &feedsv1.Post{
 		Loc:       nil,
 		Tags:      req.Msg.Tags,
@@ -65,6 +58,16 @@ func (s *ZenaoServer) CreatePost(ctx context.Context, req *connect.Request[zenao
 		feed, err := db.GetFeed(req.Msg.OrgType, req.Msg.OrgId, "main")
 		if err != nil {
 			return err
+		}
+
+		if req.Msg.ParentId != "" {
+			parent, err := db.GetPostByID(req.Msg.ParentId)
+			if err != nil {
+				return err
+			}
+			if parent.FeedID != feed.ID {
+				return connect.NewError(connect.CodeInvalidArgument, errors.New("parent post does not belong to this feed"))
+			}
 		}
 
 		if zpost, err = db.CreatePost(feed.ID, actor.ID(), post); err != nil {

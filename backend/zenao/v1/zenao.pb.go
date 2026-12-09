@@ -3315,6 +3315,7 @@ type GetPollRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	PollId        string                 `protobuf:"bytes,1,opt,name=poll_id,json=pollId,proto3" json:"poll_id,omitempty"`
 	UserId        string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"` // optional, to check if the user has voted
+	Password      string                 `protobuf:"bytes,3,opt,name=password,proto3" json:"password,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3359,6 +3360,13 @@ func (x *GetPollRequest) GetPollId() string {
 func (x *GetPollRequest) GetUserId() string {
 	if x != nil {
 		return x.UserId
+	}
+	return ""
+}
+
+func (x *GetPollRequest) GetPassword() string {
+	if x != nil {
+		return x.Password
 	}
 	return ""
 }
@@ -3619,6 +3627,7 @@ type GetPostRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	PostId        string                 `protobuf:"bytes,1,opt,name=post_id,json=postId,proto3" json:"post_id,omitempty"`
 	UserId        string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"` // optional, to check if the user has reacted
+	Password      string                 `protobuf:"bytes,3,opt,name=password,proto3" json:"password,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3663,6 +3672,13 @@ func (x *GetPostRequest) GetPostId() string {
 func (x *GetPostRequest) GetUserId() string {
 	if x != nil {
 		return x.UserId
+	}
+	return ""
+}
+
+func (x *GetPostRequest) GetPassword() string {
+	if x != nil {
+		return x.Password
 	}
 	return ""
 }
@@ -3718,6 +3734,7 @@ type GetFeedPostsRequest struct {
 	Offset        uint32                 `protobuf:"varint,3,opt,name=offset,proto3" json:"offset,omitempty"`
 	Tags          []string               `protobuf:"bytes,4,rep,name=tags,proto3" json:"tags,omitempty"`
 	UserId        string                 `protobuf:"bytes,5,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"` // optional, to check if the user has reacted
+	Password      string                 `protobuf:"bytes,6,opt,name=password,proto3" json:"password,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3787,6 +3804,13 @@ func (x *GetFeedPostsRequest) GetUserId() string {
 	return ""
 }
 
+func (x *GetFeedPostsRequest) GetPassword() string {
+	if x != nil {
+		return x.Password
+	}
+	return ""
+}
+
 type GetFeedPostsResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Posts         []*v11.PostView        `protobuf:"bytes,1,rep,name=posts,proto3" json:"posts,omitempty"`
@@ -3838,6 +3862,7 @@ type GetChildrenPostsRequest struct {
 	Offset        uint32                 `protobuf:"varint,3,opt,name=offset,proto3" json:"offset,omitempty"`
 	Tags          []string               `protobuf:"bytes,4,rep,name=tags,proto3" json:"tags,omitempty"`
 	UserId        string                 `protobuf:"bytes,5,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"` // optional, to check if the user has reacted
+	Password      string                 `protobuf:"bytes,6,opt,name=password,proto3" json:"password,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3903,6 +3928,13 @@ func (x *GetChildrenPostsRequest) GetTags() []string {
 func (x *GetChildrenPostsRequest) GetUserId() string {
 	if x != nil {
 		return x.UserId
+	}
+	return ""
+}
+
+func (x *GetChildrenPostsRequest) GetPassword() string {
+	if x != nil {
+		return x.Password
 	}
 	return ""
 }
@@ -7767,10 +7799,11 @@ const file_zenao_v1_zenao_proto_rawDesc = "" +
 	"\bduration\x18\x05 \x01(\x03R\bduration\x12&\n" +
 	"\x04kind\x18\x06 \x01(\x0e2\x12.polls.v1.PollKindR\x04kind\"-\n" +
 	"\x12CreatePollResponse\x12\x17\n" +
-	"\apost_id\x18\x01 \x01(\tR\x06postId\"B\n" +
+	"\apost_id\x18\x01 \x01(\tR\x06postId\"^\n" +
 	"\x0eGetPollRequest\x12\x17\n" +
 	"\apoll_id\x18\x01 \x01(\tR\x06pollId\x12\x17\n" +
-	"\auser_id\x18\x02 \x01(\tR\x06userId\"5\n" +
+	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x1a\n" +
+	"\bpassword\x18\x03 \x01(\tR\bpassword\"5\n" +
 	"\x0fGetPollResponse\x12\"\n" +
 	"\x04poll\x18\x01 \x01(\v2\x0e.polls.v1.PollR\x04poll\"B\n" +
 	"\x0fVotePollRequest\x12\x17\n" +
@@ -7784,26 +7817,29 @@ const file_zenao_v1_zenao_proto_rawDesc = "" +
 	"\tparent_id\x18\x04 \x01(\tR\bparentId\x12\x12\n" +
 	"\x04tags\x18\x05 \x03(\tR\x04tags\"-\n" +
 	"\x12CreatePostResponse\x12\x17\n" +
-	"\apost_id\x18\x01 \x01(\tR\x06postId\"B\n" +
+	"\apost_id\x18\x01 \x01(\tR\x06postId\"^\n" +
 	"\x0eGetPostRequest\x12\x17\n" +
 	"\apost_id\x18\x01 \x01(\tR\x06postId\x12\x17\n" +
-	"\auser_id\x18\x02 \x01(\tR\x06userId\"9\n" +
+	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x1a\n" +
+	"\bpassword\x18\x03 \x01(\tR\bpassword\"9\n" +
 	"\x0fGetPostResponse\x12&\n" +
-	"\x04post\x18\x01 \x01(\v2\x12.feeds.v1.PostViewR\x04post\"\x94\x01\n" +
+	"\x04post\x18\x01 \x01(\v2\x12.feeds.v1.PostViewR\x04post\"\xb0\x01\n" +
 	"\x13GetFeedPostsRequest\x12\"\n" +
 	"\x03org\x18\x01 \x01(\v2\x10.zenao.v1.EntityR\x03org\x12\x14\n" +
 	"\x05limit\x18\x02 \x01(\rR\x05limit\x12\x16\n" +
 	"\x06offset\x18\x03 \x01(\rR\x06offset\x12\x12\n" +
 	"\x04tags\x18\x04 \x03(\tR\x04tags\x12\x17\n" +
-	"\auser_id\x18\x05 \x01(\tR\x06userId\"@\n" +
+	"\auser_id\x18\x05 \x01(\tR\x06userId\x12\x1a\n" +
+	"\bpassword\x18\x06 \x01(\tR\bpassword\"@\n" +
 	"\x14GetFeedPostsResponse\x12(\n" +
-	"\x05posts\x18\x01 \x03(\v2\x12.feeds.v1.PostViewR\x05posts\"\x91\x01\n" +
+	"\x05posts\x18\x01 \x03(\v2\x12.feeds.v1.PostViewR\x05posts\"\xad\x01\n" +
 	"\x17GetChildrenPostsRequest\x12\x1b\n" +
 	"\tparent_id\x18\x01 \x01(\tR\bparentId\x12\x14\n" +
 	"\x05limit\x18\x02 \x01(\rR\x05limit\x12\x16\n" +
 	"\x06offset\x18\x03 \x01(\rR\x06offset\x12\x12\n" +
 	"\x04tags\x18\x04 \x03(\tR\x04tags\x12\x17\n" +
-	"\auser_id\x18\x05 \x01(\tR\x06userId\"D\n" +
+	"\auser_id\x18\x05 \x01(\tR\x06userId\x12\x1a\n" +
+	"\bpassword\x18\x06 \x01(\tR\bpassword\"D\n" +
 	"\x18GetChildrenPostsResponse\x12(\n" +
 	"\x05posts\x18\x01 \x03(\v2\x12.feeds.v1.PostViewR\x05posts\",\n" +
 	"\x11DeletePostRequest\x12\x17\n" +

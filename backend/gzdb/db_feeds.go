@@ -245,8 +245,16 @@ func (g *gormZenaoDB) CountChildrenPosts(parentID string) (uint64, error) {
 		return 0, fmt.Errorf("parse parent post id: %w", err)
 	}
 
+	var parent Post
+	if err := g.db.Select("feed_id").Where("id = ?", parentIDUint).First(&parent).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return 0, nil
+		}
+		return 0, err
+	}
+
 	var count int64
-	if err := g.db.Model(&Post{}).Where("parent_uri = ?", parentIDUint).Count(&count).Error; err != nil {
+	if err := g.db.Model(&Post{}).Where("parent_uri = ? AND feed_id = ?", parentIDUint, parent.FeedID).Count(&count).Error; err != nil {
 		return 0, err
 	}
 
@@ -304,11 +312,19 @@ func (g *gormZenaoDB) GetPostsByParentID(parentID string, limit int, offset int,
 		return nil, fmt.Errorf("parse parent id: %w", err)
 	}
 
+	var parent Post
+	if err := g.db.Select("feed_id").Where("id = ?", parentIDUint).First(&parent).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return []*zeni.Post{}, nil
+		}
+		return nil, err
+	}
+
 	var posts []*Post
 	db := g.db.Model(&Post{}).
 		Preload("Reactions").
 		Preload("Tags").
-		Where("parent_uri = ?", parentIDUint).
+		Where("posts.parent_uri = ? AND posts.feed_id = ?", parentIDUint, parent.FeedID).
 		Order("pinned_at IS NOT NULL DESC, pinned_at DESC, id DESC")
 
 	if len(tags) > 0 {

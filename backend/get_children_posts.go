@@ -15,15 +15,30 @@ func (s *ZenaoServer) GetChildrenPosts(ctx context.Context, req *connect.Request
 		return nil, errors.New("parent ID is required")
 	}
 
-	actor, err := s.GetOptionalActor(ctx, req.Header())
-	if err != nil {
-		return nil, err
-	}
+	actor, _ := s.GetOptionalActor(ctx, req.Header())
+	var err error
 
 	var (
+		parentPost *zeni.Post
+		parentFeed *zeni.Feed
 		zPosts     []*zeni.Post
 		PostsViews []*feedsv1.PostView
 	)
+
+	if err := s.DB.TxWithSpan(ctx, "GetChildrenPostsParent", func(tx zeni.DB) error {
+		var err error
+		parentPost, err = tx.GetPostByID(req.Msg.ParentId)
+		if err != nil {
+			return err
+		}
+		parentFeed, err = tx.GetFeedByID(parentPost.FeedID)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	if err := s.authorizeOrgFeedRead(ctx, actor, parentFeed.OrgType, parentFeed.OrgID, req.Msg.Password); err != nil {
+		return nil, err
+	}
 
 	// TODO: see to improve this
 	if err := s.DB.TxWithSpan(ctx, "GetChildrensPosts", func(tx zeni.DB) error {
@@ -32,6 +47,9 @@ func (s *ZenaoServer) GetChildrenPosts(ctx context.Context, req *connect.Request
 			return err
 		}
 		for _, zPost := range zPosts {
+			if zPost.FeedID != parentPost.FeedID {
+				continue
+			}
 			type rview struct {
 				count        uint32
 				userHasVoted bool

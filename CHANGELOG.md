@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
-- **Server-side redaction for password-guarded events**: redacted `description` and `location` on `EventPrivacy_Guarded` events in `GetEvent`, `ListEvents`, and `ListEventsByUserRoles` until unlocked by a valid password (`GetEventRequest.password`) or authenticated event/self role, and wired client unlock/member fetching cleanly without leaking details in SSR payloads.
+- **Server-side redaction for password-guarded events**: redacted `description` and `location` on `EventPrivacy_Guarded` events in `GetEvent`, `ListEvents`, and `ListEventsByUserRoles` until unlocked by a valid password (`GetEventRequest.password`) or authenticated event/self role, gated guarded-event feed/post/poll reads (`GetFeedPosts`, `GetPost`, `GetChildrenPosts`, `GetPoll`, and standalone post SSR) by event membership or password, validated cross-feed reply parents in `CreatePost`, enforced password length & outside-transaction verification on `GetEvent`/`ValidatePassword`, restricted `ListEvents` to discoverable non-guarded geo results, skipped Discord webhook broadcasts for guarded/unlisted events, and wired client unlock/member fetching cleanly without leaking details in SSR payloads.
 - **CSV formula injection protection**: prefixed spreadsheet formula-triggering values (`=`, `+`, `-`, `@`, leading tab/CR) in `ExportParticipants` CSV cells.
 - **Sentry query & request body scrubbing**: extended `lib/sentry-scrub.ts` to filter sensitive query parameters (`__clerk_handshake*`, `__clerk_db_jwt`, tokens/secrets) and drop `request.data`.
 

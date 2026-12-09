@@ -16,6 +16,7 @@ import EmptyList from "@/components/widgets/lists/empty-list";
 import { LoaderMoreButton } from "@/components/widgets/buttons/load-more-button";
 import useFeedPostReactionHandler from "@/hooks/use-feed-post-reaction-handler";
 import useFeedPostDeleteHandler from "@/hooks/use-feed-post-delete-handler";
+import { useEventPassword } from "@/components/providers/event-password-provider";
 
 type EventPollsProps = {
   params: Promise<{ id: string }>;
@@ -25,6 +26,7 @@ function EventPolls({ params }: EventPollsProps) {
   const { id: eventId } = React.use(params);
   const t = useTranslations();
   const { getToken, userId } = useAuth();
+  const { password } = useEventPassword();
   const { data: userInfo } = useSuspenseQuery(
     userInfoOptions(getToken, userId),
   );
@@ -43,7 +45,14 @@ function EventPolls({ params }: EventPollsProps) {
     fetchNextPage,
     isFetching,
   } = useSuspenseInfiniteQuery(
-    feedPosts(feedId, DEFAULT_FEED_POSTS_LIMIT, "poll", userProfileId || ""),
+    feedPosts(
+      feedId,
+      DEFAULT_FEED_POSTS_LIMIT,
+      "poll",
+      userProfileId || "",
+      undefined,
+      { eventId, getToken, password },
+    ),
   );
 
   const polls = useMemo(
