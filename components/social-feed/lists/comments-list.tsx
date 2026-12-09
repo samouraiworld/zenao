@@ -30,6 +30,7 @@ export default function CommentsList({
 }) {
   const { getToken, userId } = useAuth();
   const { password, eventId: guardedEventId } = useEventPassword();
+  const eventId = guardedEventId ?? (orgType === "event" ? orgId : undefined);
   const { data: userInfo } = useSuspenseQuery(
     userInfoOptions(getToken, userId),
   );
@@ -47,11 +48,7 @@ export default function CommentsList({
       "",
       userProfileId,
       undefined,
-      {
-        eventId: guardedEventId ?? (orgType === "event" ? orgId : undefined),
-        getToken,
-        password,
-      },
+      eventId ? { eventId, getToken, password } : undefined,
     ),
   );
   const comments = useMemo(() => {

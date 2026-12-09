@@ -36,11 +36,12 @@ export function PollPost({
   const { getToken } = useAuth();
   const { password, eventId } = useEventPassword();
   const { data } = useSuspenseQuery(
-    pollInfo(pollId, userId || "", undefined, {
-      eventId,
-      getToken,
-      password,
-    }),
+    pollInfo(
+      pollId,
+      userId || "",
+      undefined,
+      eventId ? { eventId, getToken, password } : undefined,
+    ),
   );
 
   const combined: PollPostViewInfo = useMemo(() => {
