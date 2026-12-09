@@ -46,19 +46,57 @@ function scrubHeaderAttributes(data: Record<string, unknown> | undefined) {
   }
 }
 
-const SENSITIVE_QUERY_PARAMS = new Set([
+const SENSITIVE_QUERY_PARAM_FRAGMENTS = [
   "__clerk_handshake",
-  "__clerk_handshake_nonce",
   "__clerk_db_jwt",
+  "__clerk_ticket",
   "token",
-  "access_token",
-  "id_token",
-  "code",
   "secret",
   "password",
   "apikey",
   "api_key",
+  "jwt",
+  "session",
+];
+
+function isSensitiveQueryParam(key: string): boolean {
+  const normalized = key.toLowerCase().replace(/-/g, "_");
+  return (
+    normalized === "code" ||
+    SENSITIVE_QUERY_PARAM_FRAGMENTS.some((fragment) =>
+      normalized.includes(fragment),
+    )
+  );
+}
+
+const URL_ATTRIBUTE_KEYS = new Set([
+  "url.full",
+  "http.url",
+  "http.target",
+  "url",
+  "from",
+  "to",
 ]);
+
+const QUERY_ATTRIBUTE_KEYS = new Set(["url.query", "http.query"]);
+
+function scrubUrlAttributes(data: Record<string, unknown> | undefined) {
+  if (!data) {
+    return;
+  }
+  for (const key of Object.keys(data)) {
+    const val = data[key];
+    if (typeof val !== "string") {
+      continue;
+    }
+    const lowerKey = key.toLowerCase();
+    if (URL_ATTRIBUTE_KEYS.has(lowerKey)) {
+      data[key] = scrubRequestUrl(val);
+    } else if (QUERY_ATTRIBUTE_KEYS.has(lowerKey)) {
+      data[key] = scrubQueryStringValue(val);
+    }
+  }
+}
 
 function scrubQueryStringValue(rawQuery: string): string {
   const hasLeadingQuestionMark = rawQuery.startsWith("?");
@@ -67,7 +105,7 @@ function scrubQueryStringValue(rawQuery: string): string {
   );
   let changed = false;
   for (const key of Array.from(params.keys())) {
-    if (SENSITIVE_QUERY_PARAMS.has(key.toLowerCase())) {
+    if (isSensitiveQueryParam(key)) {
       params.set(key, "[Filtered]");
       changed = true;
     }
@@ -103,7 +141,7 @@ function scrubQueryObject(query: SentryQueryParams): SentryQueryParams {
     return query.map((entry) => {
       if (Array.isArray(entry) && entry.length >= 2) {
         const key = String(entry[0]);
-        return SENSITIVE_QUERY_PARAMS.has(key.toLowerCase())
+        return isSensitiveQueryParam(key)
           ? [key, "[Filtered]"]
           : [key, String(entry[1])];
       }
@@ -113,9 +151,7 @@ function scrubQueryObject(query: SentryQueryParams): SentryQueryParams {
   if (query && typeof query === "object") {
     const out: Record<string, string> = {};
     for (const [k, v] of Object.entries(query)) {
-      out[k] = SENSITIVE_QUERY_PARAMS.has(k.toLowerCase())
-        ? "[Filtered]"
-        : String(v);
+      out[k] = isSensitiveQueryParam(k) ? "[Filtered]" : String(v);
     }
     return out;
   }
@@ -124,8 +160,9 @@ function scrubQueryObject(query: SentryQueryParams): SentryQueryParams {
 
 // Removes request cookies, credential-bearing headers, sensitive query params,
 // and raw request bodies from a Sentry event before it leaves the process:
-// from `event.request`, and from trace/span header attributes. Shared by the
-// client, server and edge configs for both `beforeSend` and `beforeSendTransaction`.
+// from `event.request`, breadcrumbs, `transaction`, and trace/span attributes.
+// Shared by the client, server and edge configs for both `beforeSend` and
+// `beforeSendTransaction`.
 export function scrubRequestData<T extends Event>(event: T): T {
   const request = event.request;
   if (request) {
@@ -149,8 +186,22 @@ export function scrubRequestData<T extends Event>(event: T): T {
   }
 
   scrubHeaderAttributes(event.contexts?.trace?.data);
+  scrubUrlAttributes(event.contexts?.trace?.data);
   for (const span of event.spans ?? []) {
     scrubHeaderAttributes(span.data);
+    scrubUrlAttributes(span.data);
+  }
+  for (const breadcrumb of event.breadcrumbs ?? []) {
+    if (breadcrumb.data) {
+      scrubHeaderAttributes(breadcrumb.data);
+      scrubUrlAttributes(breadcrumb.data);
+    }
+  }
+  if (
+    typeof event.transaction === "string" &&
+    event.transaction.includes("?")
+  ) {
+    event.transaction = scrubRequestUrl(event.transaction);
   }
 
   return event;

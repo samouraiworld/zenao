@@ -2,21 +2,22 @@ import { dehydrate, HydrationBoundary } from "@tanstack/react-query";
 import { notFound } from "next/navigation";
 import { imageHeight, imageWidth } from "./constants";
 import { ExclusiveEventGuard } from "./event-exclusive-guard";
-import { eventOptions } from "@/lib/queries/event";
+import { EventQueryAuthOpts, eventOptions } from "@/lib/queries/event";
 import { getQueryClient } from "@/lib/get-query-client";
 import { ScreenContainer } from "@/components/layout/screen-container";
 
 type Props = {
   id: string;
+  authOpts?: EventQueryAuthOpts;
   children?: React.ReactNode;
 };
 
-export async function EventScreenContainer({ id, children }: Props) {
+export async function EventScreenContainer({ id, authOpts, children }: Props) {
   const queryClient = getQueryClient();
 
   let eventData;
   try {
-    eventData = await queryClient.fetchQuery(eventOptions(id));
+    eventData = await queryClient.fetchQuery(eventOptions(id, authOpts));
   } catch {
     notFound();
   }

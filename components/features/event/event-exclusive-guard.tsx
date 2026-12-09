@@ -17,7 +17,11 @@ import { Web3Image } from "@/components/widgets/images/web3-image";
 import Heading from "@/components/widgets/texts/heading";
 import Text from "@/components/widgets/texts/text";
 import { useToast } from "@/hooks/use-toast";
-import { fetchUnlockedEvent } from "@/lib/queries/event";
+import {
+  clearBrowserEventAuth,
+  fetchUnlockedEvent,
+  setBrowserEventAuth,
+} from "@/lib/queries/event";
 import { eventUserRoles } from "@/lib/queries/event-users";
 import { userInfoOptions } from "@/lib/queries/user";
 import { captureException } from "@/lib/report";
@@ -48,12 +52,22 @@ export function ExclusiveEventGuard({
   const queryClient = useQueryClient();
   const { data: info } = useSuspenseQuery(userInfoOptions(getToken, userId));
   const userProfileId = info?.userId;
-  const { data: roles } = useSuspenseQuery(
+  const { data: personalRoles } = useSuspenseQuery(
     eventUserRoles(eventId, userProfileId),
   );
+  const { data: teamRoles } = useSuspenseQuery(eventUserRoles(eventId, teamId));
 
   const [isPending, setIsPending] = useState(false);
-  const isMember = useMemo(() => roles.length > 0, [roles]);
+  const hasTeamRole = useMemo(
+    () => Boolean(teamId && teamRoles.length > 0),
+    [teamId, teamRoles],
+  );
+  const hasPersonalRole = useMemo(
+    () => personalRoles.length > 0,
+    [personalRoles],
+  );
+  const isMember = hasTeamRole || hasPersonalRole;
+  const memberTeamId = hasTeamRole ? teamId : undefined;
   const [canAccess, setCanAccess] = useState<boolean>(false);
   const [memberUnlocked, setMemberUnlocked] = useState<boolean>(false);
 
@@ -70,16 +84,35 @@ export function ExclusiveEventGuard({
   const { toast } = useToast();
 
   useEffect(() => {
-    if (!exclusive || !isLoaded || !isMember) {
+    return () => {
+      clearBrowserEventAuth(eventId);
+    };
+  }, [eventId]);
+
+  useEffect(() => {
+    if (!exclusive || !isLoaded) {
+      return;
+    }
+    if (!isMember) {
       setMemberUnlocked(false);
+      if (!canAccess) {
+        clearBrowserEventAuth(eventId);
+      }
       return;
     }
     let cancelled = false;
     (async () => {
       try {
         const token = await getToken();
-        const unlocked = await fetchUnlockedEvent(eventId, { token, teamId });
+        const unlocked = await fetchUnlockedEvent(eventId, {
+          token,
+          teamId: memberTeamId,
+        });
         if (!cancelled) {
+          setBrowserEventAuth(eventId, {
+            getToken,
+            teamId: memberTeamId,
+          });
           queryClient.setQueryData(["event", eventId], unlocked);
           setMemberUnlocked(true);
         }
@@ -93,7 +126,16 @@ export function ExclusiveEventGuard({
     return () => {
       cancelled = true;
     };
-  }, [exclusive, isLoaded, isMember, eventId, getToken, teamId, queryClient]);
+  }, [
+    exclusive,
+    isLoaded,
+    isMember,
+    canAccess,
+    eventId,
+    getToken,
+    memberTeamId,
+    queryClient,
+  ]);
 
   const onSubmit = async (data: EventProtectionFormSchemaType) => {
     // Call the API to check if the password is correct, then fetch unlocked event fields
@@ -109,6 +151,7 @@ export function ExclusiveEventGuard({
       const unlocked = await fetchUnlockedEvent(eventId, {
         password: data.password,
       });
+      setBrowserEventAuth(eventId, { password: data.password });
       queryClient.setQueryData(["event", eventId], unlocked);
       setCanAccess(true);
     } catch (error: unknown) {

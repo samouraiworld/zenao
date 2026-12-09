@@ -70,7 +70,9 @@ export function EventRegistrationForm({
   const { trackEvent } = useAnalyticsEvents();
   const { getToken, userId } = useAuth();
   const { user } = useUser();
-  const { data } = useSuspenseQuery(eventOptions(eventId));
+  const { data } = useSuspenseQuery(
+    eventOptions(eventId, { password: eventPassword, getToken }),
+  );
   const { data: userInfo } = useSuspenseQuery(
     userInfoOptions(getToken, userId),
   );

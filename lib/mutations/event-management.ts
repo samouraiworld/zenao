@@ -88,7 +88,8 @@ export const useCreateEvent = () => {
 
 export const useEditEvent = (getToken: GetToken) => {
   const queryClient = getQueryClient();
-  const { buildHeaders } = useHeaderBuilder();
+  const { buildHeaders, isTeamContext, activeAccount } = useHeaderBuilder();
+  const teamId = isTeamContext ? activeAccount?.id : undefined;
 
   const { mutateAsync, isPending, isSuccess, isError } = useMutation({
     mutationFn: async (
@@ -146,9 +147,11 @@ export const useEditEvent = (getToken: GetToken) => {
       );
     },
     onSuccess: async (_, variables) => {
-      await queryClient.invalidateQueries(eventOptions(variables.eventId));
       await queryClient.invalidateQueries(
-        eventGatekeepersEmails(variables.eventId, getToken),
+        eventOptions(variables.eventId, { getToken, teamId }),
+      );
+      await queryClient.invalidateQueries(
+        eventGatekeepersEmails(variables.eventId, getToken, teamId),
       );
     },
   });
@@ -206,7 +209,8 @@ type EventCheckInRequest = {
 
 export const useEventCheckIn = () => {
   const queryClient = getQueryClient();
-  const { buildHeaders } = useHeaderBuilder();
+  const { buildHeaders, isTeamContext, activeAccount } = useHeaderBuilder();
+  const teamId = isTeamContext ? activeAccount?.id : undefined;
 
   const { mutateAsync, isPending, isSuccess, isError } = useMutation({
     mutationFn: async ({
@@ -223,7 +227,10 @@ export const useEventCheckIn = () => {
       );
     },
     onSuccess: (_, variables) => {
-      const eventOpts = eventOptions(variables.eventId);
+      const eventOpts = eventOptions(variables.eventId, {
+        token: variables.token,
+        teamId,
+      });
 
       queryClient.invalidateQueries(eventOpts);
     },

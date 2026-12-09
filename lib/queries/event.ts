@@ -12,6 +12,32 @@ export type EventQueryAuthOpts = {
   password?: string;
 };
 
+type BrowserEventAuth = {
+  password?: string;
+  getToken?: GetToken;
+  teamId?: string;
+};
+
+// Browser-only cache of the active unlock credentials for a given eventId so
+// `invalidateQueries(eventOptions(eventId))` (from mutations/polling) does not
+// drop the password or verified actor and overwrite unlocked fields with
+// server-redacted placeholders. Never read or written during SSR.
+const browserEventAuth = new Map<string, BrowserEventAuth>();
+
+export const setBrowserEventAuth = (id: string, auth: BrowserEventAuth) => {
+  if (typeof window === "undefined") {
+    return;
+  }
+  browserEventAuth.set(id, auth);
+};
+
+export const clearBrowserEventAuth = (id: string) => {
+  if (typeof window === "undefined") {
+    return;
+  }
+  browserEventAuth.delete(id);
+};
+
 export const fetchUnlockedEvent = async (
   id: string,
   opts?: EventQueryAuthOpts,
@@ -22,17 +48,28 @@ export const fetchUnlockedEvent = async (
     if (!/^\d+$/.test(id)) {
       throw new Error("event not found");
     }
-    const token =
-      opts?.token !== undefined
-        ? opts.token
-        : opts?.getToken
-          ? await opts.getToken()
-          : null;
-    const headers = token ? buildQueryHeaders(token, opts?.teamId) : undefined;
+    const stored =
+      typeof window !== "undefined" ? browserEventAuth.get(id) : undefined;
+    const effectivePassword = opts?.password || stored?.password || "";
+
+    let token: string | null = null;
+    let effectiveTeamId = opts?.teamId;
+    if (opts?.token !== undefined) {
+      token = opts.token;
+    } else if (stored?.getToken) {
+      token = await stored.getToken();
+      effectiveTeamId = stored.teamId;
+    } else if (opts?.getToken) {
+      token = await opts.getToken();
+    }
+
+    const headers = token
+      ? buildQueryHeaders(token, effectiveTeamId)
+      : undefined;
     const res = await zenaoClient.getEvent(
       {
         eventId: id,
-        password: opts?.password ?? "",
+        password: effectivePassword,
       },
       headers ? { headers } : undefined,
     );
