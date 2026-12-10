@@ -116,7 +116,11 @@
     "toast-creation-success": "¡Evento creado!",
     "toast-creation-error": "¡Error al crear el evento!",
     "toast-edit-success": "¡Evento editado!",
-    "toast-edit-error": "¡Error al editar el evento!"
+    "toast-edit-error": "¡Error al editar el evento!",
+    "section-schedule-title": "Fecha y hora",
+    "section-location-title": "Ubicación",
+    "section-tickets-title": "Aforo y entradas",
+    "section-access-title": "Visibilidad y acceso"
   },
   "event": {
     "going": "{count} asistirán",
@@ -902,7 +906,8 @@
       "actions-menu": {
         "dashboard-view": "Ver en el panel",
         "customer-view": "Ver como cliente"
-      }
+      },
+      "subtitle": "Gestiona tus próximos eventos, registros y control de acceso."
     },
     "communitiesTable": {
       "communities": "Comunidades",

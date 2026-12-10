@@ -224,359 +224,393 @@ export const EventForm: React.FC<EventFormProps> = ({
     <Form {...form}>
       <form
         onSubmit={form.handleSubmit(onSubmit)}
-        className="flex w-full flex-col sm:flex-row sm:h-full gap-10"
+        className="grid w-full grid-cols-1 items-start gap-8 lg:grid-cols-12"
       >
-        <div className="flex flex-col w-full gap-10 md:gap-4">
-          <FormFieldImage
-            name="imageUri"
-            control={form.control}
-            placeholder={t("image-uri-placeholder")}
-            aspectRatio={eventImageAspectRatio}
-            fileSizeLimitMb={IMAGE_FILE_SIZE_LIMIT}
-            tooltip={imageUri ? <Text>{t("change-image")}</Text> : null}
-            fit="pad"
-          />
-          <EventFormCommunitySelector form={form} />
+        <div className="flex w-full flex-col gap-6 lg:sticky lg:top-20 lg:col-span-5">
+          <div className="overflow-hidden rounded-2xl border border-border/70 bg-card/85 p-4 shadow-sm">
+            <FormFieldImage
+              name="imageUri"
+              control={form.control}
+              placeholder={t("image-uri-placeholder")}
+              aspectRatio={eventImageAspectRatio}
+              fileSizeLimitMb={IMAGE_FILE_SIZE_LIMIT}
+              tooltip={imageUri ? <Text>{t("change-image")}</Text> : null}
+              fit="pad"
+            />
+          </div>
+          <div className="rounded-2xl border border-border/70 bg-card/85 p-4 shadow-sm">
+            <EventFormCommunitySelector form={form} />
+          </div>
         </div>
 
-        <div className="flex flex-col gap-6 w-full">
-          <FormFieldTextArea
-            control={form.control}
-            name="title"
-            className={cn(
-              "font-semibold text-3xl overflow-hidden bg-transparent",
-              "border-0 focus-visible:ring-transparent p-0 w-full placeholder:text-secondary-color",
-            )}
-            placeholder={t("title-placeholder")}
-            maxLength={140}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                // method to prevent from default behaviour
-                e.preventDefault();
-              }
-            }}
-            wordCounter
-          />
-          <Card className="rounded px-3 border-custom-input-border">
-            <div className="flex flex-col gap-4 relative">
-              <div className="mb-2 flex items-center gap-2">
-                <Heading level={3}>{t("description-label")}</Heading>
+        <div className="flex w-full flex-col gap-6 lg:col-span-7">
+          <div className="flex flex-col gap-5 rounded-2xl border border-border/70 bg-card/85 p-5 shadow-sm">
+            <FormFieldTextArea
+              control={form.control}
+              name="title"
+              className={cn(
+                "w-full overflow-hidden border-0 bg-transparent p-0 text-3xl font-bold tracking-tight",
+                "placeholder:text-secondary-color focus-visible:ring-transparent",
+              )}
+              placeholder={t("title-placeholder")}
+              maxLength={140}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  // method to prevent from default behaviour
+                  e.preventDefault();
+                }
+              }}
+              wordCounter
+            />
+            <Card className="rounded-xl border border-border/80 px-4 py-3">
+              <div className="relative flex flex-col gap-4">
+                <div className="mb-1 flex items-center gap-2">
+                  <Heading level={3}>{t("description-label")}</Heading>
+                </div>
+
+                <Tabs defaultValue="write" className="w-full">
+                  <TabsIconsList
+                    tabs={getMarkdownEditorTabs({
+                      writeLabel: t("write-tab"),
+                      previewLabel: t("preview-tab"),
+                    })}
+                    className="absolute top-0 right-0 h-fit rounded p-0"
+                  />
+
+                  <TabsContent value="write" tabIndex={-1}>
+                    <div className="flex w-full flex-col gap-2">
+                      <FormFieldTextArea
+                        ref={descriptionRef}
+                        control={form.control}
+                        name="description"
+                        placeholder={t("description-placeholder")}
+                        className={cn(
+                          "w-full border-0 bg-transparent p-0",
+                          "placeholder:text-secondary-color focus-visible:ring-transparent",
+                        )}
+                        maxLength={10000}
+                        wordCounter
+                      />
+                      {/* Upload image buttons */}
+                      <div className="flex flex-row gap-2 self-end">
+                        <Button
+                          variant="ghost"
+                          className={cn(
+                            "flex w-fit cursor-pointer items-center justify-center",
+                            "hover:bg-secondary",
+                          )}
+                          title={t("add-image-tooltip")}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            if (uploading) return;
+
+                            setCursor(
+                              descriptionRef.current?.selectionStart ??
+                                descriptionRef.current?.textLength ??
+                                0,
+                            );
+                            hiddenImgInputRef.current?.click();
+                          }}
+                          aria-label={t("add-image-aria-label")}
+                        >
+                          <ImageIcon className="!h-4 !w-4" />
+                        </Button>
+                        <input
+                          type="file"
+                          onChange={handleImageChange}
+                          ref={hiddenImgInputRef}
+                          className="hidden"
+                          disabled={uploading}
+                        />
+
+                        <Button
+                          variant="ghost"
+                          className={cn(
+                            "flex w-fit cursor-pointer items-center justify-center px-4",
+                            "hover:bg-secondary",
+                          )}
+                          title={t("add-audio-tooltip")}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            if (uploading) return;
+
+                            setCursor(
+                              descriptionRef.current?.selectionStart ??
+                                descriptionRef.current?.textLength ??
+                                0,
+                            );
+                            hiddenAudioInputRef.current?.click();
+                          }}
+                          aria-label={t("add-audio-aria-label")}
+                        >
+                          <AudioWaveformIcon className="!h-4 !w-4" />
+                        </Button>
+                        <input
+                          type="file"
+                          onChange={handleAudioChange}
+                          ref={hiddenAudioInputRef}
+                          className="hidden"
+                          disabled={uploading}
+                        />
+                      </div>
+                    </div>
+                  </TabsContent>
+                  <TabsContent value="preview">
+                    {description.trim() === "" ? (
+                      <div className="flex h-32 w-full items-center justify-center text-sm text-muted-foreground">
+                        {t("preview-empty")}
+                      </div>
+                    ) : null}
+                    <MarkdownPreview markdownString={description} />
+                  </TabsContent>
+                </Tabs>
               </div>
-
-              <Tabs defaultValue="write" className="w-full">
-                <TabsIconsList
-                  tabs={getMarkdownEditorTabs({
-                    writeLabel: t("write-tab"),
-                    previewLabel: t("preview-tab"),
-                  })}
-                  className="absolute top-0 right-0 rounded p-0 h-fit"
-                />
-
-                <TabsContent value="write" tabIndex={-1}>
-                  <div className="flex flex-col gap-2 w-full">
-                    <FormFieldTextArea
-                      ref={descriptionRef}
-                      control={form.control}
-                      name="description"
-                      placeholder={t("description-placeholder")}
-                      className={cn(
-                        "bg-transparent",
-                        "border-0 focus-visible:ring-transparent p-0 w-full placeholder:text-secondary-color",
-                      )}
-                      maxLength={10000}
-                      wordCounter
-                    />
-                    {/* Upload image buttons */}
-                    <div className="flex flex-row gap-2 self-end">
-                      <Button
-                        variant="ghost"
-                        className={cn(
-                          "w-fit flex items-center justify-center cursor-pointer",
-                          "hover:bg-neutral-700",
-                        )}
-                        title={t("add-image-tooltip")}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          if (uploading) return;
-
-                          setCursor(
-                            descriptionRef.current?.selectionStart ??
-                              descriptionRef.current?.textLength ??
-                              0,
-                          );
-                          hiddenImgInputRef.current?.click();
-                        }}
-                        aria-label={t("add-image-aria-label")}
-                      >
-                        <ImageIcon className="!h-4 !w-4" />
-                      </Button>
-                      <input
-                        type="file"
-                        onChange={handleImageChange}
-                        ref={hiddenImgInputRef}
-                        className="hidden"
-                        disabled={uploading}
-                      />
-
-                      <Button
-                        variant="ghost"
-                        className={cn(
-                          "w-fit flex px-4 items-center justify-center cursor-pointer",
-                          "hover:bg-neutral-700",
-                        )}
-                        title={t("add-audio-tooltip")}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          if (uploading) return;
-
-                          setCursor(
-                            descriptionRef.current?.selectionStart ??
-                              descriptionRef.current?.textLength ??
-                              0,
-                          );
-                          hiddenAudioInputRef.current?.click();
-                        }}
-                        aria-label={t("add-audio-aria-label")}
-                      >
-                        <AudioWaveformIcon className="!h-4 !w-4" />
-                      </Button>
-                      <input
-                        type="file"
-                        onChange={handleAudioChange}
-                        ref={hiddenAudioInputRef}
-                        className="hidden"
-                        disabled={uploading}
-                      />
-                    </div>
-                  </div>
-                </TabsContent>
-                <TabsContent value="preview">
-                  {description.trim() === "" ? (
-                    <div className="w-full h-32 flex items-center justify-center text-sm text-muted-foreground">
-                      {t("preview-empty")}
-                    </div>
-                  ) : null}
-                  <MarkdownPreview markdownString={description} />
-                </TabsContent>
-              </Tabs>
-            </div>
-          </Card>
-          <div className="flex items-center gap-2">
-            <Switch
-              id="virtual"
-              checked={isVirtual}
-              onCheckedChange={(checked: boolean) => {
-                if (checked) {
-                  form.setValue("location", {
-                    kind: "virtual",
-                    location: "",
-                  });
-                } else {
-                  form.setValue("location", {
-                    kind: "custom",
-                    address: "",
-                    timeZone: currentTimezone(),
-                  });
-                }
-                // We have to clear errors between changing location kinds
-                // If we have an error in virtual location and we change to custom, error stay as undefined and can't be clear
-                form.clearErrors("location");
-                setMarker(null);
-                setIsVirtual(checked);
-              }}
-            />
-            <Label htmlFor="virtual">Online event</Label>
+            </Card>
           </div>
-          {isVirtual && location.kind === "virtual" ? (
-            <FormFieldInputString
-              control={form.control}
-              name="location.location"
-              placeholder={t("virtual-uri-placeholder")}
-            />
-          ) : (
-            <FormFieldLocation form={form} onRemove={() => setMarker(null)} />
-          )}
-          {!isVirtual && location && marker && (
-            <MapCaller lat={marker.lat} lng={marker.lng} />
-          )}
-          {isCustom && location.kind === "custom" && location.address && (
-            <TimeZonesPopover
-              defaultValue={location.timeZone}
-              handleSelect={(timeZone: string) => {
-                form.setValue("location", {
-                  ...location,
-                  timeZone,
-                });
-              }}
-            />
-          )}
-          {(priceGroupFields.length > 0
-            ? priceGroupFields
-            : [{ id: "new" }]
-          ).map((group, index) => (
-            <PriceGroupFieldSet
-              key={group.id ?? index}
-              form={form}
-              groupIndex={index}
-              currencyOptions={currencyOptions}
-              disabled={!communityId}
-            />
-          ))}
-          <FormDescription>
-            {t("price-helper")}
-            {!communityId ? (
-              ` ${t("price-community-required")}`
-            ) : !payoutLoading && currencyOptions.length < 2 ? (
-              <>
-                {" "}
-                {t("price-stripe-not-configured")}{" "}
-                <Link
-                  href={`/dashboard/community/${communityId}/payouts`}
-                  className="text-main hover:underline"
-                >
-                  {t("price-stripe-setup-link")}
-                </Link>
-              </>
-            ) : null}
-          </FormDescription>
-          <FormFieldDatePicker
-            name="startDate"
-            label={t("from")}
-            control={form.control}
-            placeholder={t("pick-a-start-date-placeholder")}
-            timeZone={timeZone}
-            onChange={(date: Date) => {
-              if (!endDate || date > fromUnixTime(Number(endDate))) {
-                form.setValue(
-                  "endDate",
-                  BigInt(getUnixTime(date) + minutesToSeconds(15)),
-                );
-              }
-            }}
-            disabledDates={[
-              ...(minDateRange
-                ? [
-                    {
-                      before: minDateRange,
-                    },
-                  ]
-                : []),
-              ...(maxDateRange
-                ? [
-                    {
-                      after: maxDateRange,
-                    },
-                  ]
-                : []),
-            ]}
-            disabledHours={[
-              ...(minDateRange
-                ? [
-                    {
-                      before: minDateRange,
-                    },
-                  ]
-                : []),
-            ]}
-          />
-          <FormFieldDatePicker
-            name="endDate"
-            label={t("to")}
-            control={form.control}
-            placeholder={t("pick-a-end-date-placeholder")}
-            timeZone={timeZone}
-            disabled={!startDate}
-            disabledHours={[
-              (date: Date) => {
-                if (startDate) {
-                  // We accept events on the same day
-                  const currentStartDate = fromUnixTime(Number(startDate));
 
-                  return (
-                    isSameDay(currentStartDate, date) &&
-                    hoursToMinutes(currentStartDate.getHours()) +
-                      currentStartDate.getMinutes() +
-                      15 /* Event duration 15 minutes minimum */ >
-                      date.getHours() * 60 + date.getMinutes()
-                  );
-                }
+          <div className="flex flex-col gap-4 rounded-2xl border border-border/70 bg-card/85 p-5 shadow-sm">
+            <Heading level={3} className="text-base font-semibold">
+              {t("section-schedule-title")}
+            </Heading>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <FormFieldDatePicker
+                name="startDate"
+                label={t("from")}
+                control={form.control}
+                placeholder={t("pick-a-start-date-placeholder")}
+                timeZone={timeZone}
+                onChange={(date: Date) => {
+                  if (!endDate || date > fromUnixTime(Number(endDate))) {
+                    form.setValue(
+                      "endDate",
+                      BigInt(getUnixTime(date) + minutesToSeconds(15)),
+                    );
+                  }
+                }}
+                disabledDates={[
+                  ...(minDateRange
+                    ? [
+                        {
+                          before: minDateRange,
+                        },
+                      ]
+                    : []),
+                  ...(maxDateRange
+                    ? [
+                        {
+                          after: maxDateRange,
+                        },
+                      ]
+                    : []),
+                ]}
+                disabledHours={[
+                  ...(minDateRange
+                    ? [
+                        {
+                          before: minDateRange,
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+              <FormFieldDatePicker
+                name="endDate"
+                label={t("to")}
+                control={form.control}
+                placeholder={t("pick-a-end-date-placeholder")}
+                timeZone={timeZone}
+                disabled={!startDate}
+                disabledHours={[
+                  (date: Date) => {
+                    if (startDate) {
+                      // We accept events on the same day
+                      const currentStartDate = fromUnixTime(Number(startDate));
 
-                return false;
-              },
-            ]}
-            disabledDates={[
-              ...(minDateRange
-                ? [
-                    {
-                      before: minDateRange,
-                    },
-                  ]
-                : []),
-              ...(maxDateRange
-                ? [
-                    {
-                      after: maxDateRange,
-                    },
-                  ]
-                : []),
-              (date: Date) => {
-                if (startDate) {
-                  // We accept events on the same day
-                  const currentStartDate = fromUnixTime(Number(startDate));
+                      return (
+                        isSameDay(currentStartDate, date) &&
+                        hoursToMinutes(currentStartDate.getHours()) +
+                          currentStartDate.getMinutes() +
+                          15 /* Event duration 15 minutes minimum */ >
+                          date.getHours() * 60 + date.getMinutes()
+                      );
+                    }
 
-                  return (
-                    !isSameDay(currentStartDate, date) &&
-                    currentStartDate > date
-                  );
-                }
+                    return false;
+                  },
+                ]}
+                disabledDates={[
+                  ...(minDateRange
+                    ? [
+                        {
+                          before: minDateRange,
+                        },
+                      ]
+                    : []),
+                  ...(maxDateRange
+                    ? [
+                        {
+                          after: maxDateRange,
+                        },
+                      ]
+                    : []),
+                  (date: Date) => {
+                    if (startDate) {
+                      // We accept events on the same day
+                      const currentStartDate = fromUnixTime(Number(startDate));
 
-                return false;
-              },
-            ]}
-          />
-          <FormDescription>
-            Displayed time corresponds to {timeZone}
-          </FormDescription>
+                      return (
+                        !isSameDay(currentStartDate, date) &&
+                        currentStartDate > date
+                      );
+                    }
 
-          {/* Private option */}
-          <FormFieldSwitch
-            control={form.control}
-            name="exclusive"
-            label={t("exclusive-label")}
-          />
+                    return false;
+                  },
+                ]}
+              />
+            </div>
+            <FormDescription>
+              {t("displayed-timezone", { timeZone })}
+            </FormDescription>
+          </div>
 
-          {exclusive && (
-            <FormFieldInputString
-              control={form.control}
-              name="password"
-              inputType="password"
-              placeholder={
-                isEditing && defaultExclusive
-                  ? t("no-changes-password-placeholder")
-                  : t("password-placeholder")
-              }
-              label={t("password-label")}
-            />
-          )}
+          <div className="flex flex-col gap-4 rounded-2xl border border-border/70 bg-card/85 p-5 shadow-sm">
+            <div className="flex items-center justify-between gap-2">
+              <Heading level={3} className="text-base font-semibold">
+                {t("section-location-title")}
+              </Heading>
+              <div className="flex items-center gap-2">
+                <Switch
+                  id="virtual"
+                  checked={isVirtual}
+                  onCheckedChange={(checked: boolean) => {
+                    if (checked) {
+                      form.setValue("location", {
+                        kind: "virtual",
+                        location: "",
+                      });
+                    } else {
+                      form.setValue("location", {
+                        kind: "custom",
+                        address: "",
+                        timeZone: currentTimezone(),
+                      });
+                    }
+                    // We have to clear errors between changing location kinds
+                    // If we have an error in virtual location and we change to custom, error stay as undefined and can't be clear
+                    form.clearErrors("location");
+                    setMarker(null);
+                    setIsVirtual(checked);
+                  }}
+                />
+                <Label htmlFor="virtual">{t("onlineEvent")}</Label>
+              </div>
+            </div>
+            {isVirtual && location.kind === "virtual" ? (
+              <FormFieldInputString
+                control={form.control}
+                name="location.location"
+                placeholder={t("virtual-uri-placeholder")}
+              />
+            ) : (
+              <FormFieldLocation form={form} onRemove={() => setMarker(null)} />
+            )}
+            {!isVirtual && location && marker && (
+              <MapCaller lat={marker.lat} lng={marker.lng} />
+            )}
+            {isCustom && location.kind === "custom" && location.address && (
+              <TimeZonesPopover
+                defaultValue={location.timeZone}
+                handleSelect={(tz: string) => {
+                  form.setValue("location", {
+                    ...location,
+                    timeZone: tz,
+                  });
+                }}
+              />
+            )}
+          </div>
 
-          {/* Includes the event in listEventsInternal (eventreg.gno) if true */}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-col gap-4 rounded-2xl border border-border/70 bg-card/85 p-5 shadow-sm">
+            <Heading level={3} className="text-base font-semibold">
+              {t("section-tickets-title")}
+            </Heading>
+            {(priceGroupFields.length > 0
+              ? priceGroupFields
+              : [{ id: "new" }]
+            ).map((group, index) => (
+              <PriceGroupFieldSet
+                key={group.id ?? index}
+                form={form}
+                groupIndex={index}
+                currencyOptions={currencyOptions}
+                disabled={!communityId}
+              />
+            ))}
+            <FormDescription>
+              {t("price-helper")}
+              {!communityId ? (
+                ` ${t("price-community-required")}`
+              ) : !payoutLoading && currencyOptions.length < 2 ? (
+                <>
+                  {" "}
+                  {t("price-stripe-not-configured")}{" "}
+                  <Link
+                    href={`/dashboard/community/${communityId}/payouts`}
+                    className="text-main hover:underline"
+                  >
+                    {t("price-stripe-setup-link")}
+                  </Link>
+                </>
+              ) : null}
+            </FormDescription>
+          </div>
+
+          <div className="flex flex-col gap-4 rounded-2xl border border-border/70 bg-card/85 p-5 shadow-sm">
+            <Heading level={3} className="text-base font-semibold">
+              {t("section-access-title")}
+            </Heading>
+            {/* Private option */}
             <FormFieldSwitch
               control={form.control}
-              name="discoverable"
-              label={t("discoverable-label")}
+              name="exclusive"
+              label={t("exclusive-label")}
             />
-            {discoverable ? (
-              <Eye className="size-5" />
-            ) : (
-              <EyeOff className="size-5" />
+
+            {exclusive && (
+              <FormFieldInputString
+                control={form.control}
+                name="password"
+                inputType="password"
+                placeholder={
+                  isEditing && defaultExclusive
+                    ? t("no-changes-password-placeholder")
+                    : t("password-placeholder")
+                }
+                label={t("password-label")}
+              />
             )}
+
+            {/* Includes the event in listEventsInternal (eventreg.gno) if true */}
+            <div className="flex items-center gap-2">
+              <FormFieldSwitch
+                control={form.control}
+                name="discoverable"
+                label={t("discoverable-label")}
+              />
+              {discoverable ? (
+                <Eye className="size-5" />
+              ) : (
+                <EyeOff className="size-5" />
+              )}
+            </div>
           </div>
 
           <ButtonWithChildren
             loading={isLoading}
             type="submit"
             disabled={!isSubmittable}
+            className="h-12 w-full rounded-full text-sm font-semibold shadow-sm"
           >
             {isEditing ? t("edit-event-button") : t("create-event-button")}
           </ButtonWithChildren>

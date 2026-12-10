@@ -5,6 +5,8 @@ import React, { Suspense } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
+import { Plus } from "lucide-react";
+import { Button } from "@/components/shadcn/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/shadcn/tabs";
 import { Label } from "@/components/shadcn/label";
 import {
@@ -16,6 +18,7 @@ import {
 } from "@/components/shadcn/select";
 import EventsTable from "@/components/features/dashboard/home/events-table";
 import Heading from "@/components/widgets/texts/heading";
+import Text from "@/components/widgets/texts/text";
 import EventsTableViewLoading from "@/components/features/dashboard/home/events-table/events-table-view-loading";
 
 interface EventsTableProps {
@@ -34,11 +37,31 @@ export default function EventsPageLayout({ now }: EventsTableProps) {
 
   return (
     <div className="flex flex-col gap-6">
-      <Heading level={1} className="text-2xl">
-        {t("events")}
-      </Heading>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-1">
+          <Heading
+            level={1}
+            className="text-2xl sm:text-3xl font-bold tracking-tight"
+          >
+            {t("events")}
+          </Heading>
+          <Text size="sm" variant="secondary">
+            {t("subtitle")}
+          </Text>
+        </div>
 
-      <div className="flex flex-col gap-4">
+        <Button
+          asChild
+          className="w-fit rounded-full bg-primary px-5 text-primary-foreground shadow-sm"
+        >
+          <Link href="/dashboard/event/create">
+            <Plus className="h-4 w-4" />
+            {t("create-event-btn")}
+          </Link>
+        </Button>
+      </div>
+
+      <div className="flex flex-col gap-4 rounded-2xl border border-border/70 bg-card/85 p-4 sm:p-6 shadow-sm">
         <Tabs
           defaultValue="upcoming"
           value={tab}
@@ -46,7 +69,7 @@ export default function EventsPageLayout({ now }: EventsTableProps) {
         >
           <div className="flex items-center justify-between">
             <Label htmlFor="view-selector" className="sr-only">
-              View
+              {tForms("select-view")}
             </Label>
             <Select
               defaultValue="upcoming"

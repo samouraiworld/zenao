@@ -116,7 +116,11 @@
     "toast-creation-success": "Event created!",
     "toast-creation-error": "Error on creating event!",
     "toast-edit-success": "Event edited!",
-    "toast-edit-error": "Error on editing event!"
+    "toast-edit-error": "Error on editing event!",
+    "section-schedule-title": "Date & time",
+    "section-location-title": "Location",
+    "section-tickets-title": "Capacity & tickets",
+    "section-access-title": "Visibility & access"
   },
   "event": {
     "going": "{count} going",
@@ -903,7 +907,8 @@
       "actions-menu": {
         "dashboard-view": "See on dashboard",
         "customer-view": "See as customer"
-      }
+      },
+      "subtitle": "Manage your upcoming gatherings, registrations, and check-ins."
     },
     "communitiesTable": {
       "communities": "Communities",
