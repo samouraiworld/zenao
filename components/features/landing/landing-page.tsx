@@ -92,13 +92,13 @@ export function LandingPage() {
   ];
 
   return (
-    <div className="relative overflow-hidden">
+    <main className="relative overflow-hidden">
       {/* Subtle warm atmospheric glow */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-x-0 -top-24 -z-10 flex justify-center overflow-hidden"
       >
-        <div className="h-[340px] w-[760px] rounded-full bg-main/15 blur-3xl dark:bg-main/10" />
+        <div className="h-[340px] w-[760px] rounded-full bg-[#EC7E17]/15 blur-3xl dark:bg-[#EC7E17]/10" />
       </div>
 
       {/* Hero Section */}
@@ -165,9 +165,9 @@ export function LandingPage() {
                 </span>
               </div>
 
-              <div className="overflow-hidden rounded-2xl border border-border/70 bg-gradient-to-br from-main/20 via-background to-secondary p-5">
+              <div className="overflow-hidden rounded-2xl border border-border/70 bg-gradient-to-br from-[#EC7E17]/20 via-background to-secondary p-5">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-main">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-400">
                     {t("preview-date")}
                   </span>
                   <span className="rounded-full bg-background/80 px-2.5 py-0.5 text-xs font-medium text-foreground">
@@ -225,7 +225,7 @@ export function LandingPage() {
                 key={pillar.title}
                 className="flex flex-col gap-3 rounded-2xl border border-border/80 bg-card p-6 shadow-sm"
               >
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-main/15 text-main">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EC7E17]/15 text-amber-700 dark:text-amber-400">
                   <pillar.icon className="h-5 w-5" />
                 </div>
                 <h3 className="text-lg font-semibold text-foreground">
@@ -241,7 +241,10 @@ export function LandingPage() {
       </section>
 
       {/* How It Works */}
-      <section id="how-it-works" className="border-t border-border/60">
+      <section
+        id="how-it-works"
+        className="scroll-mt-20 border-t border-border/60"
+      >
         <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20">
           <div className="mb-10 max-w-2xl">
             <h2 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
@@ -259,7 +262,7 @@ export function LandingPage() {
                 className="relative flex flex-col gap-3 rounded-2xl border border-border/80 bg-card/70 p-6"
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-mono text-xs font-semibold text-main">
+                  <span className="font-mono text-xs font-semibold text-amber-700 dark:text-amber-400">
                     {step.number}
                   </span>
                   <step.icon className="h-4 w-4 text-muted-foreground" />
@@ -294,7 +297,7 @@ export function LandingPage() {
                 key={tier.name}
                 className={
                   tier.highlight
-                    ? "flex flex-col justify-between rounded-2xl border-2 border-main/70 bg-card p-6 shadow-md"
+                    ? "flex flex-col justify-between rounded-2xl border-2 border-[#EC7E17]/70 bg-card p-6 shadow-md"
                     : "flex flex-col justify-between rounded-2xl border border-border/80 bg-card p-6 shadow-sm"
                 }
               >
@@ -361,6 +364,6 @@ export function LandingPage() {
           </div>
         </div>
       </section>
-    </div>
+    </main>
   );
 }
