@@ -40,6 +40,7 @@ jobs:
         shell: bash
         env:
           STRIPE_SECRET_KEY: ${{ secrets.STRIPE_LIVE_SECRET_KEY }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_LIVE_WEBHOOK_SECRET }}
           KURA_API_KEY: ${{ secrets.KURA_API_KEY }}
         run: |
           set +vx
@@ -54,6 +55,15 @@ jobs:
                 exit 1
             fi
           done
+          if [ -n "${STRIPE_WEBHOOK_SECRET:-}" ]; then
+            if ! awk 'BEGIN {
+                value = ENVIRON["STRIPE_WEBHOOK_SECRET"]
+                if (index(value, "\r") || index(value, "\n")) exit 1
+            }' </dev/null; then
+                printf '%s\n' 'STRIPE_WEBHOOK_SECRET must be a single line' >&2
+                exit 1
+            fi
+          fi
           # A wrong, revoked or expired key would pass the backend health
           # check and fail every upload: try it with a read-only request. The
           # header goes through stdin, never argv.
@@ -150,6 +160,7 @@ jobs:
         uses: appleboy/ssh-action@v1
         env:
           STRIPE_SECRET_KEY: ${{ secrets.STRIPE_LIVE_SECRET_KEY }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_LIVE_WEBHOOK_SECRET }}
           KURA_API_KEY: ${{ secrets.KURA_API_KEY }}
         with:
           host: 62.210.92.144
@@ -157,7 +168,7 @@ jobs:
           key: ${{ secrets.PROD_SSH_KEY }}
           debug: false
           allenvs: false
-          envs: STRIPE_SECRET_KEY,KURA_API_KEY
+          envs: STRIPE_SECRET_KEY,STRIPE_WEBHOOK_SECRET,KURA_API_KEY
           # Disable remote startup tracing before the credential export itself.
           envs_format: |
             set +vx
@@ -171,9 +182,16 @@ jobs:
             # The helper reads the credentials from its environment, never
             # argv, and writes them in one step. The Kura key serves the kura
             # file store that the compose file selects.
-            sh scripts/update-backend-env.sh \
-              ZENAO_STRIPE_SECRET_KEY STRIPE_SECRET_KEY \
-              ZENAO_KURA_API_KEY KURA_API_KEY
+            if [ -n "${STRIPE_WEBHOOK_SECRET:-}" ]; then
+              sh scripts/update-backend-env.sh \
+                ZENAO_STRIPE_SECRET_KEY STRIPE_SECRET_KEY \
+                ZENAO_STRIPE_WEBHOOK_SECRET STRIPE_WEBHOOK_SECRET \
+                ZENAO_KURA_API_KEY KURA_API_KEY
+            else
+              sh scripts/update-backend-env.sh \
+                ZENAO_STRIPE_SECRET_KEY STRIPE_SECRET_KEY \
+                ZENAO_KURA_API_KEY KURA_API_KEY
+            fi
 
             grep -q '^ZENAO_PAID_EVENTS_ENABLED=' backend.env 2>/dev/null && \
               sed -i 's|^ZENAO_PAID_EVENTS_ENABLED=.*|ZENAO_PAID_EVENTS_ENABLED=true|' backend.env || \

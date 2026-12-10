@@ -119,3 +119,13 @@ If the database migration has already succeeded and upgrading the backend binary
 rather than rolling back to an older pre-migration binary (old binaries do not honor
 these guards). Keep onboarding disabled before any manual binary revert and do not
 drop the ledger as a rollback shortcut.
+
+## Phase 3 billing hardening (`ZENAO_PLATFORM_FEE_BPS`, webhooks, outbox)
+
+- **Configurable platform fee (`ZENAO_PLATFORM_FEE_BPS`)**: defaults to `0` (`--platform-fee-bps`), capped at `1000` (10%). When `> 0`, `zpstripe` sets `payment_intent_data.application_fee_amount` using overflow-safe half-up rounding and attaches `zenao_platform_fee_bps` Checkout metadata without mutating global `stripe.Key`.
+- **Signed webhooks (`ZENAO_STRIPE_WEBHOOK_SECRET`)**: `POST /webhooks/stripe` verifies signatures, validates connected account ownership (`event.Account`), confirms paid checkouts (`checkout.session.completed`, `checkout.session.async_payment_succeeded`), releases holds on `checkout.session.expired`, refreshes seller status via fenced verification on `account.updated`, and logs structured non-PII warnings on `charge.refunded` and `charge.dispute.created`.
+- **Durable ticket email outbox (`order_email_outbox`)**: confirmed orders atomically enqueue `purchase_confirmation` and `order_tickets` jobs inside `ConfirmAndIssueOrder`, dispatch immediately under a bounded lease, and retry transient mail failures with exponential backoff in `StartOrderEmailOutboxWorker`.
+- **Lot 3B dedicated Stripe account cutover checklist**:
+  1. Run the read-only SQL report above on Turso prod (`payment_accounts`, `stripe_onboarding_operations`, `duplicate_seller_mappings`). Enforcing `UNIQUE` on `payment_accounts(platform_type, platform_account_id)` stays deferred until `duplicate_seller_mappings = 0` is confirmed in prod.
+  2. Provision the dedicated `Samouraï Coop - Zenao` Stripe account with a restricted live key (`STRIPE_LIVE_SECRET_KEY`) and Connect webhook signing secret (`STRIPE_LIVE_WEBHOOK_SECRET`).
+  3. Validate end-to-end onboarding + checkout + webhook delivery in Stripe Sandbox before cutover, then revoke legacy unused full-access keys on Main per owner approval.

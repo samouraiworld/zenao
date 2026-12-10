@@ -439,6 +439,9 @@ table "payment_accounts" {
     on_update   = NO_ACTION
     on_delete   = NO_ACTION
   }
+  index "idx_payment_accounts_platform_account" {
+    columns = [column.platform_type, column.platform_account_id]
+  }
   index "idx_payment_accounts_community_id" {
     columns = [column.community_id]
   }
@@ -722,6 +725,61 @@ table "order_attendees" {
   }
   index "idx_order_attendees_order_id" {
     columns = [column.order_id]
+  }
+}
+table "order_email_outbox" {
+  schema = schema.main
+  column "order_id" {
+    null = false
+    type = text
+  }
+  column "email_kind" {
+    null = false
+    type = text
+  }
+  column "status" {
+    null    = false
+    type    = text
+    default = "pending"
+  }
+  column "attempts" {
+    null    = false
+    type    = integer
+    default = 0
+  }
+  column "next_attempt_at" {
+    null = false
+    type = integer
+  }
+  column "lease_until" {
+    null    = false
+    type    = integer
+    default = 0
+  }
+  column "last_error" {
+    null    = false
+    type    = text
+    default = ""
+  }
+  column "created_at" {
+    null = false
+    type = integer
+  }
+  column "sent_at" {
+    null = true
+    type = integer
+  }
+  primary_key {
+    columns = [column.order_id, column.email_kind]
+  }
+  foreign_key "fk_order_email_outbox_order" {
+    columns     = [column.order_id]
+    ref_columns = [table.orders.column.id]
+    on_update   = NO_ACTION
+    on_delete   = NO_ACTION
+  }
+  index "idx_order_email_outbox_status_next_attempt" {
+    columns = [column.status, column.next_attempt_at]
   }
 }
 table "posts" {

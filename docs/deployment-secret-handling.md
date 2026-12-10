@@ -48,6 +48,8 @@ They do not access SSH, a network, real credentials or the user's home. They
 prove these bounded shell/logging paths, not all possible logging by GitHub,
 third-party actions, remote startup policy or a compromised host.
 
+The helper reads `STRIPE_SECRET_KEY`, `KURA_API_KEY`, and when provisioned, `STRIPE_WEBHOOK_SECRET` (`STRIPE_LIVE_WEBHOOK_SECRET` in production, `STRIPE_TEST_WEBHOOK_SECRET` in staging) via the same named SSH-action environment transfer (`envs_format`, `debug: false`, `allenvs: false`) into `backend.env`. When `STRIPE_WEBHOOK_SECRET` is empty prior to webhook provisioning, deploy workflows skip updating `ZENAO_STRIPE_WEBHOOK_SECRET` rather than failing; when set, multiline values are rejected before maintenance mode.
+
 The SSH environment interface and quoting behavior are documented by
 [ssh-action](https://github.com/appleboy/ssh-action/blob/v1/action.yml) and
 [drone-ssh 1.8.2](https://github.com/appleboy/drone-ssh/blob/v1.8.2/plugin.go).

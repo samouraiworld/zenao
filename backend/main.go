@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -67,6 +68,7 @@ type config struct {
 	maintenance         bool
 	stripeWebhookSecret string
 	stripeSecretKey     string
+	platformFeeBps      int
 	paidEventsEnabled   bool
 	fileStore           string
 	ipfsAPIURL          string
@@ -92,6 +94,7 @@ func (conf *config) RegisterFlags(flset *flag.FlagSet) {
 	flset.BoolVar(&conf.maintenance, "maintenance", false, "Maintenance mode, disable all API calls except healthcheck")
 	flset.StringVar(&conf.stripeSecretKey, "stripe-secret-key", "", "Stripe secret key")
 	flset.StringVar(&conf.stripeWebhookSecret, "stripe-webhook-secret", "", "Stripe webhook signing secret")
+	flset.IntVar(&conf.platformFeeBps, "platform-fee-bps", 0, "Platform commission in basis points (0-1000)")
 	flset.BoolVar(&conf.paidEventsEnabled, "paid-events", false, "Enable paid events feature")
 	flset.StringVar(&conf.fileStore, "file-store", fileStoreKubo, "Where uploaded files are stored: kubo, kura or pinata")
 	flset.StringVar(&conf.ipfsAPIURL, "ipfs-api-url", defaultIPFSAPIURL, "kubo RPC API URL, never exposed publicly (file-store kubo)")
@@ -117,7 +120,7 @@ func newStartCmd() *commands.Command {
 	)
 }
 
-func injectStartEnv() {
+func injectStartEnv() error {
 	mappings := map[string]*string{
 		"ZENAO_APP_BASE_URL":             &conf.appBaseURL,
 		"ZENAO_RESEND_SECRET_KEY":        &conf.resendSecretKey,
@@ -151,6 +154,18 @@ func injectStartEnv() {
 	if val := os.Getenv("ZENAO_PAID_EVENTS_ENABLED"); val == "true" || val == "1" {
 		conf.paidEventsEnabled = true
 	}
+
+	if val := strings.TrimSpace(os.Getenv("ZENAO_PLATFORM_FEE_BPS")); val != "" {
+		parsed, err := strconv.Atoi(val)
+		if err != nil {
+			return fmt.Errorf("invalid ZENAO_PLATFORM_FEE_BPS %q: %w", val, err)
+		}
+		conf.platformFeeBps = parsed
+	}
+	if conf.platformFeeBps < 0 || conf.platformFeeBps > zpstripe.MaxPlatformFeeBps {
+		return fmt.Errorf("platform fee bps must be between 0 and %d, got %d", zpstripe.MaxPlatformFeeBps, conf.platformFeeBps)
+	}
+	return nil
 }
 
 func execStart(ctx context.Context) (retErr error) {
@@ -159,7 +174,9 @@ func execStart(ctx context.Context) (retErr error) {
 		return err
 	}
 
-	injectStartEnv()
+	if err := injectStartEnv(); err != nil {
+		return err
+	}
 
 	otelShutdown, err := setupOTelSDK(ctx)
 	if err != nil {
@@ -213,7 +230,7 @@ func execStart(ctx context.Context) (retErr error) {
 	}
 
 	if conf.stripeSecretKey != "" {
-		stripePaymentProvider := zpstripe.NewStripe(conf.stripeSecretKey)
+		stripePaymentProvider := zpstripe.NewStripeWithFee(conf.stripeSecretKey, conf.platformFeeBps)
 		zenao.PaymentProviders[stripePaymentProvider.PlatformType()] = stripePaymentProvider
 	}
 
@@ -267,6 +284,12 @@ func execStart(ctx context.Context) (retErr error) {
 		withHTTPRateLimit(uploadIPRateLimiter, trustedProxies, clientIPHeader),
 		auth.WithAuth(),
 	))
+
+	if !conf.maintenance && mailClient != nil {
+		outboxCtx, cancelOutbox := context.WithCancel(ctx)
+		defer cancelOutbox()
+		go zenao.StartOrderEmailOutboxWorker(outboxCtx)
+	}
 
 	logger.Info("Starting server", zap.String("addr", conf.bindAddr))
 

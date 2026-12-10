@@ -430,6 +430,12 @@ type DB interface {
 	UpdateOrderConfirmationOnce(orderID string, status OrderStatus, paymentIntentID string, confirmedAt int64) (bool, error)
 	ClaimOrderTicketIssue(orderID string) (bool, error)
 	UpdateOrderTicketIssue(orderID string, status TicketIssueStatus, errMsg string) error
+	ExpirePendingOrderAndReleaseHolds(orderID string, expectedSessionID string) (bool, error)
+	EnqueueOrderEmail(orderID string, kind OrderEmailKind, nowUnix int64) error
+	ClaimDueOrderEmails(nowUnix int64, leaseDuration time.Duration, limit int) ([]*OrderEmailOutboxItem, error)
+	ClaimOrderEmailByKey(orderID string, kind OrderEmailKind, nowUnix int64, leaseDuration time.Duration) (*OrderEmailOutboxItem, error)
+	MarkOrderEmailSent(orderID string, kind OrderEmailKind, expectedLeaseUntil int64, sentAt int64) error
+	MarkOrderEmailRetryOrFail(orderID string, kind OrderEmailKind, expectedLeaseUntil int64, attempts int, nextAttemptAt int64, maxAttempts int, errMsg string) error
 	CreateTicketHold(hold *TicketHold) (*TicketHold, error)
 	DeleteTicketHoldsByOrderID(orderID string) error
 	DeleteExpiredTicketHolds(eventID string, nowUnix int64) error
@@ -473,6 +479,7 @@ type DB interface {
 	RemoveUserFromAllCommunities(userID string) error
 
 	GetPaymentAccountByCommunityPlatform(communityID string, platformType string) (*PaymentAccount, error)
+	GetPaymentAccountByPlatformAccountID(platformType string, platformAccountID string) (*PaymentAccount, error)
 	UpsertPaymentAccount(account *PaymentAccount) (*PaymentAccount, error)
 	ClaimStripeOnboarding(scope StripeOnboardingScope, verifiedExistingID string, now time.Time) (*StripeOnboardingOperation, error)
 	CompleteStripeOnboardingAccount(claim *StripeOnboardingOperation, accountID string, now time.Time) error

@@ -27,6 +27,33 @@ func (g *gormZenaoDB) GetPaymentAccountByCommunityPlatform(communityID string, p
 	return dbPaymentAccountToZeniPaymentAccount(&account), nil
 }
 
+// GetPaymentAccountByPlatformAccountID implements zeni.DB.
+// It fails closed with zeni.ErrOnboardingReconciliation if more than one row
+// (including soft-deleted legacy rows) shares the same seller account ID.
+func (g *gormZenaoDB) GetPaymentAccountByPlatformAccountID(platformType string, platformAccountID string) (*zeni.PaymentAccount, error) {
+	platformType = strings.TrimSpace(platformType)
+	platformAccountID = strings.TrimSpace(platformAccountID)
+	if platformType == "" || platformAccountID == "" {
+		return nil, gorm.ErrRecordNotFound
+	}
+
+	var dupCount int64
+	if err := g.db.Unscoped().Model(&PaymentAccount{}).
+		Where("platform_type = ? AND platform_account_id = ?", platformType, platformAccountID).
+		Count(&dupCount).Error; err != nil {
+		return nil, err
+	}
+	if dupCount > 1 {
+		return nil, zeni.ErrOnboardingReconciliation
+	}
+
+	var account PaymentAccount
+	if err := g.db.Where("platform_type = ? AND platform_account_id = ?", platformType, platformAccountID).First(&account).Error; err != nil {
+		return nil, err
+	}
+	return dbPaymentAccountToZeniPaymentAccount(&account), nil
+}
+
 // UpsertPaymentAccount implements zeni.DB.
 func (g *gormZenaoDB) UpsertPaymentAccount(account *zeni.PaymentAccount) (*zeni.PaymentAccount, error) {
 	if account == nil {

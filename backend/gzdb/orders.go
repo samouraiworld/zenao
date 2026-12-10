@@ -435,6 +435,36 @@ func (g *gormZenaoDB) UpdateOrderSetStatus(orderID string, status zeni.OrderStat
 	return nil
 }
 
+// ExpirePendingOrderAndReleaseHolds atomically transitions a still-pending order
+// matching expectedSessionID to failed and removes its ticket holds.
+func (g *gormZenaoDB) ExpirePendingOrderAndReleaseHolds(orderID string, expectedSessionID string) (bool, error) {
+	g, span := g.trace("gzdb.ExpirePendingOrderAndReleaseHolds")
+	defer span.End()
+
+	if strings.TrimSpace(orderID) == "" || strings.TrimSpace(expectedSessionID) == "" {
+		return false, nil
+	}
+
+	var expired bool
+	err := g.db.Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&Order{}).
+			Where("id = ? AND status = ? AND payment_session_id = ?", orderID, zeni.OrderStatusPending, expectedSessionID).
+			Update("status", zeni.OrderStatusFailed)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return nil
+		}
+		if err := tx.Where("order_id = ?", orderID).Delete(&TicketHold{}).Error; err != nil {
+			return err
+		}
+		expired = true
+		return nil
+	})
+	return expired, err
+}
+
 // CreateTicketHold implements zeni.DB.
 func (g *gormZenaoDB) CreateTicketHold(hold *zeni.TicketHold) (*zeni.TicketHold, error) {
 	if hold == nil {
