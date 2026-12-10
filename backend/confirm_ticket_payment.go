@@ -111,7 +111,16 @@ func (s *ZenaoServer) confirmAndIssueOrder(ctx context.Context, orderID, request
 			return err
 		}
 		issued = true
-		return tx.UpdateOrderTicketIssue(order.ID, zeni.TicketIssueStatusIssued, "")
+		if err := tx.UpdateOrderTicketIssue(order.ID, zeni.TicketIssueStatusIssued, ""); err != nil {
+			return err
+		}
+		nowUnix := time.Now().Unix()
+		if confirmed {
+			if err := tx.EnqueueOrderEmail(order.ID, zeni.OrderEmailKindPurchaseConfirmation, nowUnix); err != nil {
+				return err
+			}
+		}
+		return tx.EnqueueOrderEmail(order.ID, zeni.OrderEmailKindOrderTickets, nowUnix)
 	})
 	if err != nil {
 		if issueErr != nil && verifiedPaid {
@@ -128,20 +137,8 @@ func (s *ZenaoServer) confirmAndIssueOrder(ctx context.Context, orderID, request
 		}
 		return nil, err
 	}
-	if confirmed {
-		purchaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-		if err := s.sendPurchaseConfirmationEmail(purchaseCtx, order); err != nil {
-			s.Logger.Error("send-purchase-confirmation-email", zap.Error(err), zap.String("order-id", order.ID))
-		}
-		cancel()
-	}
-	if issued && s.MailClient != nil {
-		emailCtx := context.WithoutCancel(ctx)
-		go func() {
-			if err := s.sendOrderTicketsEmail(emailCtx, order); err != nil {
-				s.Logger.Error("send-order-tickets-email", zap.Error(err), zap.String("order-id", order.ID))
-			}
-		}()
+	if confirmed || issued {
+		s.dispatchOrderEmailsNow(ctx, order)
 	}
 	response.Status = string(zeni.OrderStatusSuccess)
 	return response, nil

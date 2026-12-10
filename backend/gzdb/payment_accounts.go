@@ -12,8 +12,8 @@ type PaymentAccount struct {
 	gorm.Model
 	CommunityID            uint      `gorm:"not null;index:idx_payment_accounts_community_platform,unique;index:idx_payment_accounts_community_id"`
 	Community              Community `gorm:"foreignKey:CommunityID"`
-	PlatformType           string    `gorm:"not null;index:idx_payment_accounts_community_platform,unique"`
-	PlatformAccountID      string    `gorm:"not null"`
+	PlatformType           string    `gorm:"not null;index:idx_payment_accounts_community_platform,unique;index:idx_payment_accounts_platform_account"`
+	PlatformAccountID      string    `gorm:"not null;index:idx_payment_accounts_platform_account"`
 	OnboardingState        string    `gorm:"not null"`
 	StartedAt              time.Time `gorm:"not null"`
 	VerificationState      string    `gorm:"not null;default:pending"`

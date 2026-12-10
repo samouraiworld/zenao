@@ -170,10 +170,36 @@ func (s *ZenaoServer) GetCommunityPayoutStatus(
 		return connect.NewResponse(response), nil
 	}
 
-	if s.StripeSecretKey == "" {
+	if s.StripeSecretKey == "" && s.StripeOnboardingGateway == nil {
 		response.RefreshError = "stripe is not configured"
 		response.IsStale = true
 		return connect.NewResponse(response), nil
+	}
+
+	current, applied, staleReason, err := s.refreshPaymentAccountFromStripe(ctx, accountData)
+	if staleReason != "" {
+		response.RefreshError = staleReason
+		response.IsStale = true
+		return connect.NewResponse(response), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	response = payoutStatusResponse(current)
+	if !applied {
+		response.IsStale = true
+		response.RefreshError = "Newer verification won; current state reloaded"
+	}
+	return connect.NewResponse(response), nil
+}
+
+// refreshPaymentAccountFromStripe performs fenced retrieval and provenance
+// verification of an existing connected account via the configured Stripe key.
+// When staleReason is non-empty, GetCommunityPayoutStatus serves cached data as
+// stale, while webhook callers inspect err to decide retry vs fail-closed.
+func (s *ZenaoServer) refreshPaymentAccountFromStripe(ctx context.Context, accountData *zeni.PaymentAccount) (*zeni.PaymentAccount, bool, string, error) {
+	if s.StripeSecretKey == "" && s.StripeOnboardingGateway == nil {
+		return nil, false, "stripe is not configured", errors.New("stripe is not configured")
 	}
 
 	gateway := s.onboardingGateway()
@@ -181,21 +207,25 @@ func (s *ZenaoServer) GetCommunityPayoutStatus(
 	defer cancel()
 	identity, err := gateway.Identity(requestCtx)
 	if err != nil {
-		response.RefreshError = "Stripe platform identity unavailable"
-		response.IsStale = true
-		return connect.NewResponse(response), nil
+		return nil, false, "Stripe platform identity unavailable", err
 	}
-	scope := zeni.StripeOnboardingScope{CommunityID: accountData.CommunityID, PlatformAccountID: identity.AccountID, LiveMode: identity.LiveMode}
+	scope := zeni.StripeOnboardingScope{
+		CommunityID:       accountData.CommunityID,
+		PlatformAccountID: identity.AccountID,
+		LiveMode:          identity.LiveMode,
+	}
 	generation, err := s.DB.WithContext(ctx).BeginPaymentAccountVerification(accountData, scope, s.onboardingNow())
 	if err != nil {
-		return nil, err
+		return nil, false, "", err
 	}
 	stripeAcct, err := gateway.Get(requestCtx, accountData.PlatformAccountID)
-	if err != nil || stripeAcct == nil || stripeAcct.ID != accountData.PlatformAccountID || stripeAcct.ID == identity.AccountID {
-		response.RefreshError = "Stripe account verification unavailable"
-		response.IsStale = true
-		return connect.NewResponse(response), nil
+	if err != nil {
+		return nil, false, "Stripe account verification unavailable", err
 	}
+	if stripeAcct == nil || stripeAcct.ID != accountData.PlatformAccountID || stripeAcct.ID == identity.AccountID {
+		return nil, false, "Stripe account verification unavailable", zeni.ErrOnboardingReconciliation
+	}
+
 	updated := *accountData
 	updated.VerificationState = deriveStripeAccountVerificationState(stripeAcct)
 	if stripeAcct.DetailsSubmitted {
@@ -213,18 +243,13 @@ func (s *ZenaoServer) GetCommunityPayoutStatus(
 	updated.Country = profile.country
 	applied, err := s.DB.WithContext(ctx).CompletePaymentAccountVerification(&updated, generation, s.onboardingNow())
 	if err != nil {
-		return nil, err
+		return nil, false, "", err
 	}
 	current, err := s.DB.WithContext(ctx).GetPaymentAccountByCommunityPlatform(accountData.CommunityID, accountData.PlatformType)
 	if err != nil {
-		return nil, err
+		return nil, false, "", err
 	}
-	response = payoutStatusResponse(current)
-	if !applied {
-		response.IsStale = true
-		response.RefreshError = "Newer verification won; current state reloaded"
-	}
-	return connect.NewResponse(response), nil
+	return current, applied, "", nil
 }
 
 func payoutStatusResponse(p *zeni.PaymentAccount) *zenaov1.GetCommunityPayoutStatusResponse {

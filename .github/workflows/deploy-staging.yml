@@ -132,13 +132,14 @@ jobs:
         uses: appleboy/ssh-action@v1
         env:
           STRIPE_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_TEST_WEBHOOK_SECRET }}
         with:
           host: 51.159.98.163
           username: root
           key: ${{ secrets.STAGING_SSH_KEY }}
           debug: false
           allenvs: false
-          envs: STRIPE_SECRET_KEY
+          envs: STRIPE_SECRET_KEY,STRIPE_WEBHOOK_SECRET
           envs_format: |
             set +vx
             export {NAME}={VALUE}
@@ -148,7 +149,13 @@ jobs:
             set -e
             cd zenao
 
-            sh scripts/update-stripe-env.sh
+            if [ -n "${STRIPE_WEBHOOK_SECRET:-}" ]; then
+              sh scripts/update-backend-env.sh \
+                ZENAO_STRIPE_SECRET_KEY STRIPE_SECRET_KEY \
+                ZENAO_STRIPE_WEBHOOK_SECRET STRIPE_WEBHOOK_SECRET
+            else
+              sh scripts/update-stripe-env.sh
+            fi
 
             grep -q '^ZENAO_PAID_EVENTS_ENABLED=' backend.env 2>/dev/null && \
               sed -i 's|^ZENAO_PAID_EVENTS_ENABLED=.*|ZENAO_PAID_EVENTS_ENABLED=true|' backend.env || \

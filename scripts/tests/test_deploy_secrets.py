@@ -20,6 +20,7 @@ HELPERS = ["scripts/update-stripe-env.sh", "scripts/update-backend-env.sh"]
 WORKFLOWS = ROOT / ".github/workflows"
 SECRET_MARKER = "sk_test_fixture_"
 SECRET = f"{SECRET_MARKER}'\"|&$(touch injected)-not-a-real-key"
+WEBHOOK_SECRET = f"{SECRET_MARKER}whsec_'\"|&$(touch injected)-not-a-real-secret"
 KURA_SECRET = f"{SECRET_MARKER}kura-`touch injected`$HOME-not-a-real-key"
 
 
@@ -73,6 +74,7 @@ class DeploymentSecretsTest(unittest.TestCase):
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"])
         self.env["FIXTURE_COMMAND_LOG"] = str(self.log)
         self.env["STRIPE_SECRET_KEY"] = SECRET
+        self.env["STRIPE_WEBHOOK_SECRET"] = WEBHOOK_SECRET
         self.env["KURA_API_KEY"] = KURA_SECRET
         for command in ["git", "docker"]:
             self.stub(command, 'printf "%s\\n" "$0 $*" >> "$FIXTURE_COMMAND_LOG"\n')
@@ -94,6 +96,7 @@ class DeploymentSecretsTest(unittest.TestCase):
             timeout=10,
         )
         self.assertNotIn(SECRET, result.stdout + result.stderr)
+        self.assertNotIn(WEBHOOK_SECRET, result.stdout + result.stderr)
         self.assertNotIn(KURA_SECRET, result.stdout + result.stderr)
         self.assertNotIn(SECRET_MARKER, result.stdout + result.stderr)
         self.assertFalse((self.root / "injected").exists())
@@ -101,14 +104,42 @@ class DeploymentSecretsTest(unittest.TestCase):
         return result
 
     def test_actual_remote_upgrades_keep_value_data_and_deploy_order(self):
-        prod_env = f"UNRELATED=retained\nZENAO_STRIPE_SECRET_KEY={SECRET}\nZENAO_KURA_API_KEY={KURA_SECRET}\nZENAO_PAID_EVENTS_ENABLED=true\n"
-        staging_env = f"UNRELATED=retained\nZENAO_STRIPE_SECRET_KEY={SECRET}\nZENAO_PAID_EVENTS_ENABLED=true\nZENAO_IPFS_GATEWAY_URL=https://ipfs.staging.zenao.io\n"
-        for file, name, compose, expected_env, starts_ipfs in [
-            # Production stores files on Kura: the deploy no longer starts kubo.
-            ("deploy-prod.yml", "Upgrade backend", "prod.backend.docker-compose.yml", prod_env, False),
-            ("deploy-staging.yml", "Upgrade services", "staging.docker-compose.yml", staging_env, True),
-        ]:
-            with self.subTest(file=file):
+        cases = [
+            (
+                "deploy-prod.yml",
+                "Upgrade backend",
+                "prod.backend.docker-compose.yml",
+                False,
+                WEBHOOK_SECRET,
+                f"UNRELATED=retained\nZENAO_STRIPE_SECRET_KEY={SECRET}\nZENAO_STRIPE_WEBHOOK_SECRET={WEBHOOK_SECRET}\nZENAO_KURA_API_KEY={KURA_SECRET}\nZENAO_PAID_EVENTS_ENABLED=true\n",
+            ),
+            (
+                "deploy-prod.yml",
+                "Upgrade backend",
+                "prod.backend.docker-compose.yml",
+                False,
+                "",
+                f"UNRELATED=retained\nZENAO_STRIPE_SECRET_KEY={SECRET}\nZENAO_KURA_API_KEY={KURA_SECRET}\nZENAO_PAID_EVENTS_ENABLED=true\n",
+            ),
+            (
+                "deploy-staging.yml",
+                "Upgrade services",
+                "staging.docker-compose.yml",
+                True,
+                WEBHOOK_SECRET,
+                f"UNRELATED=retained\nZENAO_STRIPE_SECRET_KEY={SECRET}\nZENAO_STRIPE_WEBHOOK_SECRET={WEBHOOK_SECRET}\nZENAO_PAID_EVENTS_ENABLED=true\nZENAO_IPFS_GATEWAY_URL=https://ipfs.staging.zenao.io\n",
+            ),
+            (
+                "deploy-staging.yml",
+                "Upgrade services",
+                "staging.docker-compose.yml",
+                True,
+                "",
+                f"UNRELATED=retained\nZENAO_STRIPE_SECRET_KEY={SECRET}\nZENAO_PAID_EVENTS_ENABLED=true\nZENAO_IPFS_GATEWAY_URL=https://ipfs.staging.zenao.io\n",
+            ),
+        ]
+        for file, name, compose, starts_ipfs, webhook_value, expected_env in cases:
+            with self.subTest(file=file, has_webhook=bool(webhook_value)):
                 target = self.repo / "backend.env"
                 target.write_text("UNRELATED=retained\nZENAO_STRIPE_SECRET_KEY=old\n")
                 target.chmod(0o640)
@@ -117,7 +148,13 @@ class DeploymentSecretsTest(unittest.TestCase):
                 self.assertIn("          debug: false\n", block)
                 self.assertIn("          allenvs: false\n", block)
                 script = transferred_script(
-                    block, literal(block, "script", 10), {"STRIPE_SECRET_KEY": SECRET, "KURA_API_KEY": KURA_SECRET}
+                    block,
+                    literal(block, "script", 10),
+                    {
+                        "STRIPE_SECRET_KEY": SECRET,
+                        "STRIPE_WEBHOOK_SECRET": webhook_value,
+                        "KURA_API_KEY": KURA_SECRET,
+                    },
                 )
                 result = self.execute(script)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -125,6 +162,7 @@ class DeploymentSecretsTest(unittest.TestCase):
                 self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o640)
                 commands = self.log.read_text()
                 self.assertNotIn(SECRET, commands)
+                self.assertNotIn(WEBHOOK_SECRET, commands)
                 self.assertNotIn(KURA_SECRET, commands)
                 expected = [
                     f"docker compose -f {compose} up -d --wait otel-collector jaeger",
@@ -170,6 +208,11 @@ class DeploymentSecretsTest(unittest.TestCase):
                 with self.subTest(name=name, value_kind=repr(value)):
                     result = self.execute(script, env=dict(self.env, **{name: value}))
                     self.assertNotEqual(result.returncode, 0)
+        for value in ["line1\nline2", "line1\rline2"]:
+            with self.subTest(name="STRIPE_WEBHOOK_SECRET", value_kind=repr(value)):
+                result = self.execute(script, env=dict(self.env, STRIPE_WEBHOOK_SECRET=value))
+                self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.execute(script, env=dict(self.env, STRIPE_WEBHOOK_SECRET="")).returncode, 0)
 
     def test_helper_refuses_bad_names_and_keeps_original(self):
         target = self.repo / "backend.env"
@@ -192,11 +235,14 @@ class DeploymentSecretsTest(unittest.TestCase):
             (name, value)
             for name in ["STRIPE_SECRET_KEY", "KURA_API_KEY"]
             for value in ["", "line1\nline2", "line1\rline2"]
+        ] + [
+            ("STRIPE_WEBHOOK_SECRET", "line1\nline2"),
+            ("STRIPE_WEBHOOK_SECRET", "line1\rline2"),
         ]:
             with self.subTest(name=name, value_kind=repr(value)):
                 target.write_text(original)
                 self.log.write_text("")
-                values = {"STRIPE_SECRET_KEY": SECRET, "KURA_API_KEY": KURA_SECRET, name: value}
+                values = {"STRIPE_SECRET_KEY": SECRET, "STRIPE_WEBHOOK_SECRET": WEBHOOK_SECRET, "KURA_API_KEY": KURA_SECRET, name: value}
                 script = transferred_script(block, literal(block, "script", 10), values)
                 result = self.execute(script)
                 self.assertNotEqual(result.returncode, 0)
@@ -208,7 +254,7 @@ class DeploymentSecretsTest(unittest.TestCase):
         self.stub("awk", f'if [ "$#" -eq 1 ]; then exec {shlex.quote(real_awk)} "$@"; fi\nexit 7\n')
         target.write_text(original)
         result = self.execute(
-            transferred_script(block, literal(block, "script", 10), {"STRIPE_SECRET_KEY": SECRET, "KURA_API_KEY": KURA_SECRET})
+            transferred_script(block, literal(block, "script", 10), {"STRIPE_SECRET_KEY": SECRET, "STRIPE_WEBHOOK_SECRET": WEBHOOK_SECRET, "KURA_API_KEY": KURA_SECRET})
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(target.read_text(), original)
