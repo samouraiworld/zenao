@@ -384,6 +384,7 @@ export const EventForm: React.FC<EventFormProps> = ({
                     form.setValue(
                       "endDate",
                       BigInt(getUnixTime(date) + minutesToSeconds(15)),
+                      { shouldValidate: true },
                     );
                   }
                 }}

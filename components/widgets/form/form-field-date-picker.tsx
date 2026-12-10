@@ -146,8 +146,8 @@ export function FormFieldDatePicker<T extends FieldValues>(
         return (
           <div className="flex flex-col w-full gap-2">
             {props.label && <FormLabel>{props.label}</FormLabel>}
-            <div className="flex w-full gap-4">
-              <FormItem className="flex w-full">
+            <div className="flex w-full flex-col gap-2 sm:flex-row sm:gap-4">
+              <FormItem className="flex w-full min-w-0">
                 <Popover open={isOpen} onOpenChange={setIsOpen}>
                   <PopoverTrigger asChild>
                     <FormControl>
@@ -156,7 +156,7 @@ export function FormFieldDatePicker<T extends FieldValues>(
                         aria-label={tA11y("pick-date")}
                         disabled={props.disabled}
                         className={cn(
-                          "w-full",
+                          "w-full min-w-0 justify-between",
                           !field.value && "text-muted-foreground",
                         )}
                       >
@@ -169,9 +169,11 @@ export function FormFieldDatePicker<T extends FieldValues>(
                             format(formattedValue, "MM/dd/yyyy")
                           )
                         ) : (
-                          <Text variant="secondary">{props.placeholder}</Text>
+                          <Text variant="secondary" className="truncate">
+                            {props.placeholder}
+                          </Text>
                         )}
-                        <CalendarIcon className="ml-auto h-4 w-4 opacity-50" />
+                        <CalendarIcon className="ml-auto h-4 w-4 shrink-0 opacity-50" />
                       </Button>
                     </FormControl>
                   </PopoverTrigger>
@@ -212,7 +214,7 @@ export function FormFieldDatePicker<T extends FieldValues>(
                 </Popover>
               </FormItem>
 
-              <FormItem className="flex flex-col">
+              <FormItem className="flex flex-col sm:shrink-0">
                 <FormControl>
                   <Select
                     disabled={props.disabled || !field.value}
@@ -230,7 +232,7 @@ export function FormFieldDatePicker<T extends FieldValues>(
                       }
                     }}
                   >
-                    <SelectTrigger className="font-normal focus:ring-0 w-[120px] focus:ring-offset-0">
+                    <SelectTrigger className="w-full font-normal focus:ring-0 sm:w-[120px] focus:ring-offset-0">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
