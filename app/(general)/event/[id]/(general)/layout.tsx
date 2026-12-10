@@ -14,6 +14,26 @@ type Props = {
   children?: React.ReactNode;
 };
 
+function formatMetadataDescription(raw?: string): string | undefined {
+  if (!raw?.trim()) {
+    return undefined;
+  }
+
+  const plain = raw
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/(^|\n)\s{0,3}(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+\.\s+)/g, "$1")
+    .replace(/[`*_~]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!plain) {
+    return undefined;
+  }
+
+  return [...plain].slice(0, 160).join("");
+}
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { id } = await params;
 
@@ -26,9 +46,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   try {
     const queryClient = getQueryClient();
     event = await queryClient.fetchQuery(eventOptions(id));
-    const description = event.description?.trim()
-      ? event.description.trim().slice(0, 160)
-      : undefined;
+    const description = formatMetadataDescription(event.description);
     const imageUrl = web2URL(event.imageUri);
     return {
       title: event.title,

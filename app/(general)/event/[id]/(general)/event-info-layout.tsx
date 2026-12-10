@@ -130,7 +130,7 @@ export function EventInfoLayout({
 
           <div className="flex flex-col gap-4 rounded-2xl border border-border/70 bg-card/85 p-5 shadow-sm backdrop-blur-sm">
             <div className="flex flex-row items-center gap-4">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-main/15 text-main">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EC7E17]/15 text-amber-700 dark:text-amber-400">
                 <Calendar width={iconSize} height={iconSize} />
               </div>
               <div className="flex flex-col">
@@ -161,7 +161,7 @@ export function EventInfoLayout({
             </div>
 
             <div className="flex flex-row items-center gap-4">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-main/15 text-main">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EC7E17]/15 text-amber-700 dark:text-amber-400">
                 <Banknote width={iconSize} height={iconSize} />
               </div>
               <Heading level={3} size="lg">
@@ -178,13 +178,9 @@ export function EventInfoLayout({
           </div>
 
           {/* Participate Card */}
-          <div id="event-registration-card">
-            <Suspense
-              fallback={<Skeleton className="h-28 w-full rounded-2xl" />}
-            >
-              <EventParticipationInfo eventId={eventId} eventData={data} />
-            </Suspense>
-          </div>
+          <Suspense fallback={<Skeleton className="h-28 w-full rounded-2xl" />}>
+            <EventParticipationInfo eventId={eventId} eventData={data} />
+          </Suspense>
         </div>
 
         {/* Host, Community & Participants */}

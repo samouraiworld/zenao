@@ -203,7 +203,8 @@
       "back-to-event": "Back to event"
     },
     "share-link": "Share",
-    "link-copied": "Link copied!"
+    "link-copied": "Link copied!",
+    "copy-failed": "Failed to copy link"
   },
   "profile-info": {
     "profile-header": {
