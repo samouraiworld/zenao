@@ -32,6 +32,7 @@ import { GoTopButton } from "@/components/widgets/buttons/go-top-button";
 import EventLocationSection from "@/components/features/event/event-location-section";
 import { ParticipantsSection } from "@/components/features/event/event-participants-section";
 import { EventSection } from "@/components/features/event/event-section";
+import { EventShareButton } from "@/components/features/event/event-share-button";
 import { SafeEventInfo } from "@/types/schemas";
 import { usePriceLabel } from "@/components/widgets/price-label";
 import { useEventPassword } from "@/components/providers/event-password-provider";
@@ -97,101 +98,120 @@ export function EventInfoLayout({
   };
 
   return (
-    <div className="flex flex-col w-full sm:h-full gap-8">
+    <div className="flex w-full flex-col gap-8">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
       />
 
-      <div className="flex flex-col w-full sm:flex-row sm:h-full gap-10">
-        <div className="flex flex-col w-full sm:w-3/6">
-          <EventImage
-            src={data.imageUri}
-            sizes="(max-width: 768px) 100vw,
-              (max-width: 1200px) 50vw,
-              33vw"
-            fill
-            alt={tImages("event")}
-            priority
-            fetchPriority="high"
-          />
+      <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12 lg:gap-10">
+        {/* Cover */}
+        <div className="lg:col-span-5 lg:col-start-1 lg:row-start-1">
+          <div className="overflow-hidden rounded-2xl border border-border/70 bg-card shadow-lg">
+            <EventImage
+              src={data.imageUri}
+              sizes="(max-width: 1024px) 100vw, 42vw"
+              fill
+              alt={tImages("event")}
+              priority
+              fetchPriority="high"
+            />
+          </div>
         </div>
-        {/* Right Section */}
-        <div className="flex flex-col gap-4 w-full sm:w-3/6">
-          <Heading level={1} size="4xl" className="mb-7">
-            {data.title}
-          </Heading>
-          <div className="flex flex-row gap-4 items-center">
-            <Calendar width={iconSize} height={iconSize} />
-            <div className="flex flex-col">
-              <Heading level={2} size="xl" suppressHydrationWarning>
-                {formatTZ(fromUnixTime(Number(data.startDate)), "PPP", {
-                  timeZone: timezone,
-                })}
-              </Heading>
-              <div
-                className="flex flex-row text-sm gap-1"
-                suppressHydrationWarning
-              >
-                <Text variant="secondary" size="sm">
-                  {formatTZ(fromUnixTime(Number(data.startDate)), "p", {
+
+        {/* Main details & registration */}
+        <div className="flex flex-col gap-6 lg:col-span-7 lg:col-start-6 lg:row-span-2 lg:row-start-1">
+          <div className="flex items-start justify-between gap-4">
+            <Heading level={1} size="4xl" className="tracking-tight">
+              {data.title}
+            </Heading>
+            <EventShareButton />
+          </div>
+
+          <div className="flex flex-col gap-4 rounded-2xl border border-border/70 bg-card/85 p-5 shadow-sm backdrop-blur-sm">
+            <div className="flex flex-row items-center gap-4">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-main/15 text-main">
+                <Calendar width={iconSize} height={iconSize} />
+              </div>
+              <div className="flex flex-col">
+                <Heading level={2} size="xl" suppressHydrationWarning>
+                  {formatTZ(fromUnixTime(Number(data.startDate)), "PPP", {
                     timeZone: timezone,
                   })}
-                </Text>
-                <Text variant="secondary" size="sm">
-                  -
-                </Text>
-                <Text variant="secondary" size="sm" suppressHydrationWarning>
-                  {formatTZ(fromUnixTime(Number(data.endDate)), "PPp O", {
-                    timeZone: timezone,
-                  })}
-                </Text>
+                </Heading>
+                <div
+                  className="flex flex-row flex-wrap gap-1 text-sm"
+                  suppressHydrationWarning
+                >
+                  <Text variant="secondary" size="sm">
+                    {formatTZ(fromUnixTime(Number(data.startDate)), "p", {
+                      timeZone: timezone,
+                    })}
+                  </Text>
+                  <Text variant="secondary" size="sm">
+                    -
+                  </Text>
+                  <Text variant="secondary" size="sm" suppressHydrationWarning>
+                    {formatTZ(fromUnixTime(Number(data.endDate)), "PPp O", {
+                      timeZone: timezone,
+                    })}
+                  </Text>
+                </div>
               </div>
             </div>
+
+            <div className="flex flex-row items-center gap-4">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-main/15 text-main">
+                <Banknote width={iconSize} height={iconSize} />
+              </div>
+              <Heading level={3} size="lg">
+                {priceLabel}
+              </Heading>
+            </div>
+
+            {/* Location */}
+            {hasLocation && (
+              <div className="border-t border-border/60 pt-3">
+                <EventLocationSection location={location} />
+              </div>
+            )}
           </div>
-          <div className="flex flex-row gap-4 items-center">
-            <Banknote width={iconSize} height={iconSize} />
-            <Heading level={3} size="lg">
-              {priceLabel}
-            </Heading>
-          </div>
 
-          {/* Location */}
-          {hasLocation && <EventLocationSection location={location} />}
-
-          {/* Community */}
-          {communityId && <EventCommunitySection communityId={communityId} />}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-6 gap-10">
-        {/* Host section */}
-        <div className="col-span-6 sm:col-span-3">
-          <EventSection title={t("hosted-by")}>
-            <UserAvatarWithName linkToProfile userId={data.organizers[0]} />
-          </EventSection>
-        </div>
-
-        {/* Participants preview and dialog section */}
-        <div className="col-span-6 sm:col-span-3">
-          <EventSection
-            title={
-              data.participants === 0
-                ? t("nobody-going-yet")
-                : t("going", { count: data.participants })
-            }
-          >
-            <Suspense>
-              <ParticipantsSection id={eventId} />
+          {/* Participate Card */}
+          <div id="event-registration-card">
+            <Suspense
+              fallback={<Skeleton className="h-28 w-full rounded-2xl" />}
+            >
+              <EventParticipationInfo eventId={eventId} eventData={data} />
             </Suspense>
-          </EventSection>
+          </div>
+        </div>
+
+        {/* Host, Community & Participants */}
+        <div className="flex flex-col gap-6 lg:col-span-5 lg:col-start-1 lg:row-start-2">
+          {communityId && <EventCommunitySection communityId={communityId} />}
+
+          <div className="flex flex-col gap-5 rounded-2xl border border-border/70 bg-card/85 p-5 shadow-sm backdrop-blur-sm">
+            <EventSection title={t("hosted-by")}>
+              <UserAvatarWithName linkToProfile userId={data.organizers[0]} />
+            </EventSection>
+
+            <div className="border-t border-border/60 pt-4">
+              <EventSection
+                title={
+                  data.participants === 0
+                    ? t("nobody-going-yet")
+                    : t("going", { count: data.participants })
+                }
+              >
+                <Suspense>
+                  <ParticipantsSection id={eventId} />
+                </Suspense>
+              </EventSection>
+            </div>
+          </div>
         </div>
       </div>
-
-      {/* Participate Card */}
-      <Suspense fallback={<Skeleton className="h-28 w-full rounded-md" />}>
-        <EventParticipationInfo eventId={eventId} eventData={data} />
-      </Suspense>
 
       <GoTopButton />
     </div>

@@ -201,7 +201,9 @@
       "title": "Payment confirmation",
       "description": "We are finalizing your purchase and will keep this page updated.",
       "back-to-event": "Back to event"
-    }
+    },
+    "share-link": "Share",
+    "link-copied": "Link copied!"
   },
   "profile-info": {
     "profile-header": {

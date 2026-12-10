@@ -26,10 +26,24 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   try {
     const queryClient = getQueryClient();
     event = await queryClient.fetchQuery(eventOptions(id));
+    const description = event.description?.trim()
+      ? event.description.trim().slice(0, 160)
+      : undefined;
+    const imageUrl = web2URL(event.imageUri);
     return {
       title: event.title,
+      ...(description ? { description } : {}),
       openGraph: {
-        images: [{ url: web2URL(event.imageUri) }],
+        title: event.title,
+        ...(description ? { description } : {}),
+        type: "website",
+        images: [{ url: imageUrl }],
+      },
+      twitter: {
+        card: "summary_large_image",
+        title: event.title,
+        ...(description ? { description } : {}),
+        images: [imageUrl],
       },
     };
   } catch {

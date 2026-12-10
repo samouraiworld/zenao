@@ -201,7 +201,9 @@
       "title": "Confirmación de pago",
       "description": "Estamos finalizando tu compra y mantendremos esta página actualizada.",
       "back-to-event": "Volver al evento"
-    }
+    },
+    "share-link": "Compartir",
+    "link-copied": "¡Enlace copiado!"
   },
   "profile-info": {
     "profile-header": {

@@ -32,7 +32,7 @@ function EventParticipationInfo({
         <Skeleton className="w-full h-28" />
       </ClerkLoading>
       <ClerkLoaded>
-        <Card>
+        <Card className="rounded-2xl border border-border/80 bg-card/95 p-5 shadow-md backdrop-blur-sm">
           <EventParticipation
             eventId={eventId}
             eventData={eventData}

@@ -37,11 +37,11 @@ export function EventTabs({
 
   return (
     <Tabs value={section} className="w-full min-h-[300px]">
-      <TabsList className="flex w-full bg-transparent p-0 m-0 overflow-auto justify-start">
+      <TabsList className="inline-flex h-auto max-w-full items-center justify-start gap-1 overflow-x-auto rounded-full border border-border/70 bg-card/80 p-1 backdrop-blur-sm">
         <Link href={`/event/${eventId}`} scroll={false}>
           <TabsTrigger
             value="description"
-            className="w-fit p-2 data-[state=active]:font-semibold hover:bg-secondary/80"
+            className="w-fit rounded-full px-4 py-1.5 text-sm data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:font-semibold data-[state=active]:shadow-sm"
           >
             {t("about-event")}
           </TabsTrigger>
@@ -49,7 +49,7 @@ export function EventTabs({
         <Link href={`/event/${eventId}/feed`} scroll={false}>
           <TabsTrigger
             value="feed"
-            className="w-fit p-2 data-[state=active]:font-semibold hover:bg-secondary/80"
+            className="w-fit rounded-full px-4 py-1.5 text-sm data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:font-semibold data-[state=active]:shadow-sm"
           >
             {t("discussion")}
           </TabsTrigger>
@@ -57,13 +57,13 @@ export function EventTabs({
         <Link href={`/event/${eventId}/votes`} scroll={false}>
           <TabsTrigger
             value="votes"
-            className="w-fit p-2 data-[state=active]:font-semibold hover:bg-secondary/80"
+            className="w-fit rounded-full px-4 py-1.5 text-sm data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:font-semibold data-[state=active]:shadow-sm"
           >
             {t("votes")}
           </TabsTrigger>
         </Link>
       </TabsList>
-      <Separator className="mb-3" />
+      <Separator className="mb-3 mt-4" />
 
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-6 min-h-0 pt-4">
