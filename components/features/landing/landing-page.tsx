@@ -157,7 +157,10 @@ export function LandingPage() {
             <div className="relative mx-auto max-w-md rounded-3xl border border-border/80 bg-card/90 p-5 shadow-xl backdrop-blur-sm">
               <div className="mb-4 flex items-center justify-between text-xs text-muted-foreground">
                 <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                  <span className="h-2 w-2 rounded-full bg-main" />
+                  <span
+                    aria-hidden="true"
+                    className="h-2 w-2 rounded-full bg-main"
+                  />
                   {t("preview-kicker")}
                 </span>
                 <span className="rounded-full bg-secondary px-2.5 py-0.5 font-medium text-foreground">
@@ -177,13 +180,13 @@ export function LandingPage() {
                 <p className="mt-3 text-xl font-bold tracking-tight text-foreground">
                   {t("preview-title")}
                 </p>
-                <p className="mt-1 text-sm text-muted-foreground">
+                <p className="mt-1 text-sm text-foreground/80">
                   {t("preview-location")}
                 </p>
 
                 <div className="mt-6 flex items-center justify-between border-t border-border/60 pt-4">
                   <div>
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-xs text-foreground/80">
                       {t("preview-settlement-label")}
                     </p>
                     <p className="text-sm font-semibold text-foreground">
