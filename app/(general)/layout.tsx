@@ -11,9 +11,9 @@ export default function GeneralLayout({
   return (
     <>
       <NextTopLoader showSpinner={false} color="#EC7E17" />
-      <div className="standalone:bottom-bar-padding h-screen flex flex-col family-name:var(--font-geist-sans)]">
+      <div className="standalone:bottom-bar-padding min-h-screen flex flex-col">
         <Header />
-        {children}
+        <div className="flex-1 flex flex-col">{children}</div>
         <Footer />
         <PwaBottomBar />
       </div>

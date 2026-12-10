@@ -177,38 +177,42 @@ export function Header() {
   }, []);
 
   return (
-    <header className="flex justify-between p-4 w-full items-center">
-      {/* Desktop */}
-      <div className="flex gap-4 items-center">
-        <div className="flex items-center gap-2">
-          <GoBackButton className="hidden standalone:flex" />
-          <Link href="/" className="flex gap-2 items-center">
-            <Web3Image
-              src="/zenao-logo.png"
-              alt={tImages("zenao-logo")}
-              width={28}
-              height={28}
-              className=""
-              priority
-            />
-            <Text className="max-md:hidden font-extrabold">{t("zenao")}</Text>
-          </Link>
-          <VersionTag className="hidden sm:flex" />
+    <header className="sticky top-0 z-40 w-full border-b border-border/60 bg-background/80 backdrop-blur-md">
+      <div className="mx-auto flex w-full max-w-6xl items-center justify-between px-4 py-3 sm:px-6">
+        {/* Desktop */}
+        <div className="flex items-center gap-5">
+          <div className="flex items-center gap-2">
+            <GoBackButton className="hidden standalone:flex" />
+            <Link href="/" className="flex items-center gap-2">
+              <Web3Image
+                src="/zenao-logo.png"
+                alt={tImages("zenao-logo")}
+                width={28}
+                height={28}
+                className="rounded-md"
+                priority
+              />
+              <Text className="max-md:hidden font-extrabold tracking-tight">
+                {t("zenao")}
+              </Text>
+            </Link>
+            <VersionTag className="hidden sm:flex" />
+          </div>
+          <div className="flex standalone:hidden standalone:md:flex flex-row gap-4">
+            <HeaderLinks />
+          </div>
         </div>
-        <div className="flex standalone:hidden standalone:md:flex flex-row gap-4">
-          <HeaderLinks />
-        </div>
-      </div>
 
-      <div className="flex gap-4 items-center">
-        <QuickCreateMenu />
-        <div className="hidden sm:flex gap-4 items-center">
-          <LocaleSwitcher />
-          <ToggleThemeButton />
+        <div className="flex items-center gap-3 sm:gap-4">
+          <QuickCreateMenu />
+          <div className="hidden sm:flex items-center gap-3">
+            <LocaleSwitcher />
+            <ToggleThemeButton />
+          </div>
+          <Suspense fallback={<UserAvatarSignedButtonSkeleton />}>
+            <Auth className="h-fit" isMounted={isMounted} />
+          </Suspense>
         </div>
-        <Suspense fallback={<UserAvatarSignedButtonSkeleton />}>
-          <Auth className="h-fit" isMounted={isMounted} />
-        </Suspense>
       </div>
     </header>
   );

@@ -21,39 +21,68 @@ export const Footer = () => {
   }, []);
 
   return (
-    <footer className="standalone:hidden flex flex-col items-center gap-2 sm:flex-row sm:justify-between sm:items-end p-4">
-      <div className="flex flex-col sm:flex-row items-center gap-2">
-        <div className="flex flex-row items-center gap-3">
+    <footer className="standalone:hidden w-full border-t border-border/60 bg-background/60">
+      <div className="mx-auto flex max-w-6xl flex-col items-center gap-4 px-4 py-6 sm:flex-row sm:justify-between sm:px-6">
+        <div className="flex flex-col items-center gap-2 sm:flex-row sm:gap-5">
           <Text size="sm" variant="secondary">
             {t("footer.tagline")}
           </Text>
+          <div className="flex items-center gap-4 text-sm">
+            <Link
+              href="/manifesto"
+              className="text-secondary-color transition-colors hover:text-primary-color"
+            >
+              {t("manifesto")}
+            </Link>
+            <Link
+              href="/blog"
+              className="text-secondary-color transition-colors hover:text-primary-color"
+            >
+              {t("blog")}
+            </Link>
+          </div>
         </div>
-      </div>
-      <div className="flex flex-row align-center gap-3 sm:gap-5">
-        {!!feedback && (
-          <Button
-            variant="link"
-            className="p-0 h-fit"
-            onClick={async () => {
-              const form = await feedback.createForm();
-              form.appendToDom();
-              form.open();
-            }}
+        <div className="flex flex-row items-center gap-4 sm:gap-5">
+          {!!feedback && (
+            <Button
+              variant="link"
+              className="h-fit p-0"
+              onClick={async () => {
+                const form = await feedback.createForm();
+                form.appendToDom();
+                form.open();
+              }}
+            >
+              <Text size="sm" variant="secondary" id="report-btn">
+                {t("footer.report-bug")}
+              </Text>
+            </Button>
+          )}
+          <Link
+            href="https://x.com/zenaoHQ"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Zenao on X"
           >
-            <Text size="sm" variant="secondary" id="report-btn">
-              {t("footer.report-bug")}
-            </Text>
-          </Button>
-        )}
-        <Link href="https://x.com/zenaoHQ" target="_blank">
-          <TwitterIcon className="text-secondary-color hover:text-primary-color h-5 w-5" />
-        </Link>
-        <Link href="https://github.com/samouraiworld/zenao" target="_blank">
-          <GithubIcon className="text-secondary-color hover:text-primary-color h-5 w-5" />
-        </Link>
-        <Link href="https://discord.gg/TkpJgp9zjK" target="_blank">
-          <Discord className="text-secondary-color hover:text-primary-color h-5 w-5" />
-        </Link>
+            <TwitterIcon className="h-5 w-5 text-secondary-color transition-colors hover:text-primary-color" />
+          </Link>
+          <Link
+            href="https://github.com/samouraiworld/zenao"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Zenao on GitHub"
+          >
+            <GithubIcon className="h-5 w-5 text-secondary-color transition-colors hover:text-primary-color" />
+          </Link>
+          <Link
+            href="https://discord.gg/TkpJgp9zjK"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Zenao on Discord"
+          >
+            <Discord className="h-5 w-5 text-secondary-color transition-colors hover:text-primary-color" />
+          </Link>
+        </div>
       </div>
     </footer>
   );

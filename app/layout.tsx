@@ -22,7 +22,8 @@ const albertSans = Albert_Sans({
 
 export const metadata: Metadata = {
   title: "Zenao",
-  description: "Zenao.io - Events & Tribes Organizations",
+  description:
+    "Zenao — Sovereign European event platform. Create events, sell tickets, and check in guests in 60 seconds.",
   icons: {
     icon: [{ url: "/favicon-196.png", sizes: "196x196", type: "image/png" }],
     apple: [{ url: "/apple-icon-180.png" }],
