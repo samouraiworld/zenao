@@ -167,7 +167,7 @@ export function LandingPage() {
 
               <div className="overflow-hidden rounded-2xl border border-border/70 bg-gradient-to-br from-[#EC7E17]/20 via-background to-secondary p-5">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-amber-800 dark:text-amber-400">
                     {t("preview-date")}
                   </span>
                   <span className="rounded-full bg-background/80 px-2.5 py-0.5 text-xs font-medium text-foreground">
@@ -329,7 +329,7 @@ export function LandingPage() {
                         key={feature}
                         className="flex items-start gap-2.5 text-sm text-foreground"
                       >
-                        <Check className="mt-0.5 h-4 w-4 shrink-0 text-main" />
+                        <Check className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
                         <span>{feature}</span>
                       </li>
                     ))}
