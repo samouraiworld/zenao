@@ -10,9 +10,11 @@ import (
 )
 
 const (
-	orderEmailMaxAttempts        = 8
-	orderEmailLeaseDuration      = 60 * time.Second
-	orderEmailDispatchTimeout    = 20 * time.Second
+	orderEmailMaxAttempts = 8
+	// Lease exceeds dispatch timeout (20s image fetch + 30s slot + 20s mail HTTP)
+	// so in-flight workers cannot lose their lease before Resend completes.
+	orderEmailLeaseDuration      = 120 * time.Second
+	orderEmailDispatchTimeout    = 90 * time.Second
 	orderEmailWorkerPollInterval = 15 * time.Second
 	orderEmailWorkerBatchSize    = 20
 )
@@ -45,7 +47,7 @@ func (s *ZenaoServer) outboxNow() time.Time {
 	return time.Now().UTC()
 }
 
-func (s *ZenaoServer) dispatchOrderEmailsNow(ctx context.Context, order *zeni.Order) {
+func (s *ZenaoServer) dispatchOrderEmailsNow(order *zeni.Order) {
 	if s.MailClient == nil || s.DB == nil || order == nil {
 		return
 	}
@@ -53,14 +55,16 @@ func (s *ZenaoServer) dispatchOrderEmailsNow(ctx context.Context, order *zeni.Or
 		zeni.OrderEmailKindPurchaseConfirmation,
 		zeni.OrderEmailKindOrderTickets,
 	} {
-		dispatchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), orderEmailDispatchTimeout)
+		dispatchCtx, cancel := context.WithTimeout(context.Background(), orderEmailDispatchTimeout)
 		item, err := s.DB.WithContext(dispatchCtx).ClaimOrderEmailByKey(order.ID, kind, s.outboxNow().Unix(), orderEmailLeaseDuration)
 		if err != nil {
-			s.Logger.Error("claim-order-email-outbox",
-				zap.Error(err),
-				zap.String("order-id", order.ID),
-				zap.String("email-kind", string(kind)),
-			)
+			if s.Logger != nil {
+				s.Logger.Error("claim-order-email-outbox",
+					zap.Error(err),
+					zap.String("order-id", order.ID),
+					zap.String("email-kind", string(kind)),
+				)
+			}
 			cancel()
 			continue
 		}
@@ -88,37 +92,44 @@ func (s *ZenaoServer) deliverClaimedOrderEmail(ctx context.Context, item *zeni.O
 		sendErr = fmt.Errorf("unknown order email kind %q", item.EmailKind)
 	}
 	if sendErr == nil {
-		if err := s.DB.WithContext(context.WithoutCancel(ctx)).MarkOrderEmailSent(item.OrderID, item.EmailKind, nowUnix); err != nil {
-			s.Logger.Error("mark-order-email-sent",
-				zap.Error(err),
-				zap.String("order-id", item.OrderID),
-				zap.String("email-kind", string(item.EmailKind)),
-			)
+		if err := s.DB.WithContext(context.WithoutCancel(ctx)).MarkOrderEmailSent(item.OrderID, item.EmailKind, item.LeaseUntil, nowUnix); err != nil {
+			if s.Logger != nil {
+				s.Logger.Error("mark-order-email-sent",
+					zap.Error(err),
+					zap.String("order-id", item.OrderID),
+					zap.String("email-kind", string(item.EmailKind)),
+				)
+			}
 		}
 		return
 	}
 
 	attempts := item.Attempts + 1
 	nextAttemptAt := nowUnix + int64(orderEmailRetryDelay(attempts).Seconds())
-	s.Logger.Error("deliver-order-email",
-		zap.Error(sendErr),
-		zap.String("order-id", item.OrderID),
-		zap.String("email-kind", string(item.EmailKind)),
-		zap.Int("attempts", attempts),
-	)
+	if s.Logger != nil {
+		s.Logger.Error("deliver-order-email",
+			zap.Error(sendErr),
+			zap.String("order-id", item.OrderID),
+			zap.String("email-kind", string(item.EmailKind)),
+			zap.Int("attempts", attempts),
+		)
+	}
 	if err := s.DB.WithContext(context.WithoutCancel(ctx)).MarkOrderEmailRetryOrFail(
 		item.OrderID,
 		item.EmailKind,
+		item.LeaseUntil,
 		attempts,
 		nextAttemptAt,
 		orderEmailMaxAttempts,
 		sendErr.Error(),
 	); err != nil {
-		s.Logger.Error("mark-order-email-retry",
-			zap.Error(err),
-			zap.String("order-id", item.OrderID),
-			zap.String("email-kind", string(item.EmailKind)),
-		)
+		if s.Logger != nil {
+			s.Logger.Error("mark-order-email-retry",
+				zap.Error(err),
+				zap.String("order-id", item.OrderID),
+				zap.String("email-kind", string(item.EmailKind)),
+			)
+		}
 	}
 }
 
@@ -126,12 +137,19 @@ func (s *ZenaoServer) processOrderEmailOutboxOnce(ctx context.Context) error {
 	if s.Maintenance || s.MailClient == nil || s.DB == nil {
 		return nil
 	}
-	nowUnix := s.outboxNow().Unix()
-	items, err := s.DB.WithContext(ctx).ClaimDueOrderEmails(nowUnix, orderEmailLeaseDuration, orderEmailWorkerBatchSize)
-	if err != nil {
-		return err
-	}
-	for _, item := range items {
+	// Claim one due job at a time so each item receives a fresh lease right before execution.
+	for i := 0; i < orderEmailWorkerBatchSize; i++ {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		items, err := s.DB.WithContext(ctx).ClaimDueOrderEmails(s.outboxNow().Unix(), orderEmailLeaseDuration, 1)
+		if err != nil {
+			return err
+		}
+		if len(items) == 0 {
+			return nil
+		}
+		item := items[0]
 		itemCtx, cancel := context.WithTimeout(ctx, orderEmailDispatchTimeout)
 		order, err := s.DB.WithContext(itemCtx).GetOrder(item.OrderID)
 		if err != nil {
@@ -140,6 +158,7 @@ func (s *ZenaoServer) processOrderEmailOutboxOnce(ctx context.Context) error {
 			_ = s.DB.WithContext(context.WithoutCancel(itemCtx)).MarkOrderEmailRetryOrFail(
 				item.OrderID,
 				item.EmailKind,
+				item.LeaseUntil,
 				attempts,
 				nextAttempt,
 				orderEmailMaxAttempts,
@@ -152,6 +171,7 @@ func (s *ZenaoServer) processOrderEmailOutboxOnce(ctx context.Context) error {
 			_ = s.DB.WithContext(context.WithoutCancel(itemCtx)).MarkOrderEmailRetryOrFail(
 				item.OrderID,
 				item.EmailKind,
+				item.LeaseUntil,
 				orderEmailMaxAttempts,
 				s.outboxNow().Unix(),
 				orderEmailMaxAttempts,

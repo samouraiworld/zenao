@@ -111,6 +111,17 @@ func (s *ZenaoServer) handleStripeWebhook(w http.ResponseWriter, r *http.Request
 			http.Error(w, "invalid account payload", http.StatusBadRequest)
 			return
 		}
+		if strings.TrimSpace(event.Account) != "" && event.Account != acct.ID {
+			if s.Logger != nil {
+				s.Logger.Warn("stripe-webhook-account-event-mismatch",
+					zap.String("event-id", event.ID),
+					zap.String("event-account", event.Account),
+					zap.String("object-account-id", acct.ID),
+				)
+			}
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		if s.DB == nil {
 			http.Error(w, "account refresh failed", http.StatusInternalServerError)
 			return
@@ -139,7 +150,8 @@ func (s *ZenaoServer) handleStripeWebhook(w http.ResponseWriter, r *http.Request
 			http.Error(w, "webhook unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		if _, _, refreshErr, err := s.refreshPaymentAccountFromStripe(r.Context(), accountData); err != nil {
+		_, applied, refreshErr, err := s.refreshPaymentAccountFromStripe(r.Context(), accountData)
+		if err != nil {
 			if errors.Is(err, zeni.ErrOnboardingReconciliation) {
 				if s.Logger != nil {
 					s.Logger.Warn("stripe-webhook-account-reconciliation",
@@ -158,6 +170,17 @@ func (s *ZenaoServer) handleStripeWebhook(w http.ResponseWriter, r *http.Request
 				zap.Error(err),
 			)
 			http.Error(w, "account refresh failed", http.StatusInternalServerError)
+			return
+		}
+		if !applied {
+			if s.Logger != nil {
+				s.Logger.Warn("stripe-webhook-account-stale-fence",
+					zap.String("event-id", event.ID),
+					zap.String("community-id", accountData.CommunityID),
+					zap.String("account-id", acct.ID),
+				)
+			}
+			http.Error(w, "account refresh lost verification fence", http.StatusInternalServerError)
 			return
 		}
 

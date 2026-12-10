@@ -214,6 +214,22 @@ class DeploymentSecretsTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.execute(script, env=dict(self.env, STRIPE_WEBHOOK_SECRET="")).returncode, 0)
 
+        staging_workflow = (WORKFLOWS / "deploy-staging.yml").read_text()
+        self.assertLess(
+            staging_workflow.index("name: Validate Stripe credential"),
+            staging_workflow.index("name: Enable maintenance mode"),
+        )
+        staging_script = literal(step("deploy-staging.yml", "Validate Stripe credential"), "run", 8)
+        self.assertNotIn("${{ secrets.", staging_script)
+        self.assertEqual(self.execute(staging_script, env=dict(self.env, STRIPE_WEBHOOK_SECRET="")).returncode, 0)
+        self.assertEqual(self.execute(staging_script, env=self.env).returncode, 0)
+        for value in ["", "line1\nline2", "line1\rline2"]:
+            with self.subTest(staging_name="STRIPE_SECRET_KEY", value_kind=repr(value)):
+                self.assertNotEqual(self.execute(staging_script, env=dict(self.env, STRIPE_SECRET_KEY=value)).returncode, 0)
+        for value in ["line1\nline2", "line1\rline2"]:
+            with self.subTest(staging_name="STRIPE_WEBHOOK_SECRET", value_kind=repr(value)):
+                self.assertNotEqual(self.execute(staging_script, env=dict(self.env, STRIPE_WEBHOOK_SECRET=value)).returncode, 0)
+
     def test_helper_refuses_bad_names_and_keeps_original(self):
         target = self.repo / "backend.env"
         original = "UNRELATED=retained\nZENAO_KURA_API_KEY=old\nZENAO_KURA_API_KEY=duplicate\n"

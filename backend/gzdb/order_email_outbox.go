@@ -118,9 +118,9 @@ func (g *gormZenaoDB) ClaimOrderEmailByKey(orderID string, kind zeni.OrderEmailK
 	return item, err
 }
 
-func (g *gormZenaoDB) MarkOrderEmailSent(orderID string, kind zeni.OrderEmailKind, sentAt int64) error {
+func (g *gormZenaoDB) MarkOrderEmailSent(orderID string, kind zeni.OrderEmailKind, expectedLeaseUntil int64, sentAt int64) error {
 	return g.db.Model(&OrderEmailOutbox{}).
-		Where("order_id = ? AND email_kind = ?", orderID, string(kind)).
+		Where("order_id = ? AND email_kind = ? AND status = ? AND lease_until = ?", orderID, string(kind), string(zeni.OrderEmailStatusPending), expectedLeaseUntil).
 		Updates(map[string]any{
 			"status":      string(zeni.OrderEmailStatusSent),
 			"sent_at":     sentAt,
@@ -129,7 +129,7 @@ func (g *gormZenaoDB) MarkOrderEmailSent(orderID string, kind zeni.OrderEmailKin
 		}).Error
 }
 
-func (g *gormZenaoDB) MarkOrderEmailRetryOrFail(orderID string, kind zeni.OrderEmailKind, attempts int, nextAttemptAt int64, maxAttempts int, errMsg string) error {
+func (g *gormZenaoDB) MarkOrderEmailRetryOrFail(orderID string, kind zeni.OrderEmailKind, expectedLeaseUntil int64, attempts int, nextAttemptAt int64, maxAttempts int, errMsg string) error {
 	trimmed := strings.TrimSpace(errMsg)
 	if len(trimmed) > maxOutboxErrorLen {
 		trimmed = trimmed[:maxOutboxErrorLen]
@@ -139,7 +139,7 @@ func (g *gormZenaoDB) MarkOrderEmailRetryOrFail(orderID string, kind zeni.OrderE
 		status = zeni.OrderEmailStatusFailed
 	}
 	return g.db.Model(&OrderEmailOutbox{}).
-		Where("order_id = ? AND email_kind = ?", orderID, string(kind)).
+		Where("order_id = ? AND email_kind = ? AND status = ? AND lease_until = ?", orderID, string(kind), string(zeni.OrderEmailStatusPending), expectedLeaseUntil).
 		Updates(map[string]any{
 			"status":          string(status),
 			"attempts":        attempts,

@@ -94,8 +94,9 @@ func TestHandleStripeWebhookCheckoutCompletedAndExpired(t *testing.T) {
 		var status string
 		require.NoError(t, sqlDB.QueryRow("SELECT status FROM orders WHERE id = ?", orderID).Scan(&status))
 		require.Equal(t, string(zeni.OrderStatusSuccess), status)
-		require.Equal(t, int64(1), sendCount.purchases.Load())
-		require.Equal(t, int64(1), sendCount.tickets.Load())
+		require.Eventually(t, func() bool {
+			return sendCount.purchases.Load() == 1 && sendCount.tickets.Load() == 1
+		}, 2*time.Second, 10*time.Millisecond)
 	})
 
 	t.Run("checkout.session.expired marks pending order failed and releases holds", func(t *testing.T) {
@@ -244,4 +245,76 @@ func TestHandleStripeWebhookAccountUpdatedAndChargeWarnings(t *testing.T) {
 		s.handleStripeWebhook(recDisp, disputeReq)
 		require.Equal(t, http.StatusOK, recDisp.Code)
 	})
+
+	t.Run("account.updated losing verification fence returns 500 for retry", func(t *testing.T) {
+		s, communityID, raw := onboardingFixture(t)
+		now := time.Now().UTC()
+		_, err := s.DB.UpsertPaymentAccount(&zeni.PaymentAccount{
+			CommunityID:       communityID,
+			PlatformType:      zeni.PaymentPlatformStripeConnect,
+			PlatformAccountID: "acct_seller",
+			OnboardingState:   zeni.PaymentOnboardingStateCompleted,
+			StartedAt:         now,
+			VerificationState: zeni.PaymentVerificationStateVerified,
+		})
+		require.NoError(t, err)
+
+		s.StripeWebhookSecret = testWebhookSecret
+		s.StripeOnboardingClock = func() time.Time { return now.Add(time.Minute) }
+		s.StripeOnboardingGateway = &fakeStripeGateway{
+			get: func(context.Context, string) (*stripe.Account, error) {
+				// Simulate a newer verification generation claiming the row while Stripe call was in flight.
+				_, e := raw.Exec("UPDATE payment_accounts SET verification_generation = verification_generation + 1 WHERE platform_account_id = 'acct_seller'")
+				require.NoError(t, e)
+				return &stripe.Account{ID: "acct_seller", DetailsSubmitted: true, Requirements: &stripe.AccountRequirements{DisabledReason: "requirements.past_due"}}, nil
+			},
+		}
+
+		payload := []byte(`{"id":"evt_acct_stale","object":"event","account":"acct_seller","type":"account.updated","data":{"object":{"id":"acct_seller"}}}`)
+		rec := httptest.NewRecorder()
+		s.handleStripeWebhook(rec, signStripeWebhookRequest(t, payload, testWebhookSecret))
+		require.Equal(t, http.StatusInternalServerError, rec.Code)
+
+		acct, err := s.DB.GetPaymentAccountByCommunityPlatform(communityID, zeni.PaymentPlatformStripeConnect)
+		require.NoError(t, err)
+		require.Equal(t, zeni.PaymentVerificationStateVerified, acct.VerificationState)
+	})
+}
+
+func TestHandleStripeWebhookCrossAccountMismatchIgnored(t *testing.T) {
+	db, sqlDB, orderID, sessionID, checkoutAuth := setupPaymentConfirmationFixture(t)
+	s := &ZenaoServer{
+		Logger:              zap.NewNop(),
+		Auth:                checkoutAuth,
+		DB:                  db,
+		StripeSecretKey:     "sk_test_123",
+		StripeWebhookSecret: testWebhookSecret,
+		PaymentProviders:    map[string]payment.Payment{zeni.PaymentPlatformStripeConnect: zpstripe.NewStripe("sk_test_123")},
+	}
+
+	// Spoofed completed event from a different connected account must return 200 without confirming order.
+	completedSpoof := []byte(`{"id":"evt_spoof_comp","object":"event","account":"acct_attacker","type":"checkout.session.completed","data":{"object":{"id":"` + sessionID + `","metadata":{"order_id":"` + orderID + `","zenao_source":"ticket_checkout"}}}}`)
+	recComp := httptest.NewRecorder()
+	s.handleStripeWebhook(recComp, signStripeWebhookRequest(t, completedSpoof, testWebhookSecret))
+	require.Equal(t, http.StatusOK, recComp.Code)
+
+	// Spoofed expired event from another account must not fail order or release holds.
+	expiredSpoof := []byte(`{"id":"evt_spoof_exp","object":"event","account":"acct_attacker","type":"checkout.session.expired","data":{"object":{"id":"` + sessionID + `","metadata":{"order_id":"` + orderID + `"}}}}`)
+	recExp := httptest.NewRecorder()
+	s.handleStripeWebhook(recExp, signStripeWebhookRequest(t, expiredSpoof, testWebhookSecret))
+	require.Equal(t, http.StatusOK, recExp.Code)
+
+	var status string
+	require.NoError(t, sqlDB.QueryRow("SELECT status FROM orders WHERE id = ?", orderID).Scan(&status))
+	require.Equal(t, string(zeni.OrderStatusPending), status)
+
+	var holds int64
+	require.NoError(t, sqlDB.QueryRow("SELECT COUNT(*) FROM ticket_holds WHERE order_id = ?", orderID).Scan(&holds))
+	require.Equal(t, int64(1), holds)
+
+	// Mismatched event.Account vs acct.ID on account.updated must be ignored safely.
+	acctMismatch := []byte(`{"id":"evt_acct_mismatch","object":"event","account":"acct_attacker","type":"account.updated","data":{"object":{"id":"acct_123"}}}`)
+	recAcct := httptest.NewRecorder()
+	s.handleStripeWebhook(recAcct, signStripeWebhookRequest(t, acctMismatch, testWebhookSecret))
+	require.Equal(t, http.StatusOK, recAcct.Code)
 }

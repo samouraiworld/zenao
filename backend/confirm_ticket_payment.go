@@ -106,7 +106,8 @@ func (s *ZenaoServer) confirmAndIssueOrder(ctx context.Context, orderID, request
 			issueErr = err
 			return err
 		}
-		confirmed, err = tx.UpdateOrderConfirmationOnce(order.ID, zeni.OrderStatusSuccess, session.PaymentIntentID, time.Now().Unix())
+		nowUnix := s.outboxNow().Unix()
+		confirmed, err = tx.UpdateOrderConfirmationOnce(order.ID, zeni.OrderStatusSuccess, session.PaymentIntentID, nowUnix)
 		if err != nil {
 			return err
 		}
@@ -114,7 +115,6 @@ func (s *ZenaoServer) confirmAndIssueOrder(ctx context.Context, orderID, request
 		if err := tx.UpdateOrderTicketIssue(order.ID, zeni.TicketIssueStatusIssued, ""); err != nil {
 			return err
 		}
-		nowUnix := time.Now().Unix()
 		if confirmed {
 			if err := tx.EnqueueOrderEmail(order.ID, zeni.OrderEmailKindPurchaseConfirmation, nowUnix); err != nil {
 				return err
@@ -125,7 +125,7 @@ func (s *ZenaoServer) confirmAndIssueOrder(ctx context.Context, orderID, request
 	if err != nil {
 		if issueErr != nil && verifiedPaid {
 			recordErr := db.TxWithSpan(ctx, "db.RecordPaidOrderIssueFailure", func(tx zeni.DB) error {
-				if _, err := tx.UpdateOrderConfirmationOnce(order.ID, zeni.OrderStatusSuccess, session.PaymentIntentID, time.Now().Unix()); err != nil {
+				if _, err := tx.UpdateOrderConfirmationOnce(order.ID, zeni.OrderStatusSuccess, session.PaymentIntentID, s.outboxNow().Unix()); err != nil {
 					return err
 				}
 				return tx.UpdateOrderTicketIssue(order.ID, zeni.TicketIssueStatusFailed, trimTicketIssueError(issueErr))
@@ -137,8 +137,8 @@ func (s *ZenaoServer) confirmAndIssueOrder(ctx context.Context, orderID, request
 		}
 		return nil, err
 	}
-	if confirmed || issued {
-		s.dispatchOrderEmailsNow(ctx, order)
+	if (confirmed || issued) && s.MailClient != nil {
+		go s.dispatchOrderEmailsNow(order)
 	}
 	response.Status = string(zeni.OrderStatusSuccess)
 	return response, nil

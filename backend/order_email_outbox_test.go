@@ -131,9 +131,15 @@ func TestOrderEmailOutboxRetriesAndRecoversAfterTransientFailure(t *testing.T) {
 	require.Equal(t, int64(0), transport.purchases.Load())
 	require.Equal(t, int64(0), transport.tickets.Load())
 
-	var pendingCount int64
-	require.NoError(t, sqlDB.QueryRow("SELECT COUNT(*) FROM order_email_outbox WHERE order_id = ? AND status = 'pending' AND attempts = 1", orderID).Scan(&pendingCount))
-	require.Equal(t, int64(2), pendingCount)
+	require.Eventually(t, func() bool {
+		var pendingCount int64
+		if err := sqlDB.QueryRow("SELECT COUNT(*) FROM order_email_outbox WHERE order_id = ? AND status = 'pending' AND attempts = 1 AND lease_until = 0", orderID).Scan(&pendingCount); err != nil {
+			return false
+		}
+		return pendingCount == 2
+	}, 2*time.Second, 10*time.Millisecond)
+	require.Equal(t, int64(0), transport.purchases.Load())
+	require.Equal(t, int64(0), transport.tickets.Load())
 
 	// Too early: worker sweep skips scheduled backoff window.
 	require.NoError(t, server.processOrderEmailOutboxOnce(context.Background()))
@@ -187,4 +193,38 @@ func TestOrderEmailOutboxExhaustedAttemptsMarksFailed(t *testing.T) {
 	require.Equal(t, string(zeni.OrderEmailStatusFailed), status)
 	require.Equal(t, orderEmailMaxAttempts, attempts)
 	require.NotEmpty(t, lastError)
+}
+
+func TestOrderEmailOutboxStaleLeaseDoesNotOverwrite(t *testing.T) {
+	db, sqlDB, orderID, _, _ := setupPaymentConfirmationFixture(t)
+	now := int64(1700000000)
+
+	require.NoError(t, db.EnqueueOrderEmail(orderID, zeni.OrderEmailKindOrderTickets, now))
+
+	// Worker 1 claims a lease, then stalls past lease expiry.
+	firstClaim, err := db.ClaimOrderEmailByKey(orderID, zeni.OrderEmailKindOrderTickets, now, 60*time.Second)
+	require.NoError(t, err)
+	require.NotNil(t, firstClaim)
+
+	// Worker 2 reclaims once Worker 1's lease expires.
+	secondClaim, err := db.ClaimOrderEmailByKey(orderID, zeni.OrderEmailKindOrderTickets, now+61, 60*time.Second)
+	require.NoError(t, err)
+	require.NotNil(t, secondClaim)
+	require.NotEqual(t, firstClaim.LeaseUntil, secondClaim.LeaseUntil)
+
+	// Worker 1 wakes up late and fails: its stale lease token must NOT overwrite Worker 2's lease.
+	require.NoError(t, db.MarkOrderEmailRetryOrFail(orderID, zeni.OrderEmailKindOrderTickets, firstClaim.LeaseUntil, 1, now+120, orderEmailMaxAttempts, "stale error"))
+	var status string
+	var leaseUntil int64
+	require.NoError(t, sqlDB.QueryRow("SELECT status, lease_until FROM order_email_outbox WHERE order_id = ? AND email_kind = ?", orderID, string(zeni.OrderEmailKindOrderTickets)).Scan(&status, &leaseUntil))
+	require.Equal(t, string(zeni.OrderEmailStatusPending), status)
+	require.Equal(t, secondClaim.LeaseUntil, leaseUntil)
+
+	// Worker 2 marks the item sent using its valid lease token.
+	require.NoError(t, db.MarkOrderEmailSent(orderID, zeni.OrderEmailKindOrderTickets, secondClaim.LeaseUntil, now+65))
+
+	// Any stale retry update must NOT flip a sent row back to pending.
+	require.NoError(t, db.MarkOrderEmailRetryOrFail(orderID, zeni.OrderEmailKindOrderTickets, secondClaim.LeaseUntil, 1, now+120, orderEmailMaxAttempts, "late retry"))
+	require.NoError(t, sqlDB.QueryRow("SELECT status FROM order_email_outbox WHERE order_id = ? AND email_kind = ?", orderID, string(zeni.OrderEmailKindOrderTickets)).Scan(&status))
+	require.Equal(t, string(zeni.OrderEmailStatusSent), status)
 }
