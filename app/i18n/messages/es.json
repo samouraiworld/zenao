@@ -51,7 +51,10 @@
     "quick-menu-aria-label": "menú rápido crear",
     "footer": {
       "tagline": "Hecho con ❤️ por el equipo de Samourai.world",
-      "report-bug": "Reportar un error"
+      "report-bug": "Reportar un error",
+      "social-x": "Zenao en X",
+      "social-github": "Zenao en GitHub",
+      "social-discord": "Zenao en Discord"
     }
   },
   "home": {

@@ -62,7 +62,7 @@ export const Footer = () => {
             href="https://x.com/zenaoHQ"
             target="_blank"
             rel="noopener noreferrer"
-            aria-label="Zenao on X"
+            aria-label={t("footer.social-x")}
           >
             <TwitterIcon className="h-5 w-5 text-secondary-color transition-colors hover:text-primary-color" />
           </Link>
@@ -70,7 +70,7 @@ export const Footer = () => {
             href="https://github.com/samouraiworld/zenao"
             target="_blank"
             rel="noopener noreferrer"
-            aria-label="Zenao on GitHub"
+            aria-label={t("footer.social-github")}
           >
             <GithubIcon className="h-5 w-5 text-secondary-color transition-colors hover:text-primary-color" />
           </Link>
@@ -78,7 +78,7 @@ export const Footer = () => {
             href="https://discord.gg/TkpJgp9zjK"
             target="_blank"
             rel="noopener noreferrer"
-            aria-label="Zenao on Discord"
+            aria-label={t("footer.social-discord")}
           >
             <Discord className="h-5 w-5 text-secondary-color transition-colors hover:text-primary-color" />
           </Link>

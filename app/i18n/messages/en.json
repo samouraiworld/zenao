@@ -51,7 +51,10 @@
     "quick-menu-aria-label": "quick menu create",
     "footer": {
       "tagline": "Made with ❤️ by Samourai.world crew",
-      "report-bug": "Report a bug"
+      "report-bug": "Report a bug",
+      "social-x": "Zenao on X",
+      "social-github": "Zenao on GitHub",
+      "social-discord": "Zenao on Discord"
     }
   },
   "home": {
