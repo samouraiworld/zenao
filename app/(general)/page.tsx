@@ -150,11 +150,11 @@ export default async function Home() {
                 />
               </div>
               <div className="p-5 flex flex-col gap-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono text-xs uppercase tracking-wider text-muted-foreground whitespace-nowrap">
                     {t("specimen-kicker")}
                   </span>
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-0.5 font-mono text-xs text-foreground">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-0.5 font-mono text-xs text-foreground whitespace-nowrap">
                     <Sparkles className="w-3 h-3 text-[#E8451C]" />
                     {t("specimen-status")}
                   </span>
