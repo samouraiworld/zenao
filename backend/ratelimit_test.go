@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"flag"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -300,5 +301,59 @@ func TestHTTPRateLimitShortCircuitsBeforeAuth(t *testing.T) {
 	nilHandler.ServeHTTP(recNil, reqNil)
 	if recNil.Code != http.StatusTooManyRequests {
 		t.Fatalf("expected nil HTTP limiter to fail closed with 429, got %d", recNil.Code)
+	}
+}
+
+func TestInjectStartEnvRateLimit(t *testing.T) {
+	origConf := conf
+	t.Cleanup(func() { conf = origConf })
+
+	resetWithDefaults := func() {
+		conf = config{}
+		flset := flag.NewFlagSet("test", flag.ContinueOnError)
+		conf.RegisterFlags(flset)
+	}
+
+	t.Run("defaults when unset", func(t *testing.T) {
+		resetWithDefaults()
+		t.Setenv("ZENAO_RATE_LIMIT_RPS", "")
+		t.Setenv("ZENAO_RATE_LIMIT_BURST", "")
+		if err := injectStartEnv(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if conf.rateLimitRPS != 10 || conf.rateLimitBurst != 20 {
+			t.Fatalf("expected default 10/20, got %d/%d", conf.rateLimitRPS, conf.rateLimitBurst)
+		}
+	})
+
+	t.Run("valid env overrides", func(t *testing.T) {
+		resetWithDefaults()
+		t.Setenv("ZENAO_RATE_LIMIT_RPS", "100")
+		t.Setenv("ZENAO_RATE_LIMIT_BURST", "200")
+		if err := injectStartEnv(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if conf.rateLimitRPS != 100 || conf.rateLimitBurst != 200 {
+			t.Fatalf("expected 100/200, got %d/%d", conf.rateLimitRPS, conf.rateLimitBurst)
+		}
+	})
+
+	for _, invalid := range []string{"0", "-1", "abc", "10001"} {
+		t.Run("invalid rps "+invalid, func(t *testing.T) {
+			resetWithDefaults()
+			t.Setenv("ZENAO_RATE_LIMIT_RPS", invalid)
+			t.Setenv("ZENAO_RATE_LIMIT_BURST", "20")
+			if err := injectStartEnv(); err == nil {
+				t.Fatalf("expected error for ZENAO_RATE_LIMIT_RPS=%q", invalid)
+			}
+		})
+		t.Run("invalid burst "+invalid, func(t *testing.T) {
+			resetWithDefaults()
+			t.Setenv("ZENAO_RATE_LIMIT_RPS", "10")
+			t.Setenv("ZENAO_RATE_LIMIT_BURST", invalid)
+			if err := injectStartEnv(); err == nil {
+				t.Fatalf("expected error for ZENAO_RATE_LIMIT_BURST=%q", invalid)
+			}
+		})
 	}
 }
