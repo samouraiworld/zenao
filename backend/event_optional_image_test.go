@@ -1,0 +1,86 @@
+package main
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	zenaov1 "github.com/samouraiworld/zenao/backend/zenao/v1"
+	"github.com/samouraiworld/zenao/backend/zeni"
+	"github.com/samouraiworld/zenao/backend/ztesting"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+)
+
+func TestCreateEventOptionalImageURIAndFallbacks(t *testing.T) {
+	db, _ := ztesting.SetupTestDB(t)
+	auth := &ticketPaymentStubAuth{}
+	orgAuth := auth.ensureAuthUser("posterless@example.com")
+	auth.user = orgAuth
+	_, err := db.CreateUser(orgAuth.ID)
+	require.NoError(t, err)
+
+	server := &ZenaoServer{
+		Logger: zap.NewNop(),
+		Auth:   auth,
+		DB:     db,
+	}
+
+	startUTC := uint64(time.Date(2026, 8, 12, 19, 0, 0, 0, time.UTC).Unix())
+	endUTC := uint64(time.Date(2026, 8, 12, 22, 0, 0, 0, time.UTC).Unix())
+
+	createResp, err := server.CreateEvent(context.Background(), connect.NewRequest(&zenaov1.CreateEventRequest{
+		Title:       "Coverless Architectural Salon",
+		Description: "An architectural salon hosted with a deterministic cover.",
+		ImageUri:    "",
+		StartDate:   startUTC,
+		EndDate:     endUTC,
+		Capacity:    40,
+		Location: &zenaov1.EventLocation{
+			Address: &zenaov1.EventLocation_Virtual{
+				Virtual: &zenaov1.AddressVirtual{Uri: "https://zenao.io"},
+			},
+		},
+	}))
+	require.NoError(t, err)
+
+	evt, err := db.GetEvent(createResp.Msg.Id)
+	require.NoError(t, err)
+	require.Equal(t, "", evt.ImageURI)
+
+	for _, fn := range []func() (string, error){
+		func() (string, error) {
+			html, _, err := ticketsConfirmationMailContent(evt, "Welcome", nil)
+			return html, err
+		},
+		func() (string, error) {
+			html, _, err := purchaseConfirmationMailContent(evt, purchaseTestOrder(), purchaseTestSeller(), "Confirmed")
+			return html, err
+		},
+		func() (string, error) {
+			html, _, err := eventBroadcastMailContent(evt, "Hello attendees, doors open at 19:00 UTC!")
+			return html, err
+		},
+		func() (string, error) {
+			html, _, err := communityNewEventMailContent(evt, &zeni.Community{DisplayName: "Studio"})
+			return html, err
+		},
+		func() (string, error) {
+			html, _, err := eventCancelledMailContent(evt)
+			return html, err
+		},
+	} {
+		html, renderErr := fn()
+		require.NoError(t, renderErr)
+		require.NotContains(t, html, `src="?img-width=`)
+		require.True(t, strings.Contains(html, "https://zenao.io/zenao-logo.png"))
+	}
+
+	ticket, err := zeni.NewTicket()
+	require.NoError(t, err)
+	pdfBytes, err := GeneratePDFTicket(evt, ticket.Secret(), "Alice", "alice@example.com", time.Unix(int64(startUTC), 0), nil, zap.NewNop())
+	require.NoError(t, err)
+	require.True(t, len(pdfBytes) > 100)
+}

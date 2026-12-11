@@ -7,13 +7,12 @@ import { Loader2, Lock } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
+import { EventImage } from "./event-image";
 import { EventPasswordProvider } from "@/components/providers/event-password-provider";
 import { useActiveAccount } from "@/components/providers/active-account-provider";
-import { AspectRatio } from "@/components/shadcn/aspect-ratio";
 import { Form } from "@/components/shadcn/form";
 import { ButtonWithChildren } from "@/components/widgets/buttons/button-with-children";
 import { FormFieldInputString } from "@/components/widgets/form/form-field-input-string";
-import { Web3Image } from "@/components/widgets/images/web3-image";
 import Heading from "@/components/widgets/texts/heading";
 import Text from "@/components/widgets/texts/text";
 import { useToast } from "@/hooks/use-toast";
@@ -193,19 +192,17 @@ export function ExclusiveEventGuard({
     <>
       <div className="flex flex-col gap-8 items-center justify-center w-full h-full">
         <div className="w-full max-w-[512px]">
-          <AspectRatio ratio={16 / 9}>
-            <Web3Image
-              src={imageUri}
-              sizes="(max-width: 768px) 100vw,
+          <EventImage
+            src={imageUri}
+            sizes="(max-width: 768px) 100vw,
             (max-width: 1200px) 50vw,
             33vw"
-              fill
-              alt={tImages("event")}
-              priority
-              fetchPriority="high"
-              className="flex w-full rounded-xl self-center object-cover"
-            />
-          </AspectRatio>
+            fill
+            alt={title || tImages("event")}
+            priority
+            fetchPriority="high"
+            className="rounded-xl"
+          />
         </div>
         <Heading level={2} size="2xl">
           {title}

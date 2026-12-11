@@ -13,8 +13,6 @@ interface PageProps {
   params: Promise<{ orgType: string; orgId: string; postId: string }>;
 }
 
-const COMMUNITY_BANNER_FALLBACK = "/images/community-image-fallback.png";
-
 export default async function SocialFeedPostPage({ params }: PageProps) {
   const queryClient = getQueryClient();
   const { orgType, orgId, postId } = await params;
@@ -65,17 +63,12 @@ export default async function SocialFeedPostPage({ params }: PageProps) {
   }
 
   let backgroundSrc = "";
-  let backgroundWidth = 0;
-  let backgroundHeight = 0;
+  const backgroundWidth = 3840;
+  const backgroundHeight = 720;
 
   try {
     const communityData = await queryClient.fetchQuery(communityInfo(orgId));
-    backgroundSrc =
-      communityData.bannerUri.length > 0
-        ? communityData.bannerUri
-        : COMMUNITY_BANNER_FALLBACK;
-    backgroundWidth = 3840;
-    backgroundHeight = 720;
+    backgroundSrc = communityData.bannerUri;
   } catch {
     notFound();
   }
@@ -83,11 +76,15 @@ export default async function SocialFeedPostPage({ params }: PageProps) {
   return (
     <HydrationBoundary state={dehydrate(queryClient)}>
       <ScreenContainer
-        background={{
-          src: backgroundSrc,
-          width: backgroundWidth,
-          height: backgroundHeight,
-        }}
+        background={
+          backgroundSrc.length > 0
+            ? {
+                src: backgroundSrc,
+                width: backgroundWidth,
+                height: backgroundHeight,
+              }
+            : undefined
+        }
       >
         <PostInfo
           orgType={orgType as OrgType}
