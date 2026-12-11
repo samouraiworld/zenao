@@ -10,6 +10,8 @@ import (
 	"go.uber.org/zap"
 )
 
+const maxTeamsPerUser = 10
+
 func (s *ZenaoServer) CreateTeam(
 	ctx context.Context,
 	req *connect.Request[zenaov1.CreateTeamRequest],
@@ -32,12 +34,11 @@ func (s *ZenaoServer) CreateTeam(
 
 	// Teams cannot create teams
 	teamID := req.Header().Get("X-Team-Id")
-	if teamID != "" {
+	if teamID != "" || zUser.IsTeam {
 		return nil, errors.New("teams cannot create other teams")
 	}
 
-	// Only pro plan users can create teams until feature is stabilized
-	if zUser.Plan != zeni.ProPlan {
+	if !s.FreeTeamsBroadcast && zUser.Plan != zeni.ProPlan {
 		return nil, errors.New("pro plan required to create teams")
 	}
 
@@ -47,7 +48,20 @@ func (s *ZenaoServer) CreateTeam(
 
 	team := (*zeni.User)(nil)
 	if err := s.DB.TxWithSpan(ctx, "db.CreateTeam", func(tx zeni.DB) error {
-		var err error
+		existingTeams, err := tx.GetUserTeams(zUser.ID)
+		if err != nil {
+			return err
+		}
+		ownedCount := 0
+		for _, t := range existingTeams {
+			if t.Role == zeni.RoleTeamOwner {
+				ownedCount++
+			}
+		}
+		if ownedCount >= maxTeamsPerUser {
+			return errors.New("team creation limit reached")
+		}
+
 		team, err = tx.CreateTeam(zUser.ID, req.Msg.DisplayName)
 		if err != nil {
 			return err

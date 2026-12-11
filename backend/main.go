@@ -69,6 +69,7 @@ type config struct {
 	resendSecretKey     string
 	discordtoken        string
 	maintenance         bool
+	freeTeamsBroadcast  bool
 	stripeWebhookSecret string
 	stripeSecretKey     string
 	platformFeeBps      int
@@ -97,6 +98,7 @@ func (conf *config) RegisterFlags(flset *flag.FlagSet) {
 	flset.StringVar(&conf.resendSecretKey, "resend-secret-key", "", "Resend secret key")
 	flset.StringVar(&conf.discordtoken, "discord-token", "", "Discord Token")
 	flset.BoolVar(&conf.maintenance, "maintenance", false, "Maintenance mode, disable all API calls except healthcheck")
+	flset.BoolVar(&conf.freeTeamsBroadcast, "free-teams-broadcast", true, "Allow non-Pro organizers to create teams and send event broadcasts")
 	flset.StringVar(&conf.stripeSecretKey, "stripe-secret-key", "", "Stripe secret key")
 	flset.StringVar(&conf.stripeWebhookSecret, "stripe-webhook-secret", "", "Stripe webhook signing secret")
 	flset.IntVar(&conf.platformFeeBps, "platform-fee-bps", 0, "Platform commission in basis points (0-1000)")
@@ -158,6 +160,17 @@ func injectStartEnv() error {
 	// Bool env vars
 	if val := os.Getenv("ZENAO_PAID_EVENTS_ENABLED"); val == "true" || val == "1" {
 		conf.paidEventsEnabled = true
+	}
+
+	if val := strings.TrimSpace(os.Getenv("ZENAO_FREE_TEAMS_BROADCAST")); val != "" {
+		switch strings.ToLower(val) {
+		case "true", "1":
+			conf.freeTeamsBroadcast = true
+		case "false", "0":
+			conf.freeTeamsBroadcast = false
+		default:
+			return fmt.Errorf("invalid ZENAO_FREE_TEAMS_BROADCAST %q", val)
+		}
 	}
 
 	if val := strings.TrimSpace(os.Getenv("ZENAO_PLATFORM_FEE_BPS")); val != "" {
@@ -249,6 +262,7 @@ func execStart(ctx context.Context) (retErr error) {
 		MailSender:          conf.mailSender,
 		DiscordToken:        conf.discordtoken,
 		Maintenance:         conf.maintenance,
+		FreeTeamsBroadcast:  conf.freeTeamsBroadcast,
 		StripeSecretKey:     conf.stripeSecretKey,
 		StripeWebhookSecret: conf.stripeWebhookSecret,
 		PaidEventsEnabled:   conf.paidEventsEnabled,

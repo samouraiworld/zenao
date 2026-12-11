@@ -1,14 +1,12 @@
-import { Forklift, Calendar, type LucideIcon, BoxesIcon } from "lucide-react";
+import { Calendar, type LucideIcon, BoxesIcon } from "lucide-react";
 import { useMemo } from "react";
 
 export interface NavSubItem {
   title: string;
   url: string;
   icon?: LucideIcon;
-  comingSoon?: boolean;
   newTab?: boolean;
   isNew?: boolean;
-  requiresPro?: boolean;
 }
 
 export interface NavMainItem {
@@ -18,10 +16,8 @@ export interface NavMainItem {
   subItems?:
     | NavSubItem[]
     | ((pathname: string, id: string | undefined) => NavSubItem[] | undefined);
-  comingSoon?: boolean;
   newTab?: boolean;
   isNew?: boolean;
-  requiresPro?: boolean;
 }
 
 export interface NavGroup {
@@ -65,7 +61,6 @@ export const useSidebarItems: () => NavGroup[] = () =>
                   {
                     title: "broadcast",
                     url: `/dashboard/event/${id}/broadcast`,
-                    requiresPro: true,
                   },
                 ];
               }
@@ -104,12 +99,6 @@ export const useSidebarItems: () => NavGroup[] = () =>
                 ];
               }
             },
-          },
-          {
-            title: "settings",
-            url: "/dashboard/coming-soon",
-            icon: Forklift,
-            comingSoon: true,
           },
         ],
       },

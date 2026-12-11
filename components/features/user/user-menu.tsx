@@ -20,7 +20,6 @@ import { ReactNode, useState } from "react";
 import { useTheme } from "next-themes";
 import { UserAvatar } from "./user";
 import { CreateTeamDialog } from "@/components/dialogs/create-team-dialog";
-import { UpgradePlanDialog } from "@/components/dialogs/upgrade-plan-dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -33,8 +32,6 @@ import { cn } from "@/lib/tailwind";
 import { useAccountSwitcher } from "@/hooks/use-account-switcher";
 import { profileOptions } from "@/lib/queries/profile";
 import { userInfoOptions } from "@/lib/queries/user";
-import RoleBasedViewMode from "@/components/widgets/permissions/view-mode";
-import { planSchema } from "@/types/schemas";
 import {
   type Locale,
   locales,
@@ -74,8 +71,6 @@ export function UserMenu({
   );
 
   const userId = userInfo?.userId || "";
-  const result = planSchema.safeParse(userInfo?.plan || "free");
-  const plan = result.success ? result.data : "free";
   const displayName = profile?.displayName || "";
 
   const {
@@ -92,7 +87,6 @@ export function UserMenu({
 
   const [isLangExpanded, setIsLangExpanded] = useState(false);
   const [isThemeExpanded, setIsThemeExpanded] = useState(false);
-  const [isUpgradeOpen, setIsUpgradeOpen] = useState(false);
 
   const { theme, setTheme } = useTheme();
   const tTheme = useTranslations("components.toggle-theme-button");
@@ -131,11 +125,6 @@ export function UserMenu({
             <div className="flex-1">
               <div className="flex items-center gap-2">
                 <span className="font-medium">{displayName}</span>
-                {plan === "pro" && (
-                  <span className="bg-muted text-muted-foreground text-xs font-medium px-2 py-0.5 rounded">
-                    Pro
-                  </span>
-                )}
               </div>
               <div className="text-xs text-muted-foreground">
                 {t("personal-account")}
@@ -144,71 +133,47 @@ export function UserMenu({
             {isPersonalActive && <Check className="size-4" />}
           </DropdownMenuItem>
 
-          {/* Teams (dashboard only & pro plan) */}
+          {/* Teams (dashboard only) */}
           {variant === "dashboard" && (
-            <RoleBasedViewMode allowedRoles={["pro"]} roles={[plan]}>
-              <>
-                {teams.map((team) => (
-                  <DropdownMenuItem
-                    key={team.teamId}
-                    onClick={() => handleSwitchToTeam(team.teamId)}
-                    className="flex items-center gap-2 cursor-pointer"
-                  >
-                    <div className={avatarClassName}>
-                      <UserAvatar
-                        userId={team.teamId}
-                        className={avatarClassName}
-                        size="md"
-                      />
-                    </div>
-                    <div className="flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium">{team.displayName}</span>
-                        {team.plan === "pro" && (
-                          <span className="bg-muted text-muted-foreground text-xs font-medium px-2 py-0.5 rounded">
-                            Pro
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-xs text-muted-foreground">
-                        {t("team")}
-                      </div>
-                    </div>
-                    {activeAccount?.type === "team" &&
-                      activeAccount.id === team.teamId && (
-                        <Check className="size-4" />
-                      )}
-                  </DropdownMenuItem>
-                ))}
-
+            <>
+              {teams.map((team) => (
                 <DropdownMenuItem
-                  onClick={() => setIsCreateTeamOpen(true)}
+                  key={team.teamId}
+                  onClick={() => handleSwitchToTeam(team.teamId)}
                   className="flex items-center gap-2 cursor-pointer"
                 >
-                  <div className="flex size-7 items-center justify-center rounded-full border border-dashed sm:size-8">
-                    <Plus className="size-4" />
+                  <div className={avatarClassName}>
+                    <UserAvatar
+                      userId={team.teamId}
+                      className={avatarClassName}
+                      size="md"
+                    />
                   </div>
-                  <span>{t("create-team")}</span>
+                  <div className="flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium">{team.displayName}</span>
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      {t("team")}
+                    </div>
+                  </div>
+                  {activeAccount?.type === "team" &&
+                    activeAccount.id === team.teamId && (
+                      <Check className="size-4" />
+                    )}
                 </DropdownMenuItem>
-              </>
-            </RoleBasedViewMode>
-          )}
+              ))}
 
-          {/* Teams creation is a Pro feature: show a Pro-badged entry that
-              opens the upgrade dialog instead of hiding it entirely */}
-          {variant === "dashboard" && plan !== "pro" && (
-            <DropdownMenuItem
-              onClick={() => setIsUpgradeOpen(true)}
-              className="flex items-center gap-2 cursor-pointer"
-            >
-              <div className="flex size-7 items-center justify-center rounded-full border border-dashed sm:size-8">
-                <Plus className="size-4" />
-              </div>
-              <span className="flex-1">{t("create-team-pro")}</span>
-              <span className="bg-muted text-muted-foreground text-xs font-medium px-2 py-0.5 rounded">
-                Pro
-              </span>
-            </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => setIsCreateTeamOpen(true)}
+                className="flex items-center gap-2 cursor-pointer"
+              >
+                <div className="flex size-7 items-center justify-center rounded-full border border-dashed sm:size-8">
+                  <Plus className="size-4" />
+                </div>
+                <span>{t("create-team")}</span>
+              </DropdownMenuItem>
+            </>
           )}
 
           <DropdownMenuSeparator />
@@ -332,14 +297,6 @@ export function UserMenu({
           open={isCreateTeamOpen}
           onOpenChange={setIsCreateTeamOpen}
           userId={userId}
-        />
-      )}
-
-      {variant === "dashboard" && (
-        <UpgradePlanDialog
-          open={isUpgradeOpen}
-          onOpenChange={setIsUpgradeOpen}
-          currentPlan={plan}
         />
       )}
     </>

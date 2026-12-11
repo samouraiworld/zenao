@@ -1,6 +1,7 @@
 package main
 
 import (
+	"sync"
 	"time"
 
 	"github.com/resend/resend-go/v2"
@@ -18,10 +19,16 @@ type ZenaoServer struct {
 	MailSender              string
 	DiscordToken            string
 	Maintenance             bool
+	FreeTeamsBroadcast      bool
 	StripeWebhookSecret     string
 	StripeSecretKey         string
 	StripeOnboardingGateway stripeOnboardingGateway
 	StripeOnboardingClock   func() time.Time
 	PaidEventsEnabled       bool
 	PaymentProviders        map[string]payment.Payment
+
+	broadcastMu            sync.Mutex
+	broadcastCooldown      map[string]time.Time
+	broadcastNow           func() time.Time
+	maxBroadcastRecipients int
 }
