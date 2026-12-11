@@ -5,15 +5,9 @@ import { useMemo } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
-import Link from "next/link";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useSelectedLayoutSegment } from "next/navigation";
-import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from "@/components/shadcn/tabs";
+import RoutedTabNav from "@/components/widgets/tabs/routed-tab-nav";
 import { Separator } from "@/components/shadcn/separator";
 import { userInfoOptions } from "@/lib/queries/user";
 import { eventUserRoles } from "@/lib/queries/event-users";
@@ -36,33 +30,27 @@ export function EventTabs({
   const section = useSelectedLayoutSegment() || "description";
 
   return (
-    <Tabs value={section} className="w-full min-h-[300px]">
-      <TabsList className="flex w-full bg-transparent p-0 m-0 overflow-auto justify-start">
-        <Link href={`/event/${eventId}`} scroll={false}>
-          <TabsTrigger
-            value="description"
-            className="w-fit p-2 data-[state=active]:font-semibold hover:bg-secondary/80"
-          >
-            {t("about-event")}
-          </TabsTrigger>
-        </Link>
-        <Link href={`/event/${eventId}/feed`} scroll={false}>
-          <TabsTrigger
-            value="feed"
-            className="w-fit p-2 data-[state=active]:font-semibold hover:bg-secondary/80"
-          >
-            {t("discussion")}
-          </TabsTrigger>
-        </Link>
-        <Link href={`/event/${eventId}/votes`} scroll={false}>
-          <TabsTrigger
-            value="votes"
-            className="w-fit p-2 data-[state=active]:font-semibold hover:bg-secondary/80"
-          >
-            {t("votes")}
-          </TabsTrigger>
-        </Link>
-      </TabsList>
+    <div className="w-full min-h-[300px]">
+      <RoutedTabNav
+        activeValue={section}
+        items={[
+          {
+            value: "description",
+            href: `/event/${eventId}`,
+            label: t("about-event"),
+          },
+          {
+            value: "feed",
+            href: `/event/${eventId}/feed`,
+            label: t("discussion"),
+          },
+          {
+            value: "votes",
+            href: `/event/${eventId}/votes`,
+            label: t("votes"),
+          },
+        ]}
+      />
       <Separator className="mb-3" />
 
       <div className="flex flex-col gap-4">
@@ -75,7 +63,7 @@ export function EventTabs({
           </MainEventSectionsContent>
         </div>
       </div>
-    </Tabs>
+    </div>
   );
 }
 
@@ -125,7 +113,7 @@ function MainEventSectionsContent({
       {section !== "description" && isMember && (
         <SocialFeedForm orgId={eventId} orgType="event" form={form} />
       )}
-      <TabsContent value={section}>{children}</TabsContent>
+      {children}
     </>
   );
 }

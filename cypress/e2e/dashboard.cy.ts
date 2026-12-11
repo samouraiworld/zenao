@@ -143,18 +143,3 @@ describe("dashboard", () => {
     });
   });
 });
-
-Cypress.Commands.add("accessCreateEventPage", () => {
-  // start from dashboard page
-  cy.visit("/dashboard");
-
-  // click on home create button
-  cy.get(
-    'button[aria-label="quick menu create"][data-sidebar="menu-button"]',
-  ).click();
-
-  cy.get('[role="menu"]').should("be.visible");
-
-  // click on create button from sidebar
-  cy.get('a[href="/dashboard/event/create"] > div[role="menuitem"]').click();
-});

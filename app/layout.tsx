@@ -209,10 +209,35 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  userScalable: false,
   initialScale: 1,
-  maximumScale: 1,
 };
+
+const HEALTH_CACHE_TTL_MS = 15_000;
+const HEALTH_TIMEOUT_MS = 400;
+let cachedHealth: { maintenance: boolean; expiresAt: number } | null = null;
+
+async function getMaintenanceStatus(): Promise<boolean> {
+  const now = Date.now();
+  if (cachedHealth && now < cachedHealth.expiresAt) {
+    return cachedHealth.maintenance;
+  }
+
+  try {
+    const health = await zenaoClient.health(
+      {},
+      { signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) },
+    );
+    const maintenance = !!health.maintenance;
+    cachedHealth = {
+      maintenance,
+      expiresAt: now + HEALTH_CACHE_TTL_MS,
+    };
+    return maintenance;
+  } catch {
+    // Backend unreachable (build time, timeout, or transient failure) — fail open
+    return false;
+  }
+}
 
 export default async function RootLayout({
   children,
@@ -229,13 +254,7 @@ export default async function RootLayout({
   // to update the client to latest now, use `useLayoutNow`
   const contextNow = new Date();
 
-  let maintenance = false;
-  try {
-    const health = await zenaoClient.health({});
-    maintenance = !!health.maintenance;
-  } catch {
-    // Backend unreachable (build time or transient failure) — assume non-maintenance
-  }
+  const maintenance = await getMaintenanceStatus();
   if (maintenance) {
     return (
       <html suppressHydrationWarning lang={locale}>

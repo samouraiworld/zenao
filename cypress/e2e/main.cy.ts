@@ -182,7 +182,7 @@ describe("main", () => {
     cy.get("h2").contains(testEventLocation).should("be.visible");
 
     // Go Description tab
-    cy.get("button").contains("About event").click();
+    cy.get("nav a").contains("About event").click();
     cy.get("p")
       .contains("Don’t miss out—RSVP now and bring your testing A-game!")
       .should("be.visible"); // desc
@@ -213,7 +213,7 @@ describe("main", () => {
     logout();
 
     // Go Description tab
-    cy.get("button").contains("Discussions").click();
+    cy.get("nav a").contains("Discussions").click();
 
     // SocialFeedForm should not exist
     cy.get('textarea[placeholder="Dont\'t be shy, say something!"]').should(
@@ -223,7 +223,7 @@ describe("main", () => {
     login();
 
     // Go to feed tab
-    cy.get("button").contains("Discussions").click();
+    cy.get("nav a").contains("Discussions").click();
 
     // SocialFeedForm should exist
     cy.get(`textarea[placeholder="Don't be shy, say something!"]`)
@@ -259,7 +259,7 @@ describe("main", () => {
     });
 
     // Go to feed tab
-    cy.get("button").contains("Discussions").click();
+    cy.get("nav a").contains("Discussions").click();
 
     cy.url().should("contain", "/feed");
 
@@ -287,7 +287,7 @@ describe("main", () => {
     cy.get('button[aria-label="submit post"]').click();
 
     // Views polls
-    cy.get("button").contains("Votes").click();
+    cy.get("nav a").contains("Votes").click();
 
     cy.get("p").contains(testStandardPost).should("be.visible");
     cy.get("p").contains("Answer 1").should("be.visible");
@@ -318,7 +318,7 @@ describe("main", () => {
     login();
 
     // Go Description tab
-    cy.get("button").contains("Discussions").click();
+    cy.get("nav a").contains("Discussions").click();
 
     cy.url().should("contain", "/feed");
 
@@ -474,13 +474,13 @@ describe("main", () => {
     cy.url().should("contain", "/community/");
 
     // Check sections
-    cy.get("button")
+    cy.get("nav a")
       .contains("Chat")
-      .should("have.attr", "aria-selected", "true");
+      .should("have.attr", "aria-current", "page");
 
-    cy.get("button").contains("Votes").click();
-    cy.get("button").contains("Events").click();
-    cy.get("button").contains("Members").click();
+    cy.get("nav a").contains("Votes").click();
+    cy.get("nav a").contains("Events").click();
+    cy.get("nav a").contains("Members").click();
   });
 
   it("send community feed standard post", () => {
@@ -504,7 +504,7 @@ describe("main", () => {
     });
 
     // Go to chat tab
-    cy.get("button").contains("Chat").click();
+    cy.get("nav a").contains("Chat").click();
 
     // SocialFeedForm should exist
     cy.get(`textarea[placeholder="Don't be shy, say something!"]`)
@@ -539,7 +539,7 @@ describe("main", () => {
     });
 
     // Go to chat tab
-    cy.get("button").contains("Chat").click();
+    cy.get("nav a").contains("Chat").click();
 
     // Channge type of post
     cy.get('button[aria-label="set type post"]').click();
@@ -565,7 +565,7 @@ describe("main", () => {
     cy.get('button[aria-label="submit post"]').click();
 
     // Views polls
-    cy.get("button").contains("Votes").click();
+    cy.get("nav a").contains("Votes").click();
 
     cy.get("p").contains(testStandardPost).should("be.visible");
     cy.get("p").contains("Answer 1").should("be.visible");
@@ -599,7 +599,7 @@ describe("main", () => {
     });
 
     // Go to chat tab
-    cy.get("button").contains("Chat").click();
+    cy.get("nav a").contains("Chat").click();
 
     // SocialFeedForm should exist
     cy.get(`textarea[placeholder="Don't be shy, say something!"]`)

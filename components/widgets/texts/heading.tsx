@@ -40,8 +40,9 @@ export interface HeadingProps
     VariantProps<typeof headingVariants> {}
 
 const Heading = React.forwardRef<HTMLHeadingElement, HeadingProps>(
-  ({ className, variant, size, level, ...props }, ref) => {
-    const Tag = `h${level}` as "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
+  ({ className, variant, size, level = 1, ...props }, ref) => {
+    const safeLevel = level ?? 1;
+    const Tag = `h${safeLevel}` as "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
 
     return (
       <Tag

@@ -2,16 +2,10 @@
 
 import { Suspense } from "react";
 import { useTranslations } from "next-intl";
-import Link from "next/link";
 
 import { Loader2 } from "lucide-react";
 import { Separator } from "@/components/shadcn/separator";
-import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from "@/components/shadcn/tabs";
+import RoutedTabNav from "@/components/widgets/tabs/routed-tab-nav";
 import { ProfileTabsSchemaType } from "@/types/schemas";
 import ProfileEvents from "@/app/(general)/profile/[userId]/[tab]/events";
 import ProfilePortfolio from "@/app/(general)/profile/[userId]/[tab]/portfolio";
@@ -31,41 +25,38 @@ function ProfileMainSections({
   const t = useTranslations("profile-info");
 
   return (
-    <Tabs value={section} className="w-full">
-      <TabsList className="flex w-full bg-transparent p-0 m-0 overflow-auto justify-start">
-        <Link href={`/profile/${userId}`}>
-          <TabsTrigger
-            value="events"
-            className="w-fit p-2 data-[state=active]:font-semibold hover:bg-secondary/80"
-          >
-            {t("events")}
-          </TabsTrigger>
-        </Link>
-        <Link href={`/profile/${userId}/portfolio`}>
-          <TabsTrigger
-            value="portfolio"
-            className="w-fit p-2 data-[state=active]:font-semibold hover:bg-secondary/80"
-          >
-            {t("portfolio")}
-          </TabsTrigger>
-        </Link>
-      </TabsList>
+    <div className="w-full">
+      <RoutedTabNav
+        activeValue={section}
+        items={[
+          {
+            value: "events",
+            href: `/profile/${userId}`,
+            label: t("events"),
+          },
+          {
+            value: "portfolio",
+            href: `/profile/${userId}/portfolio`,
+            label: t("portfolio"),
+          },
+        ]}
+      />
 
       <Separator className="mb-3" />
 
       <div className="flex flex-col gap-6 min-h-0 pt-4">
-        <TabsContent value="events">
+        {section === "events" && (
           <Suspense fallback={<PostCardSkeleton />}>
             <ProfileEvents userId={userId} now={now} />
           </Suspense>
-        </TabsContent>
-        <TabsContent value="portfolio">
+        )}
+        {section === "portfolio" && (
           <Suspense fallback={<Loader2 className="animate-spin" />}>
             <ProfilePortfolio userId={userId} />
           </Suspense>
-        </TabsContent>
+        )}
       </div>
-    </Tabs>
+    </div>
   );
 }
 export default ProfileMainSections;
