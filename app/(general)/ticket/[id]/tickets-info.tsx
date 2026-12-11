@@ -17,7 +17,7 @@ import { eventOptions } from "@/lib/queries/event";
 import { eventTickets } from "@/lib/queries/ticket";
 import { TicketCard } from "@/components/features/ticket/ticket-card";
 import { useLayoutTimezone } from "@/hooks/use-layout-timezone";
-import { locationTimezone } from "@/lib/event-location";
+import { resolveEventTimezone } from "@/lib/event-location";
 
 type TicketsInfoProps = {
   id: string;
@@ -29,7 +29,7 @@ export function TicketsInfo({ id }: TicketsInfoProps) {
   const { data: tickets } = useSuspenseQuery(eventTickets(id, getToken));
 
   const location = makeLocationFromEvent(event.location);
-  const eventTimezone = locationTimezone(location);
+  const eventTimezone = resolveEventTimezone(location, event.timezone);
   const timezone = useLayoutTimezone(eventTimezone);
 
   const t = useTranslations("tickets");

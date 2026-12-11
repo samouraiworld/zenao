@@ -82,6 +82,7 @@ func (s *ZenaoServer) ListEvents(ctx context.Context, req *connect.Request[zenao
 				EndDate:      evt.EndDate.Unix(),
 				Capacity:     evt.Capacity,
 				Location:     evt.Location,
+				Timezone:     optionalEventTimezone(evt.IANATimezone),
 				Participants: st.Participants,
 				CheckedIn:    st.CheckedIn,
 				Discoverable: evt.Discoverable,

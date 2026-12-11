@@ -274,6 +274,11 @@ table "events" {
     null = true
     type = text
   }
+  column "timezone" {
+    null    = false
+    type    = text
+    default = ""
+  }
   column "loc_lat" {
     null = true
     type = real

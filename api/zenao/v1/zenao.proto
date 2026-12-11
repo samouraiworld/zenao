@@ -194,6 +194,7 @@ message CreateEventRequest {
   string community_id = 14; // optional
   bool community_email = 15;
   repeated EventPriceGroup prices_groups = 16;
+  optional string timezone = 17; // explicit IANA timezone (e.g. Europe/Paris)
 }
 
 message CreateEventResponse { string id = 1; }
@@ -220,6 +221,7 @@ message EditEventRequest {
   string community_id = 15; // optional
   bool community_email = 16;
   repeated EventPriceGroup prices_groups = 17;
+  optional string timezone = 18; // explicit IANA timezone (e.g. Europe/Paris)
 }
 
 message EditEventResponse { string id = 1; }
@@ -350,6 +352,7 @@ message EventInfo {
   uint32 checked_in = 13;
   bool discoverable = 14;
   repeated EventPriceGroup prices_groups = 15;
+  optional string timezone = 16; // explicit IANA timezone (redacted on locked guarded events)
 }
 
 message EventPriceGroup {

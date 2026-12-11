@@ -93,6 +93,7 @@ func (s *ZenaoServer) ListEventsByUserRoles(ctx context.Context, req *connect.Re
 				EndDate:      ewr.Event.EndDate.Unix(),
 				Capacity:     ewr.Event.Capacity,
 				Location:     ewr.Event.Location,
+				Timezone:     optionalEventTimezone(ewr.Event.IANATimezone),
 				Participants: participants,
 				CheckedIn:    checkedIn,
 				Discoverable: ewr.Event.Discoverable,

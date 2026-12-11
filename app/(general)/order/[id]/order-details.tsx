@@ -21,7 +21,7 @@ import { orderDetails } from "@/lib/queries/order";
 import { TicketCard } from "@/components/features/ticket/ticket-card";
 import { makeLocationFromEvent } from "@/lib/location";
 import { useLayoutTimezone } from "@/hooks/use-layout-timezone";
-import { locationTimezone } from "@/lib/event-location";
+import { resolveEventTimezone } from "@/lib/event-location";
 import { formatPrice } from "@/lib/pricing";
 
 type OrderDetailsProps = {
@@ -42,7 +42,7 @@ export function OrderDetails({ orderId }: OrderDetailsProps) {
   );
   const eventStarted = Date.now() > Number(event.startDate) * 1000;
   const location = makeLocationFromEvent(event.location);
-  const eventTimezone = locationTimezone(location);
+  const eventTimezone = resolveEventTimezone(location, event.timezone);
   const timezone = useLayoutTimezone(eventTimezone);
 
   const totalLabel = formatPrice(

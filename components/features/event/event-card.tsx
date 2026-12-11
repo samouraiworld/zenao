@@ -10,7 +10,7 @@ import { UserAvatarWithName } from "../user/user";
 import { EventImage } from "./event-image";
 import { makeLocationFromEvent } from "@/lib/location";
 import { useLayoutTimezone } from "@/hooks/use-layout-timezone";
-import { locationTimezone } from "@/lib/event-location";
+import { resolveEventTimezone } from "@/lib/event-location";
 import { formatEventDateInTimeZone } from "@/lib/event-time";
 import {
   Tooltip,
@@ -52,7 +52,7 @@ export function EventCard({
 }) {
   const iconSize = 16;
   const location = makeLocationFromEvent(evt.location);
-  const eventTimezone = locationTimezone(location);
+  const eventTimezone = resolveEventTimezone(location, evt.timezone);
   const timezone = useLayoutTimezone(eventTimezone);
   const t = useTranslations("event-card");
   const tImages = useTranslations("images");

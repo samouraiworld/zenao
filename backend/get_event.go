@@ -111,6 +111,7 @@ func (s *ZenaoServer) GetEvent(ctx context.Context, req *connect.Request[zenaov1
 		EndDate:      evt.EndDate.Unix(),
 		Capacity:     evt.Capacity,
 		Location:     evt.Location,
+		Timezone:     optionalEventTimezone(evt.IANATimezone),
 		Participants: participants,
 		CheckedIn:    checkedIn,
 		Discoverable: evt.Discoverable,

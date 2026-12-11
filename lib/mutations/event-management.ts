@@ -1,7 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { getQueryClient } from "../get-query-client";
 import { eventGatekeepersEmails, eventOptions } from "../queries/event";
-import { currentTimezone } from "../time";
+import { locationTimezone } from "../event-location";
 import { GetToken } from "../utils";
 import { EventFormSchemaType } from "@/types/schemas";
 import { zenaoClient } from "@/lib/zenao-client";
@@ -59,6 +59,7 @@ export const useCreateEvent = () => {
       }
 
       const sanitizedPriceGroups = sanitizePriceGroupsForCommunity(data);
+      const timezone = locationTimezone(data.location) ?? "";
       const event = await zenaoClient.createEvent(
         {
           ...data,
@@ -68,6 +69,7 @@ export const useCreateEvent = () => {
           pricesGroups: sanitizedPriceGroups,
           communityId: data.communityId || "",
           communityEmail: true,
+          timezone,
         },
         {
           headers: buildHeaders(token),
@@ -110,7 +112,7 @@ export const useEditEvent = (getToken: GetToken) => {
         case "custom":
           value = {
             address: data.location.address,
-            timezone: currentTimezone(),
+            timezone: data.location.timeZone,
           };
           break;
         case "virtual":
@@ -129,6 +131,7 @@ export const useEditEvent = (getToken: GetToken) => {
       }
 
       const sanitizedPriceGroups = sanitizePriceGroupsForCommunity(data);
+      const timezone = locationTimezone(data.location) ?? "";
       await zenaoClient.editEvent(
         {
           ...data,
@@ -140,6 +143,7 @@ export const useEditEvent = (getToken: GetToken) => {
           pricesGroups: sanitizedPriceGroups,
           communityId: data.communityId || "",
           communityEmail: true,
+          timezone,
         },
         {
           headers: buildHeaders(token),

@@ -475,6 +475,7 @@ export const eventInfoSchema = z.object({
   checkedIn: z.number(),
   participants: z.number(),
   location: eventInfoLocationSchema.optional(),
+  timezone: z.string().optional(),
   privacy: eventInfoPrivacySchema.optional(),
   discoverable: z.boolean(),
   pricesGroups: z.array(eventPriceGroupSchema).default([]),

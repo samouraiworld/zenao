@@ -29,6 +29,9 @@ func (s *ZenaoServer) EditEvent(
 	if err := validateEvent(req.Msg.StartDate, req.Msg.EndDate, req.Msg.Title, req.Msg.Description, req.Msg.Location, req.Msg.ImageUri, req.Msg.Capacity, req.Msg.TicketPrice, req.Msg.Password); err != nil {
 		return nil, fmt.Errorf("invalid input: %w", err)
 	}
+	if err := normalizeAndValidateOptionalTimezone(req.Msg.Timezone); err != nil {
+		return nil, fmt.Errorf("invalid input: %w", err)
+	}
 	if err := validatePriceGroups(req.Msg.PricesGroups); err != nil {
 		return nil, fmt.Errorf("invalid price groups: %w", err)
 	}

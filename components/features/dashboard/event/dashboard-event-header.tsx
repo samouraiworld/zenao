@@ -20,7 +20,7 @@ import { EventFormSchemaType } from "@/types/schemas";
 import { useDashboardEventContext } from "@/components/providers/dashboard-event-context-provider";
 import RoleBasedViewMode from "@/components/widgets/permissions/view-mode";
 import { useLayoutTimezone } from "@/hooks/use-layout-timezone";
-import { locationTimezone } from "@/lib/event-location";
+import { resolveEventTimezone } from "@/lib/event-location";
 import { formatEventDateInTimeZone } from "@/lib/event-time";
 
 interface DashboardEventHeaderProps {
@@ -36,7 +36,9 @@ export default function DashboardEventHeader({
   const tImages = useTranslations("images");
   const t = useTranslations("dashboard.eventDetails.header");
   const { eventInfo, roles } = useDashboardEventContext();
-  const timezone = useLayoutTimezone(locationTimezone(location));
+  const timezone = useLayoutTimezone(
+    resolveEventTimezone(location, eventInfo.timezone),
+  );
 
   return (
     <div className="flex flex-col gap-8">

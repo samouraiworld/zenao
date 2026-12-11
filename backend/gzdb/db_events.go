@@ -39,6 +39,7 @@ func (g *gormZenaoDB) CreateEvent(creatorID string, organizersIDs []string, gate
 		Capacity:     req.Capacity,
 		Discoverable: req.Discoverable,
 		PasswordHash: passwordHash,
+		Timezone:     req.GetTimezone(),
 	}
 	if err := evt.SetLocation(req.Location); err != nil {
 		return nil, fmt.Errorf("convert location: %w", err)
@@ -163,6 +164,7 @@ func (g *gormZenaoDB) EditEvent(eventID string, organizersIDs []string, gatekeep
 		Capacity:     req.Capacity,
 		Discoverable: req.Discoverable,
 		PasswordHash: passwordHash,
+		Timezone:     req.GetTimezone(),
 	}
 	if err := evt.SetLocation(req.Location); err != nil {
 		return nil, err
@@ -195,6 +197,12 @@ func (g *gormZenaoDB) EditEvent(eventID string, organizersIDs []string, gatekeep
 	// we should rewrite this if db become bottleneck
 	if req.UpdatePassword && req.Password == "" {
 		if err := g.db.Model(&Event{}).Where("id = ?", evtIDInt).Update("password_hash", "").Error; err != nil {
+			return nil, err
+		}
+	}
+
+	if req.Timezone != nil && *req.Timezone == "" {
+		if err := g.db.Model(&Event{}).Where("id = ?", evtIDInt).Update("timezone", "").Error; err != nil {
 			return nil, err
 		}
 	}

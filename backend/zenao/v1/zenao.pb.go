@@ -7,14 +7,13 @@
 package zenaov1
 
 import (
-	reflect "reflect"
-	sync "sync"
-	unsafe "unsafe"
-
 	v11 "github.com/samouraiworld/zenao/backend/feeds/v1"
 	v1 "github.com/samouraiworld/zenao/backend/polls/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	reflect "reflect"
+	sync "sync"
+	unsafe "unsafe"
 )
 
 const (
@@ -1016,6 +1015,7 @@ type CreateEventRequest struct {
 	CommunityId    string                 `protobuf:"bytes,14,opt,name=community_id,json=communityId,proto3" json:"community_id,omitempty"` // optional
 	CommunityEmail bool                   `protobuf:"varint,15,opt,name=community_email,json=communityEmail,proto3" json:"community_email,omitempty"`
 	PricesGroups   []*EventPriceGroup     `protobuf:"bytes,16,rep,name=prices_groups,json=pricesGroups,proto3" json:"prices_groups,omitempty"`
+	Timezone       *string                `protobuf:"bytes,17,opt,name=timezone,proto3,oneof" json:"timezone,omitempty"` // explicit IANA timezone (e.g. Europe/Paris)
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -1153,6 +1153,13 @@ func (x *CreateEventRequest) GetPricesGroups() []*EventPriceGroup {
 		return x.PricesGroups
 	}
 	return nil
+}
+
+func (x *CreateEventRequest) GetTimezone() string {
+	if x != nil && x.Timezone != nil {
+		return *x.Timezone
+	}
+	return ""
 }
 
 type CreateEventResponse struct {
@@ -1298,6 +1305,7 @@ type EditEventRequest struct {
 	CommunityId    string                 `protobuf:"bytes,15,opt,name=community_id,json=communityId,proto3" json:"community_id,omitempty"` // optional
 	CommunityEmail bool                   `protobuf:"varint,16,opt,name=community_email,json=communityEmail,proto3" json:"community_email,omitempty"`
 	PricesGroups   []*EventPriceGroup     `protobuf:"bytes,17,rep,name=prices_groups,json=pricesGroups,proto3" json:"prices_groups,omitempty"`
+	Timezone       *string                `protobuf:"bytes,18,opt,name=timezone,proto3,oneof" json:"timezone,omitempty"` // explicit IANA timezone (e.g. Europe/Paris)
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -1449,6 +1457,13 @@ func (x *EditEventRequest) GetPricesGroups() []*EventPriceGroup {
 		return x.PricesGroups
 	}
 	return nil
+}
+
+func (x *EditEventRequest) GetTimezone() string {
+	if x != nil && x.Timezone != nil {
+		return *x.Timezone
+	}
+	return ""
 }
 
 type EditEventResponse struct {
@@ -2804,6 +2819,7 @@ type EventInfo struct {
 	CheckedIn     uint32                 `protobuf:"varint,13,opt,name=checked_in,json=checkedIn,proto3" json:"checked_in,omitempty"`
 	Discoverable  bool                   `protobuf:"varint,14,opt,name=discoverable,proto3" json:"discoverable,omitempty"`
 	PricesGroups  []*EventPriceGroup     `protobuf:"bytes,15,rep,name=prices_groups,json=pricesGroups,proto3" json:"prices_groups,omitempty"`
+	Timezone      *string                `protobuf:"bytes,16,opt,name=timezone,proto3,oneof" json:"timezone,omitempty"` // explicit IANA timezone (redacted on locked guarded events)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2941,6 +2957,13 @@ func (x *EventInfo) GetPricesGroups() []*EventPriceGroup {
 		return x.PricesGroups
 	}
 	return nil
+}
+
+func (x *EventInfo) GetTimezone() string {
+	if x != nil && x.Timezone != nil {
+		return *x.Timezone
+	}
+	return ""
 }
 
 type EventPriceGroup struct {
@@ -7628,7 +7651,7 @@ const file_zenao_v1_zenao_proto_rawDesc = "" +
 	"\x02to\x18\x06 \x01(\x03R\x02to\x12M\n" +
 	"\x13discoverable_filter\x18\a \x01(\x0e2\x1c.zenao.v1.DiscoverableFilterR\x12discoverableFilter\"L\n" +
 	"\x1dListEventsByUserRolesResponse\x12+\n" +
-	"\x06events\x18\x01 \x03(\v2\x13.zenao.v1.EventUserR\x06events\"\xa5\x04\n" +
+	"\x06events\x18\x01 \x03(\v2\x13.zenao.v1.EventUserR\x06events\"\xd3\x04\n" +
 	"\x12CreateEventRequest\x12\x14\n" +
 	"\x05title\x18\x01 \x01(\tR\x05title\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x1b\n" +
@@ -7648,12 +7671,14 @@ const file_zenao_v1_zenao_proto_rawDesc = "" +
 	"\fdiscoverable\x18\r \x01(\bR\fdiscoverable\x12!\n" +
 	"\fcommunity_id\x18\x0e \x01(\tR\vcommunityId\x12'\n" +
 	"\x0fcommunity_email\x18\x0f \x01(\bR\x0ecommunityEmail\x12>\n" +
-	"\rprices_groups\x18\x10 \x03(\v2\x19.zenao.v1.EventPriceGroupR\fpricesGroups\"%\n" +
+	"\rprices_groups\x18\x10 \x03(\v2\x19.zenao.v1.EventPriceGroupR\fpricesGroups\x12\x1f\n" +
+	"\btimezone\x18\x11 \x01(\tH\x00R\btimezone\x88\x01\x01B\v\n" +
+	"\t_timezone\"%\n" +
 	"\x13CreateEventResponse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"/\n" +
 	"\x12CancelEventRequest\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\"\x15\n" +
-	"\x13CancelEventResponse\"\xe7\x04\n" +
+	"\x13CancelEventResponse\"\x95\x05\n" +
 	"\x10EditEventRequest\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12 \n" +
@@ -7675,7 +7700,9 @@ const file_zenao_v1_zenao_proto_rawDesc = "" +
 	"\fdiscoverable\x18\x0e \x01(\bR\fdiscoverable\x12!\n" +
 	"\fcommunity_id\x18\x0f \x01(\tR\vcommunityId\x12'\n" +
 	"\x0fcommunity_email\x18\x10 \x01(\bR\x0ecommunityEmail\x12>\n" +
-	"\rprices_groups\x18\x11 \x03(\v2\x19.zenao.v1.EventPriceGroupR\fpricesGroups\"#\n" +
+	"\rprices_groups\x18\x11 \x03(\v2\x19.zenao.v1.EventPriceGroupR\fpricesGroups\x12\x1f\n" +
+	"\btimezone\x18\x12 \x01(\tH\x00R\btimezone\x88\x01\x01B\v\n" +
+	"\t_timezone\"#\n" +
 	"\x11EditEventResponse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"7\n" +
 	"\x1aGetEventGatekeepersRequest\x12\x19\n" +
@@ -7752,7 +7779,7 @@ const file_zenao_v1_zenao_proto_rawDesc = "" +
 	"\revent_privacy\"\x14\n" +
 	"\x12EventPrivacyPublic\"H\n" +
 	"\x13EventPrivacyGuarded\x121\n" +
-	"\x14participation_pubkey\x18\x01 \x01(\tR\x13participationPubkey\"\x96\x04\n" +
+	"\x14participation_pubkey\x18\x01 \x01(\tR\x13participationPubkey\"\xc4\x04\n" +
 	"\tEventInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12 \n" +
@@ -7773,7 +7800,9 @@ const file_zenao_v1_zenao_proto_rawDesc = "" +
 	"\n" +
 	"checked_in\x18\r \x01(\rR\tcheckedIn\x12\"\n" +
 	"\fdiscoverable\x18\x0e \x01(\bR\fdiscoverable\x12>\n" +
-	"\rprices_groups\x18\x0f \x03(\v2\x19.zenao.v1.EventPriceGroupR\fpricesGroups\"c\n" +
+	"\rprices_groups\x18\x0f \x03(\v2\x19.zenao.v1.EventPriceGroupR\fpricesGroups\x12\x1f\n" +
+	"\btimezone\x18\x10 \x01(\tH\x00R\btimezone\x88\x01\x01B\v\n" +
+	"\t_timezone\"c\n" +
 	"\x0fEventPriceGroup\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12,\n" +
@@ -8458,6 +8487,8 @@ func file_zenao_v1_zenao_proto_init() {
 	if File_zenao_v1_zenao_proto != nil {
 		return
 	}
+	file_zenao_v1_zenao_proto_msgTypes[17].OneofWrappers = []any{}
+	file_zenao_v1_zenao_proto_msgTypes[21].OneofWrappers = []any{}
 	file_zenao_v1_zenao_proto_msgTypes[40].OneofWrappers = []any{
 		(*EventLocation_Geo)(nil),
 		(*EventLocation_Virtual)(nil),
@@ -8467,6 +8498,7 @@ func file_zenao_v1_zenao_proto_init() {
 		(*EventPrivacy_Public)(nil),
 		(*EventPrivacy_Guarded)(nil),
 	}
+	file_zenao_v1_zenao_proto_msgTypes[47].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
