@@ -34,6 +34,26 @@ const LOCALE_MAP: Record<string, DateFnsLocale> = {
   es,
 };
 
+const PARTS_FORMATTER_CACHE = new Map<string, Intl.DateTimeFormat>();
+
+function getPartsFormatter(timeZone: string): Intl.DateTimeFormat {
+  let fmt = PARTS_FORMATTER_CACHE.get(timeZone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    });
+    PARTS_FORMATTER_CACHE.set(timeZone, fmt);
+  }
+  return fmt;
+}
+
 export function resolveDateFnsLocale(locale?: string): DateFnsLocale {
   if (!locale) return enUS;
   return LOCALE_MAP[locale] ?? enUS;
@@ -46,7 +66,7 @@ export function isValidIanaTimeZone(
   const trimmed = timeZone.trim();
   if (!trimmed || trimmed.toLowerCase() === "local") return false;
   try {
-    new Intl.DateTimeFormat("en-US", { timeZone: trimmed });
+    getPartsFormatter(trimmed);
     return true;
   } catch {
     return false;
@@ -64,16 +84,7 @@ export function resolveEventTimeZone(
 
 function getFormatterParts(unixSec: number, timeZone: string): WallDateParts {
   const tz = resolveEventTimeZone(timeZone);
-  const fmt = new Intl.DateTimeFormat("en-CA", {
-    timeZone: tz,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  });
+  const fmt = getPartsFormatter(tz);
   const map: Record<string, number> = {};
   for (const part of fmt.formatToParts(fromUnixTime(unixSec))) {
     if (part.type !== "literal") {
@@ -126,7 +137,6 @@ export function formatEventDayKey(
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dayKey);
   if (!match) return dayKey;
   const [, y, m, d] = match;
-  // Format at noon UTC in UTC so calendar day never shifts across local timezones
   const noonUtc = Date.UTC(Number(y), Number(m) - 1, Number(d), 12, 0, 0);
   return formatInTimeZone(new Date(noonUtc), "UTC", pattern, {
     locale: resolveDateFnsLocale(locale),
@@ -135,7 +145,6 @@ export function formatEventDayKey(
 
 /**
  * Adapter ONLY for react-day-picker Calendar display (`selected` / `defaultMonth`).
- * Constructs a Date whose local wall components match `timeZone`'s wall date.
  * Never persist this shifted Date directly!
  */
 export function unixToZonedCalendarDate(
@@ -196,10 +205,9 @@ function isValidWallCalendar(parts: WallDateParts): boolean {
 }
 
 /**
- * Resolves explicit target wall-clock components `(year, month, day, hour, minute, second)`
+ * O(1) resolver for explicit wall-clock components `(year, month, day, hour, minute, second)`
  * in `timeZone` into a UTC Unix second instant, verifying exact round-trip so DST
- * nonexistent times (gaps) are rejected and repeated fall-back folds are detected
- * (including fractional-hour zones like Lord Howe / Kathmandu).
+ * nonexistent gaps are rejected and fall-back folds (including 30m/45m/120m transitions) are detected.
  */
 export function resolveWallDateTimeToUnix(
   parts: WallDateParts,
@@ -211,46 +219,25 @@ export function resolveWallDateTimeToUnix(
   }
   const tz = resolveEventTimeZone(timeZone);
   const sec = parts.second ?? 0;
-  const wallAsUtcSec = Math.floor(
-    Date.UTC(
-      parts.year,
-      parts.month - 1,
-      parts.day,
-      parts.hour,
-      parts.minute,
-      sec,
-    ) / 1000,
-  );
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const isoWall = `${parts.year}-${pad(parts.month)}-${pad(parts.day)}T${pad(parts.hour)}:${pad(parts.minute)}:${pad(sec)}`;
+  const primary = Math.floor(fromZonedTime(isoWall, tz).getTime() / 1000);
+  const target = { ...parts, second: sec };
 
-  // Scan candidate UTC offsets from +18h to -18h in 15-minute steps (covers all IANA zones including :30 and :45)
+  // Probe around primary (0, ±30m, ±45m, ±60m, ±120m) to capture any repeated DST fold cleanly
+  const deltas = [0, -3600, 3600, -1800, 1800, -2700, 2700, -7200, 7200];
   const seen = new Set<number>();
   const candidates: AmbiguousTimeCandidate[] = [];
 
-  for (let offsetMin = 18 * 60; offsetMin >= -18 * 60; offsetMin -= 15) {
-    const candidateUnix = wallAsUtcSec - offsetMin * 60;
+  for (const delta of deltas) {
+    const candidateUnix = primary + delta;
     if (seen.has(candidateUnix)) continue;
     const roundTrip = getFormatterParts(candidateUnix, tz);
-    if (sameWallDateParts(roundTrip, { ...parts, second: sec })) {
+    if (sameWallDateParts(roundTrip, target)) {
       seen.add(candidateUnix);
-      const offsetLabel = formatInTimeZone(
-        fromUnixTime(candidateUnix),
-        tz,
-        "xxx",
-      );
-      candidates.push({ unixSec: candidateUnix, offsetLabel });
-    }
-  }
-
-  // Fallback check with date-fns-tz `fromZonedTime` for arbitrary historical offsets
-  if (candidates.length === 0) {
-    const pad = (n: number) => String(n).padStart(2, "0");
-    const isoWall = `${parts.year}-${pad(parts.month)}-${pad(parts.day)}T${pad(parts.hour)}:${pad(parts.minute)}:${pad(sec)}`;
-    const guessed = Math.floor(fromZonedTime(isoWall, tz).getTime() / 1000);
-    const roundTrip = getFormatterParts(guessed, tz);
-    if (sameWallDateParts(roundTrip, { ...parts, second: sec })) {
       candidates.push({
-        unixSec: guessed,
-        offsetLabel: formatInTimeZone(fromUnixTime(guessed), tz, "xxx"),
+        unixSec: candidateUnix,
+        offsetLabel: formatInTimeZone(fromUnixTime(candidateUnix), tz, "xxx"),
       });
     }
   }
@@ -259,7 +246,6 @@ export function resolveWallDateTimeToUnix(
     return { ok: false, reason: "nonexistent-dst-time" };
   }
 
-  // Sort chronologically (earlier DST occurrence first)
   candidates.sort((a, b) => a.unixSec - b.unixSec);
 
   let chosen = candidates[0].unixSec;

@@ -94,6 +94,7 @@ export function FormFieldDatePicker<T extends FieldValues>(
     control: props.control,
   });
   const [isOpen, setIsOpen] = useState(false);
+  const [isTimeOpen, setIsTimeOpen] = useState(false);
   const [dstError, setDstError] = useState<string | null>(null);
 
   const defaultTime = useMemo(() => {
@@ -236,6 +237,8 @@ export function FormFieldDatePicker<T extends FieldValues>(
 
               <div className="flex flex-col">
                 <Select
+                  open={isTimeOpen}
+                  onOpenChange={setIsTimeOpen}
                   disabled={props.disabled || !renderField.value}
                   defaultValue={defaultTime}
                   value={defaultTime}
@@ -288,11 +291,15 @@ export function FormFieldDatePicker<T extends FieldValues>(
                           <SelectItem
                             key={i}
                             value={`${hour}:${minute}`}
-                            disabled={isTimeDisabled(
-                              renderField.value,
-                              hourNum,
-                              minNum,
-                            )}
+                            disabled={
+                              isTimeOpen
+                                ? isTimeDisabled(
+                                    renderField.value,
+                                    hourNum,
+                                    minNum,
+                                  )
+                                : false
+                            }
                           >
                             {hour}:{minute}
                           </SelectItem>
