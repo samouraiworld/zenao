@@ -4,6 +4,15 @@ import Heading from "../../widgets/texts/heading";
 import { EventFormSchemaType } from "@/types/schemas";
 import { Skeleton } from "@/components/shadcn/skeleton";
 
+function isSafeHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 export function EventLocationSection({
   location,
 }: {
@@ -18,19 +27,30 @@ export function EventLocationSection({
           <MapPin width={iconSize} height={iconSize} />
         </div>
         {location.kind === "virtual" ? (
-          <Link href={location.location} target="_blank">
-            <Heading
-              level={2}
-              size="lg"
-              className="hover:underline hover:underline-offset-1"
+          isSafeHttpUrl(location.location) ? (
+            <Link
+              href={location.location}
+              target="_blank"
+              rel="noopener noreferrer"
             >
+              <Heading
+                level={2}
+                size="lg"
+                className="hover:underline hover:underline-offset-1"
+              >
+                {location.location}
+              </Heading>
+            </Link>
+          ) : (
+            <Heading level={2} size="lg">
               {location.location}
             </Heading>
-          </Link>
+          )
         ) : location.kind === "geo" ? (
           <Link
             href={`https://www.openstreetmap.org/?mlat=${location.lat}&mlon=${location.lng}#map=17/${location.lat}/${location.lng}`}
             target="_blank"
+            rel="noopener noreferrer"
           >
             <div className="flex flex-row gap-2 group">
               <Heading level={2} size="lg" className="group-hover:underline">

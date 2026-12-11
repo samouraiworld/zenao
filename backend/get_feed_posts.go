@@ -34,8 +34,9 @@ func (s *ZenaoServer) GetFeedPosts(ctx context.Context, req *connect.Request[zen
 		if err != nil {
 			return err
 		}
-		s.Logger.Info("get-feed-posts", zap.String("org-type", req.Msg.Org.EntityType), zap.String("org-id", req.Msg.Org.EntityId), zap.String("feed-id", feed.ID), zap.Uint32("limit", req.Msg.Limit), zap.Uint32("offset", req.Msg.Offset), zap.Strings("tags", req.Msg.Tags))
-		zPosts, err = tx.GetPostsByFeedID(feed.ID, int(req.Msg.Limit), int(req.Msg.Offset), req.Msg.Tags)
+		limit := clampLimit(req.Msg.Limit, 20, 100)
+		s.Logger.Info("get-feed-posts", zap.String("org-type", req.Msg.Org.EntityType), zap.String("org-id", req.Msg.Org.EntityId), zap.String("feed-id", feed.ID), zap.Int("limit", limit), zap.Uint32("offset", req.Msg.Offset), zap.Strings("tags", req.Msg.Tags))
+		zPosts, err = tx.GetPostsByFeedID(feed.ID, limit, int(req.Msg.Offset), req.Msg.Tags)
 		if err != nil {
 			return err
 		}

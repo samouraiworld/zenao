@@ -35,6 +35,22 @@ func (s *ZenaoServer) EditTeam(
 	if err := validateProfile(req.Msg.DisplayName); err != nil {
 		return nil, err
 	}
+	if err := validateEmailSlice(req.Msg.Members, "members", 20); err != nil {
+		return nil, fmt.Errorf("invalid input: %w", err)
+	}
+
+	if err := s.DB.TxWithSpan(ctx, "db.CheckEditTeamAuth", func(tx zeni.DB) error {
+		roles, err := tx.EntityRoles(zeni.EntityTypeUser, zUser.ID, zeni.EntityTypeTeam, req.Msg.TeamId)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(roles, zeni.RoleTeamOwner) {
+			return errors.New("only team owners can edit team")
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
 
 	authMembers, err := s.Auth.EnsureUsersExists(ctx, req.Msg.Members)
 	if err != nil {

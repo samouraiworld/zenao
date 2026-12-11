@@ -52,9 +52,11 @@ export function ExclusiveEventGuard({
   const { data: info } = useSuspenseQuery(userInfoOptions(getToken, userId));
   const userProfileId = info?.userId;
   const { data: personalRoles } = useSuspenseQuery(
-    eventUserRoles(eventId, userProfileId),
+    eventUserRoles(eventId, userProfileId, { getToken, teamId: null }),
   );
-  const { data: teamRoles } = useSuspenseQuery(eventUserRoles(eventId, teamId));
+  const { data: teamRoles } = useSuspenseQuery(
+    eventUserRoles(eventId, teamId, { getToken, teamId }),
+  );
 
   const [isPending, setIsPending] = useState(false);
   const hasTeamRole = useMemo(

@@ -16,10 +16,16 @@ func (s *ZenaoServer) EditPost(ctx context.Context, req *connect.Request[zenaov1
 		return nil, err
 	}
 
-	s.Logger.Info("edit-post", zap.String("post-id", req.Msg.PostId), zap.String("content", req.Msg.Content), zap.String("actor-id", actor.ID()), zap.Bool("acting-as-team", actor.IsTeam()))
+	s.Logger.Info("edit-post", zap.String("post-id", req.Msg.PostId), zap.Int("content-len", len(req.Msg.Content)), zap.Int("tags-count", len(req.Msg.Tags)), zap.String("actor-id", actor.ID()), zap.Bool("acting-as-team", actor.IsTeam()))
 
 	if len(req.Msg.Content) == 0 {
 		return nil, errors.New("content of standard post cannot be empty")
+	}
+	if len(req.Msg.Content) > 50000 {
+		return nil, errors.New("content of standard post cannot exceed 50000 characters")
+	}
+	if len(req.Msg.Tags) > 20 {
+		return nil, errors.New("at most 20 tags are allowed")
 	}
 
 	for _, tag := range req.Msg.Tags {

@@ -107,9 +107,10 @@ const (
 )
 
 type AuthUser struct {
-	ID     string
-	Email  string
-	Banned bool
+	ID              string
+	Email           string
+	Banned          bool
+	EmailUnverified bool
 }
 
 type User struct {

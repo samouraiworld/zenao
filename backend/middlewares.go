@@ -44,9 +44,9 @@ func (s *ZenaoServer) EnsureUserExists(
 			return nil
 		}
 		// Reconcile a prior guest checkout: if a guest user already exists for this
-		// email, link it to the auth account instead of creating a duplicate. This
+		// verified email, link it to the auth account instead of creating a duplicate. This
 		// keeps the guest's past orders and tickets attached to the same user.
-		if normalizedEmail != "" {
+		if normalizedEmail != "" && !user.EmailUnverified {
 			guest, err := db.GetUserByEmail(normalizedEmail)
 			if err != nil {
 				return err

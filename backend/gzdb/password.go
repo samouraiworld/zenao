@@ -66,7 +66,11 @@ func validatePassword(password string, hash string) (bool, error) {
 	return valid, nil
 }
 
+var passwordHashSem = make(chan struct{}, 4)
+
 func hashPass(password string, salt []byte, params *argon2Params) []byte {
+	passwordHashSem <- struct{}{}
+	defer func() { <-passwordHashSem }()
 	return argon2.IDKey([]byte(password), salt, params.TimeCost, params.MemoryCost, params.Threads, params.KeyLength)
 }
 

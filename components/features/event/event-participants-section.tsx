@@ -1,8 +1,11 @@
 "use client";
 
 import React, { useState } from "react";
+import { useAuth } from "@clerk/nextjs";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
+import { useActiveAccount } from "@/components/providers/active-account-provider";
+import { useEventPassword } from "@/components/providers/event-password-provider";
 import {
   Dialog,
   DialogContent,
@@ -24,8 +27,12 @@ import UsersNamesPreview from "@/components/user/users-names-preview";
 
 export function ParticipantsSection({ id }: { id: string }) {
   const [open, setOpen] = useState(false);
+  const { getToken } = useAuth();
+  const { activeAccount } = useActiveAccount();
+  const { password } = useEventPassword();
+  const teamId = activeAccount?.type === "team" ? activeAccount.id : undefined;
   const { data: participants } = useSuspenseQuery(
-    eventUsersWithRole(id, "participant"),
+    eventUsersWithRole(id, "participant", { getToken, teamId, password }),
   );
   const t = useTranslations("event");
   const isDesktop = useMediaQuery("(min-width: 768px)");

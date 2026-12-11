@@ -61,6 +61,12 @@ func (s *ZenaoServer) StartTicketPayment(
 		}
 		emails[i] = email
 	}
+
+	// Verify event existence and guarded-event password before inserting DB guest users.
+	if _, err := loadEventForCheckout(s.DB.WithContext(ctx), req.Msg.EventId, req.Msg.Password); err != nil {
+		return nil, err
+	}
+
 	attendeesUsers, err := s.EnsureUsersFromEmails(ctx, emails)
 	if err != nil {
 		return nil, err

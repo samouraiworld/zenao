@@ -32,4 +32,7 @@ type ZenaoServer struct {
 	broadcastCooldown      map[string]time.Time
 	broadcastNow           func() time.Time
 	maxBroadcastRecipients int
+
+	passwordRateLimiterOnce sync.Once
+	passwordRateLimiter     *RateLimiter
 }

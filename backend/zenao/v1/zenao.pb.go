@@ -5140,6 +5140,7 @@ type EntityRolesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Org           *Entity                `protobuf:"bytes,1,opt,name=org,proto3" json:"org,omitempty"`       // one of: community, event
 	Entity        *Entity                `protobuf:"bytes,2,opt,name=entity,proto3" json:"entity,omitempty"` // one of: user, event
+	Password      string                 `protobuf:"bytes,3,opt,name=password,proto3" json:"password,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5186,6 +5187,13 @@ func (x *EntityRolesRequest) GetEntity() *Entity {
 		return x.Entity
 	}
 	return nil
+}
+
+func (x *EntityRolesRequest) GetPassword() string {
+	if x != nil {
+		return x.Password
+	}
+	return ""
 }
 
 type EntityRolesResponse struct {
@@ -5236,6 +5244,7 @@ type EntitiesWithRolesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Org           *Entity                `protobuf:"bytes,1,opt,name=org,proto3" json:"org,omitempty"`     // one of: community, event
 	Roles         []string               `protobuf:"bytes,2,rep,name=roles,proto3" json:"roles,omitempty"` // one of: administrator, organizer, gatekeeper, member, participant
+	Password      string                 `protobuf:"bytes,3,opt,name=password,proto3" json:"password,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5282,6 +5291,13 @@ func (x *EntitiesWithRolesRequest) GetRoles() []string {
 		return x.Roles
 	}
 	return nil
+}
+
+func (x *EntitiesWithRolesRequest) GetPassword() string {
+	if x != nil {
+		return x.Password
+	}
+	return ""
 }
 
 type EntityWithRoles struct {
@@ -8041,15 +8057,17 @@ const file_zenao_v1_zenao_proto_rawDesc = "" +
 	"\x06Entity\x12\x1f\n" +
 	"\ventity_type\x18\x01 \x01(\tR\n" +
 	"entityType\x12\x1b\n" +
-	"\tentity_id\x18\x02 \x01(\tR\bentityId\"b\n" +
+	"\tentity_id\x18\x02 \x01(\tR\bentityId\"~\n" +
 	"\x12EntityRolesRequest\x12\"\n" +
 	"\x03org\x18\x01 \x01(\v2\x10.zenao.v1.EntityR\x03org\x12(\n" +
-	"\x06entity\x18\x02 \x01(\v2\x10.zenao.v1.EntityR\x06entity\"+\n" +
+	"\x06entity\x18\x02 \x01(\v2\x10.zenao.v1.EntityR\x06entity\x12\x1a\n" +
+	"\bpassword\x18\x03 \x01(\tR\bpassword\"+\n" +
 	"\x13EntityRolesResponse\x12\x14\n" +
-	"\x05roles\x18\x01 \x03(\tR\x05roles\"T\n" +
+	"\x05roles\x18\x01 \x03(\tR\x05roles\"p\n" +
 	"\x18EntitiesWithRolesRequest\x12\"\n" +
 	"\x03org\x18\x01 \x01(\v2\x10.zenao.v1.EntityR\x03org\x12\x14\n" +
-	"\x05roles\x18\x02 \x03(\tR\x05roles\"e\n" +
+	"\x05roles\x18\x02 \x03(\tR\x05roles\x12\x1a\n" +
+	"\bpassword\x18\x03 \x01(\tR\bpassword\"e\n" +
 	"\x0fEntityWithRoles\x12\x1f\n" +
 	"\ventity_type\x18\x01 \x01(\tR\n" +
 	"entityType\x12\x1b\n" +

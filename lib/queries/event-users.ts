@@ -2,6 +2,8 @@ import { queryOptions } from "@tanstack/react-query";
 import { z } from "zod";
 import { withSpan } from "../tracer";
 import { zenaoClient } from "../zenao-client";
+import { buildQueryHeaders } from "./build-query-headers";
+import { EventQueryAuthOpts, getBrowserEventAuth } from "./event";
 
 export const DEFAULT_EVENT_PARTICIPANTS_LIMIT = 20;
 
@@ -11,9 +13,39 @@ export type EventUserRole = z.infer<typeof eventUserRolesEnum>;
 
 export const eventGetUserRolesSchema = z.array(eventUserRolesEnum);
 
+async function resolveRoleAuth(
+  eventId: string,
+  opts?: EventQueryAuthOpts,
+): Promise<{
+  headers?: HeadersInit;
+  password: string;
+}> {
+  const stored = getBrowserEventAuth(eventId);
+  const password = opts?.password || stored?.password || "";
+
+  let token: string | null = null;
+  let teamId: string | null | undefined = opts?.teamId;
+  if (opts?.token !== undefined) {
+    token = opts.token;
+  } else if (opts?.getToken) {
+    token = await opts.getToken();
+  } else if (stored?.getToken) {
+    token = await stored.getToken();
+    if (teamId === undefined) {
+      teamId = stored.teamId;
+    }
+  }
+
+  return {
+    headers: token ? buildQueryHeaders(token, teamId) : undefined,
+    password,
+  };
+}
+
 export const eventUserRoles = (
   eventId: string | null | undefined,
   userId: string | null | undefined,
+  opts?: EventQueryAuthOpts,
 ) =>
   queryOptions({
     queryKey: ["eventUserRoles", eventId, userId],
@@ -25,16 +57,21 @@ export const eventUserRoles = (
       return withSpan(
         `query:backend:event:${eventId}:user-roles:${userId}`,
         async () => {
-          const res = await zenaoClient.entityRoles({
-            org: {
-              entityType: "event",
-              entityId: eventId,
+          const { headers, password } = await resolveRoleAuth(eventId, opts);
+          const res = await zenaoClient.entityRoles(
+            {
+              org: {
+                entityType: "event",
+                entityId: eventId,
+              },
+              entity: {
+                entityType: "user",
+                entityId: userId,
+              },
+              password,
             },
-            entity: {
-              entityType: "user",
-              entityId: userId,
-            },
-          });
+            { headers },
+          );
           const roles = res.roles;
 
           return eventGetUserRolesSchema.parse(roles);
@@ -46,6 +83,7 @@ export const eventUserRoles = (
 export const eventUsersWithRole = (
   eventId: string | null | undefined,
   role: EventUserRole | null | undefined,
+  opts?: EventQueryAuthOpts,
 ) =>
   queryOptions({
     queryKey: ["eventUsersWithRole", eventId, role],
@@ -57,13 +95,18 @@ export const eventUsersWithRole = (
       return withSpan(
         `query:backend:event:${eventId}:users-with-role:${role}`,
         async () => {
-          const res = await zenaoClient.entitiesWithRoles({
-            org: {
-              entityType: "event",
-              entityId: eventId,
+          const { headers, password } = await resolveRoleAuth(eventId, opts);
+          const res = await zenaoClient.entitiesWithRoles(
+            {
+              org: {
+                entityType: "event",
+                entityId: eventId,
+              },
+              roles: [role],
+              password,
             },
-            roles: [role],
-          });
+            { headers },
+          );
           const userIds = res.entitiesWithRoles.map((u) => u.entityId);
           return z.string().array().parse(userIds);
         },

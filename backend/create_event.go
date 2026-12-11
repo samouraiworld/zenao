@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -45,6 +44,31 @@ func (s *ZenaoServer) CreateEvent(
 	}
 	if paid && req.Msg.CommunityId == "" {
 		return nil, errors.New("community is required for paid events")
+	}
+	if err := validateEmailSlice(req.Msg.Organizers, "organizers", 20); err != nil {
+		return nil, fmt.Errorf("invalid input: %w", err)
+	}
+	if err := validateEmailSlice(req.Msg.Gatekeepers, "gatekeepers", 20); err != nil {
+		return nil, fmt.Errorf("invalid input: %w", err)
+	}
+
+	if req.Msg.CommunityId != "" {
+		if err := s.DB.TxWithSpan(ctx, "db.CheckCreateEventCommunityAuth", func(db zeni.DB) error {
+			cmtCheck, err := db.GetCommunity(req.Msg.CommunityId)
+			if err != nil {
+				return err
+			}
+			roles, err := db.EntityRoles(zeni.EntityTypeUser, actor.ID(), zeni.EntityTypeCommunity, cmtCheck.ID)
+			if err != nil {
+				return err
+			}
+			if !slices.Contains(roles, zeni.RoleAdministrator) {
+				return errors.New("user is not an admin of the community and cannot add event to it")
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
 	}
 
 	//XXX: refactor the logic to avoid duplicate w/ gkps ?
@@ -269,9 +293,8 @@ func validateEvent(startDate, endDate uint64, title, description string, locatio
 		return errors.New("image uri must be at most 400 characters")
 	}
 	if imageURI != "" {
-		// NOTE: url package supports uri parsing
-		if _, err := url.Parse(imageURI); err != nil {
-			return fmt.Errorf("invalid image uri: %w", err)
+		if err := validateSafeURI(imageURI, "image uri", "https", "http", "ipfs"); err != nil {
+			return err
 		}
 	}
 	if capacity <= 0 {
@@ -327,9 +350,8 @@ func validateEvent(startDate, endDate uint64, title, description string, locatio
 		if len(uri) == 0 || len(uri) > 400 {
 			return errors.New("loc uri must be of length 1 to 400")
 		}
-		// NOTE: url package supports uri parsing
-		if _, err := url.Parse(uri); err != nil {
-			return fmt.Errorf("loc uri: %w", err)
+		if err := validateSafeURI(uri, "loc uri", "https", "http"); err != nil {
+			return err
 		}
 
 	default:
