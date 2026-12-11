@@ -35,6 +35,7 @@ import { getMarkdownEditorTabs } from "@/lib/markdown-editor";
 import Heading from "@/components/widgets/texts/heading";
 import { useLayoutTimezone } from "@/hooks/use-layout-timezone";
 import { locationTimezone } from "@/lib/event-location";
+import { GenerativeEventPoster } from "@/components/widgets/generative/generative-event-poster";
 import { captureException } from "@/lib/report";
 import {
   AUDIO_FILE_SIZE_LIMIT,
@@ -73,6 +74,7 @@ export const EventForm: React.FC<EventFormProps> = ({
   const startDate = form.watch("startDate");
   const endDate = form.watch("endDate");
   const imageUri = form.watch("imageUri");
+  const title = form.watch("title");
   const exclusive = form.watch("exclusive");
   const discoverable = form.watch("discoverable");
   const communityId = form.watch("communityId");
@@ -229,6 +231,13 @@ export const EventForm: React.FC<EventFormProps> = ({
             aspectRatio={eventImageAspectRatio}
             fileSizeLimitMb={IMAGE_FILE_SIZE_LIMIT}
             tooltip={imageUri ? <Text>{t("change-image")}</Text> : null}
+            emptyFallback={
+              <GenerativeEventPoster
+                seed={title || "zenao-event-draft"}
+                label={t("image-uri-placeholder")}
+                className="border-0 rounded-none"
+              />
+            }
             fit="pad"
           />
           <EventFormCommunitySelector form={form} />

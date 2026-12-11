@@ -42,6 +42,7 @@ export const FormFieldImage = <T extends FieldValues>({
   hint?: boolean;
   fileSizeLimitMb?: number;
   fit?: "cover" | "pad";
+  emptyFallback?: React.ReactNode;
 }) => {
   const { toast } = useToast();
   const uploadFile = useUploadFile();
@@ -120,8 +121,8 @@ export const FormFieldImage = <T extends FieldValues>({
                 {/* TODO: find a better way */}
                 <Card
                   className={cn(
-                    "border-dashed w-full h-full flex flex-col gap-2 justify-center items-center rounded border-2 border-[#EC7E17] overflow-hidden",
-                    "hover:bg-secondary cursor-pointer",
+                    "relative border border-dashed w-full h-full flex flex-col gap-2 justify-center items-center rounded-xl border-border bg-card overflow-hidden transition-colors",
+                    "hover:border-foreground/40 hover:bg-secondary/40 cursor-pointer",
                   )}
                 >
                   {isValidURL(imageUri, urlPattern) &&
@@ -156,6 +157,18 @@ export const FormFieldImage = <T extends FieldValues>({
                       />
                       {uploading && <Loader2 className="animate-spin" />}
                     </>
+                  ) : props.emptyFallback ? (
+                    <div className="relative w-full h-full">
+                      {props.emptyFallback}
+                      <div className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 rounded-full border border-border bg-background/90 backdrop-blur-sm px-3 py-1 font-mono text-xs text-foreground shadow-sm">
+                        {uploading ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <ImageIcon className="h-3.5 w-3.5" />
+                        )}
+                        <span>{tForms("upload-image")}</span>
+                      </div>
+                    </div>
                   ) : (
                     <>
                       <ImageIcon
