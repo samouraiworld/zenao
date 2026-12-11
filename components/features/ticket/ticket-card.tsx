@@ -2,11 +2,10 @@
 
 import { motion, useMotionValue, useTransform } from "framer-motion";
 import { useQRCode } from "next-qrcode";
-import { format, fromUnixTime } from "date-fns";
-import { format as formatTZ } from "date-fns-tz";
 import Link from "next/link";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { cn } from "@/lib/tailwind";
+import { formatEventDateInTimeZone } from "@/lib/event-time";
 import { AspectRatio } from "@/components/shadcn/aspect-ratio";
 import { Web3Image } from "@/components/widgets/images/web3-image";
 import Heading from "@/components/widgets/texts/heading";
@@ -29,6 +28,7 @@ export function TicketCard({
   timezone,
   ticketInfo,
 }: TicketCardProps) {
+  const locale = useLocale();
   const tImages = useTranslations("images");
   const t = useTranslations("tickets");
   const { Canvas: QRCode } = useQRCode();
@@ -74,17 +74,30 @@ export function TicketCard({
           <div className="flex flex-row gap-2 max-sm:items-center">
             <div className="flex flex-col max-sm:items-center">
               <Heading level={3} variant="secondary" suppressHydrationWarning>
-                {format(fromUnixTime(Number(event.startDate)), "PPP")}
+                {formatEventDateInTimeZone(
+                  event.startDate,
+                  timezone,
+                  "PPP",
+                  locale,
+                )}
               </Heading>
               <div className="flex flex-row text-sm gap-1">
                 <Text variant="secondary" suppressHydrationWarning>
-                  {format(fromUnixTime(Number(event.startDate)), "p")}
+                  {formatEventDateInTimeZone(
+                    event.startDate,
+                    timezone,
+                    "p",
+                    locale,
+                  )}
                 </Text>
                 <Text variant="secondary">-</Text>
                 <Text variant="secondary" suppressHydrationWarning>
-                  {formatTZ(fromUnixTime(Number(event.endDate)), "PPp O", {
-                    timeZone: timezone,
-                  })}
+                  {formatEventDateInTimeZone(
+                    event.endDate,
+                    timezone,
+                    "PPp O",
+                    locale,
+                  )}
                 </Text>
               </div>
             </div>

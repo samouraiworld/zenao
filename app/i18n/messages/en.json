@@ -5,6 +5,7 @@
     "set-post-type": "set type post",
     "submit-post": "submit post",
     "pick-date": "Pick date",
+    "pick-time": "Pick time",
     "switch-language": "Switch language"
   },
   "images": {
@@ -100,6 +101,7 @@
     "from": "From",
     "to": "To",
     "displayed-timezone": "Displayed time corresponds to {timeZone}",
+    "invalid-dst-time": "This time does not exist on this daylight saving transition date.",
     "no-file-selected-error": "No file selected.",
     "error-file-uploading-img": "Error while uploading image",
     "error-file-uploading-audio": "Error while uploading audio",

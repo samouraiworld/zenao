@@ -1,10 +1,8 @@
 import { ColumnDef } from "@tanstack/react-table";
 import { EllipsisVertical } from "lucide-react";
 import Link from "next/link";
-import { format as formatTZ, formatInTimeZone } from "date-fns-tz";
-import { fromUnixTime } from "date-fns";
-import { useEffect, useMemo, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useMemo } from "react";
+import { useLocale, useTranslations } from "next-intl";
 import { Button } from "@/components/shadcn/button";
 import { DataTableColumnHeader } from "@/components/widgets/data-table/data-table-column-header";
 import Text from "@/components/widgets/texts/text";
@@ -15,20 +13,24 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/shadcn/dropdown-menu";
+import { useLayoutTimezone } from "@/hooks/use-layout-timezone";
+import { locationTimezone } from "@/lib/event-location";
+import { makeLocationFromEvent } from "@/lib/location";
+import { formatEventDateInTimeZone } from "@/lib/event-time";
 
-function DashboardEventDateCell({ startDate }: { startDate: bigint | number }) {
-  const [mounted, setMounted] = useState(false);
+function DashboardEventDateCell({
+  startDate,
+  eventTimezone,
+}: {
+  startDate: bigint | number;
+  eventTimezone?: string;
+}) {
+  const locale = useLocale();
+  const timezone = useLayoutTimezone(eventTimezone);
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  const date = fromUnixTime(Number(startDate));
   return (
-    <Text size="sm" variant="secondary">
-      {mounted
-        ? formatTZ(date, "PPp O")
-        : formatInTimeZone(date, "UTC", "PPp O")}
+    <Text size="sm" variant="secondary" suppressHydrationWarning>
+      {formatEventDateInTimeZone(startDate, timezone, "PPp O", locale)}
     </Text>
   );
 }
@@ -39,18 +41,25 @@ export const useEventsTableColumns: () => ColumnDef<SafeEventUser>[] = () => {
   return useMemo(
     () => [
       {
-        accessorKey: "startDate",
+        id: "startDate",
+        accessorFn: (row) => Number(row.event.startDate),
         enableSorting: true,
         header: ({ column }) => (
           <DataTableColumnHeader column={column} title={t("date-column")} />
         ),
         cell: ({ row }) => (
-          <DashboardEventDateCell startDate={row.original.event.startDate} />
+          <DashboardEventDateCell
+            startDate={row.original.event.startDate}
+            eventTimezone={locationTimezone(
+              makeLocationFromEvent(row.original.event.location),
+            )}
+          />
         ),
         enableHiding: false,
       },
       {
-        accessorKey: "title",
+        id: "title",
+        accessorFn: (row) => row.event.title,
         header: ({ column }) => (
           <DataTableColumnHeader
             className="w-full text-left"
@@ -58,12 +67,21 @@ export const useEventsTableColumns: () => ColumnDef<SafeEventUser>[] = () => {
             title={t("name-column")}
           />
         ),
-        cell: ({ row }) => <Text size="sm">{row.original.event.title}</Text>,
+        cell: ({ row }) => (
+          <Link
+            href={`/dashboard/event/${row.original.event.id}`}
+            onClick={(e) => e.stopPropagation()}
+            className="text-sm font-medium hover:underline focus-visible:underline"
+          >
+            {row.original.event.title}
+          </Link>
+        ),
         enableSorting: false,
         sortDescFirst: true,
       },
       {
-        accessorKey: "participants",
+        id: "participants",
+        accessorFn: (row) => row.event.participants,
         enableSorting: false,
         header: ({ column }) => (
           <DataTableColumnHeader
@@ -78,7 +96,8 @@ export const useEventsTableColumns: () => ColumnDef<SafeEventUser>[] = () => {
         ),
       },
       {
-        accessorKey: "roles",
+        id: "roles",
+        accessorFn: (row) => row.roles.join(", "),
         enableSorting: false,
         header: ({ column }) => (
           <DataTableColumnHeader column={column} title={t("roles-column")} />
@@ -99,6 +118,7 @@ export const useEventsTableColumns: () => ColumnDef<SafeEventUser>[] = () => {
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
+                onClick={(e) => e.stopPropagation()}
                 className="data-[state=open]:bg-muted text-muted-foreground flex size-8"
                 size="icon"
               >
@@ -107,13 +127,16 @@ export const useEventsTableColumns: () => ColumnDef<SafeEventUser>[] = () => {
               </Button>
             </DropdownMenuTrigger>
 
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem>
+            <DropdownMenuContent
+              align="end"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <DropdownMenuItem asChild>
                 <Link href={`/dashboard/event/${row.original.event.id}`}>
                   {t("actions-menu.dashboard-view")}
                 </Link>
               </DropdownMenuItem>
-              <DropdownMenuItem>
+              <DropdownMenuItem asChild>
                 <Link href={`/event/${row.original.event.id}`} target="_blank">
                   {t("actions-menu.customer-view")}
                 </Link>

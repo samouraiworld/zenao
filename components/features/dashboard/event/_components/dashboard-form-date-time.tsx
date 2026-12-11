@@ -1,13 +1,8 @@
 import { useTranslations } from "next-intl";
 import { useFormContext } from "react-hook-form";
-import {
-  fromUnixTime,
-  getUnixTime,
-  hoursToMinutes,
-  isSameDay,
-  minutesToSeconds,
-} from "date-fns";
+import { fromUnixTime, getUnixTime, minutesToSeconds } from "date-fns";
 import { EventFormSchemaType } from "@/types/schemas";
+import { calendarDateToWallYMD, getEventDayKey } from "@/lib/event-time";
 import { FormFieldDatePicker } from "@/components/widgets/form/form-field-date-picker";
 import { locationTimezone } from "@/lib/event-location";
 import { useLayoutTimezone } from "@/hooks/use-layout-timezone";
@@ -83,27 +78,22 @@ export default function DashboardFormDateTime({
           disabled={!startDate}
           disabledHours={[
             (date: Date) => {
-              if (startDate) {
-                // We accept events on the same day
-                const currentStartDate = fromUnixTime(Number(startDate));
-
-                return (
-                  isSameDay(currentStartDate, date) &&
-                  hoursToMinutes(currentStartDate.getHours()) +
-                    currentStartDate.getMinutes() +
-                    15 /* Event duration 15 minutes minimum */ >
-                    date.getHours() * 60 + date.getMinutes()
-                );
-              }
-
-              return false;
+              if (!startDate) return false;
+              return (
+                getUnixTime(date) < Number(startDate) + minutesToSeconds(15)
+              );
             },
           ]}
           disabledDates={[
             ...(minDateRange
               ? [
-                  {
-                    before: minDateRange,
+                  (date: Date) => {
+                    const ymd = calendarDateToWallYMD(date);
+                    const dayKey = `${ymd.year}-${String(ymd.month).padStart(2, "0")}-${String(ymd.day).padStart(2, "0")}`;
+                    return (
+                      dayKey <
+                      getEventDayKey(getUnixTime(minDateRange), timeZone)
+                    );
                   },
                 ]
               : []),
@@ -115,16 +105,10 @@ export default function DashboardFormDateTime({
                 ]
               : []),
             (date: Date) => {
-              if (startDate) {
-                // We accept events on the same day
-                const currentStartDate = fromUnixTime(Number(startDate));
-
-                return (
-                  !isSameDay(currentStartDate, date) && currentStartDate > date
-                );
-              }
-
-              return false;
+              if (!startDate) return false;
+              const ymd = calendarDateToWallYMD(date);
+              const dayKey = `${ymd.year}-${String(ymd.month).padStart(2, "0")}-${String(ymd.day).padStart(2, "0")}`;
+              return dayKey < getEventDayKey(Number(startDate), timeZone);
             },
           ]}
         />

@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "test:unit": "tsx lib/event-time-spec.ts",
     "mail:dev": "email dev",
     "mail:build": "email export --outDir backend/mails/html && email export -t --outDir backend/mails/text",
     "cypress:open": "cypress open",

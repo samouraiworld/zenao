@@ -1,10 +1,8 @@
 import { ColumnDef } from "@tanstack/react-table";
 import { useMemo } from "react";
-import { format as formatTZ } from "date-fns-tz";
-import { fromUnixTime } from "date-fns";
 import Link from "next/link";
 import { EllipsisVertical } from "lucide-react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { UserAvatarWithName } from "@/components/features/user/user";
 import { SafeEventInfo } from "@/types/schemas";
 import { DataTableColumnHeader } from "@/components/widgets/data-table/data-table-column-header";
@@ -16,6 +14,27 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/shadcn/dropdown-menu";
+import { useLayoutTimezone } from "@/hooks/use-layout-timezone";
+import { locationTimezone } from "@/lib/event-location";
+import { makeLocationFromEvent } from "@/lib/location";
+import { formatEventDateInTimeZone } from "@/lib/event-time";
+
+function CommunityEventDateCell({
+  startDate,
+  eventTimezone,
+}: {
+  startDate: bigint | number;
+  eventTimezone?: string;
+}) {
+  const locale = useLocale();
+  const timezone = useLayoutTimezone(eventTimezone);
+
+  return (
+    <Text size="sm" variant="secondary" suppressHydrationWarning>
+      {formatEventDateInTimeZone(startDate, timezone, "PPp O", locale)}
+    </Text>
+  );
+}
 
 export const useCommunityEventsColumns = (): ColumnDef<SafeEventInfo>[] => {
   const t = useTranslations("dashboard.eventsTable");
@@ -23,20 +42,25 @@ export const useCommunityEventsColumns = (): ColumnDef<SafeEventInfo>[] => {
   return useMemo(
     () => [
       {
-        accessorKey: "startDate",
+        id: "startDate",
+        accessorFn: (row) => Number(row.startDate),
         enableSorting: true,
         header: ({ column }) => (
           <DataTableColumnHeader column={column} title={t("date-column")} />
         ),
         cell: ({ row }) => (
-          <Text size="sm" variant="secondary">
-            {formatTZ(fromUnixTime(Number(row.original.startDate)), "PPp O")}
-          </Text>
+          <CommunityEventDateCell
+            startDate={row.original.startDate}
+            eventTimezone={locationTimezone(
+              makeLocationFromEvent(row.original.location),
+            )}
+          />
         ),
         enableHiding: false,
       },
       {
-        accessorKey: "title",
+        id: "title",
+        accessorFn: (row) => row.title,
         header: ({ column }) => (
           <DataTableColumnHeader
             className="w-full text-left"
@@ -44,12 +68,21 @@ export const useCommunityEventsColumns = (): ColumnDef<SafeEventInfo>[] => {
             title={t("name-column")}
           />
         ),
-        cell: ({ row }) => <Text size="sm">{row.original.title}</Text>,
+        cell: ({ row }) => (
+          <Link
+            href={`/dashboard/event/${row.original.id}`}
+            onClick={(e) => e.stopPropagation()}
+            className="text-sm font-medium hover:underline focus-visible:underline"
+          >
+            {row.original.title}
+          </Link>
+        ),
         enableSorting: false,
         sortDescFirst: true,
       },
       {
-        accessorKey: "participants",
+        id: "participants",
+        accessorFn: (row) => row.participants,
         enableSorting: false,
         header: ({ column }) => (
           <DataTableColumnHeader
@@ -64,7 +97,8 @@ export const useCommunityEventsColumns = (): ColumnDef<SafeEventInfo>[] => {
         ),
       },
       {
-        accessorKey: "organizers",
+        id: "organizers",
+        accessorFn: (row) => row.organizers,
         enableSorting: false,
         header: ({ column }) => (
           <DataTableColumnHeader
@@ -88,6 +122,7 @@ export const useCommunityEventsColumns = (): ColumnDef<SafeEventInfo>[] => {
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
+                onClick={(e) => e.stopPropagation()}
                 className="data-[state=open]:bg-muted text-muted-foreground flex size-8"
                 size="icon"
               >
@@ -96,13 +131,16 @@ export const useCommunityEventsColumns = (): ColumnDef<SafeEventInfo>[] => {
               </Button>
             </DropdownMenuTrigger>
 
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem>
+            <DropdownMenuContent
+              align="end"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <DropdownMenuItem asChild>
                 <Link href={`/dashboard/event/${row.original.id}`}>
                   {t("actions-menu.dashboard-view")}
                 </Link>
               </DropdownMenuItem>
-              <DropdownMenuItem>
+              <DropdownMenuItem asChild>
                 <Link href={`/event/${row.original.id}`} target="_blank">
                   {t("actions-menu.customer-view")}
                 </Link>

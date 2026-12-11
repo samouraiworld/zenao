@@ -1,9 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { format as formatTZ } from "date-fns-tz";
-import { fromUnixTime } from "date-fns";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { EventImage } from "../../event/event-image";
 import EventCommunitySection from "../../event/event-community-section";
 import { EventSection } from "../../event/event-section";
@@ -21,6 +19,9 @@ import Text from "@/components/widgets/texts/text";
 import { EventFormSchemaType } from "@/types/schemas";
 import { useDashboardEventContext } from "@/components/providers/dashboard-event-context-provider";
 import RoleBasedViewMode from "@/components/widgets/permissions/view-mode";
+import { useLayoutTimezone } from "@/hooks/use-layout-timezone";
+import { locationTimezone } from "@/lib/event-location";
+import { formatEventDateInTimeZone } from "@/lib/event-time";
 
 interface DashboardEventHeaderProps {
   location: EventFormSchemaType["location"];
@@ -31,9 +32,11 @@ export default function DashboardEventHeader({
   location,
   communityId,
 }: DashboardEventHeaderProps) {
+  const locale = useLocale();
   const tImages = useTranslations("images");
   const t = useTranslations("dashboard.eventDetails.header");
   const { eventInfo, roles } = useDashboardEventContext();
+  const timezone = useLayoutTimezone(locationTimezone(location));
 
   return (
     <div className="flex flex-col gap-8">
@@ -100,9 +103,11 @@ export default function DashboardEventHeader({
                         size="sm"
                         suppressHydrationWarning
                       >
-                        {formatTZ(
-                          fromUnixTime(Number(eventInfo.startDate)),
+                        {formatEventDateInTimeZone(
+                          eventInfo.startDate,
+                          timezone,
                           "PPPp O",
+                          locale,
                         )}
                       </Text>
                     </div>
@@ -113,9 +118,11 @@ export default function DashboardEventHeader({
                         size="sm"
                         suppressHydrationWarning
                       >
-                        {formatTZ(
-                          fromUnixTime(Number(eventInfo.endDate)),
+                        {formatEventDateInTimeZone(
+                          eventInfo.endDate,
+                          timezone,
                           "PPPp O",
+                          locale,
                         )}
                       </Text>
                     </div>
