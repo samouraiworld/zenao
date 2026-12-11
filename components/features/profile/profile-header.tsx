@@ -8,6 +8,7 @@ import { AspectRatio } from "@/components/shadcn/aspect-ratio";
 import { Button } from "@/components/shadcn/button";
 import { Skeleton } from "@/components/shadcn/skeleton";
 import { Card } from "@/components/widgets/cards/card";
+import { GenerativeCommunityBanner } from "@/components/widgets/generative/generative-community-banner";
 import { Web3Image } from "@/components/widgets/images/web3-image";
 import Heading from "@/components/widgets/texts/heading";
 import Text from "@/components/widgets/texts/text";
@@ -53,15 +54,21 @@ export default function ProfileHeader({
     <div className="flex flex-col w-full">
       <div className="relative w-full">
         <AspectRatio ratio={4 / 1}>
-          <Web3Image
-            src={
-              profileDetails.bannerUri || "/images/profile-avatar-fallback.png"
-            }
-            alt={tImages("profile-banner")}
-            priority
-            fill
-            className="w-full h-full object-cover rounded-b-2xl"
-          />
+          {profileDetails.bannerUri ? (
+            <Web3Image
+              src={profileDetails.bannerUri}
+              alt={tImages("profile-banner")}
+              priority
+              fill
+              className="w-full h-full object-cover rounded-b-2xl"
+            />
+          ) : (
+            <GenerativeCommunityBanner
+              seed={userId}
+              label={tImages("profile-banner")}
+              className="rounded-b-2xl"
+            />
+          )}
         </AspectRatio>
 
         <div className="absolute -bottom-16 left-4">

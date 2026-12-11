@@ -266,6 +266,7 @@ func execStart(ctx context.Context) (retErr error) {
 		StripeSecretKey:     conf.stripeSecretKey,
 		StripeWebhookSecret: conf.stripeWebhookSecret,
 		PaidEventsEnabled:   conf.paidEventsEnabled,
+		PlatformFeeBps:      uint32(conf.platformFeeBps),
 		PaymentProviders:    map[string]payment.Payment{},
 	}
 

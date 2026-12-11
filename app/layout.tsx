@@ -3,7 +3,7 @@ import type { Metadata, Viewport } from "next";
 import { NextIntlClientProvider } from "next-intl";
 import { getLocale, getMessages } from "next-intl/server";
 import { ThemeProvider } from "next-themes";
-import { Albert_Sans } from "next/font/google";
+import { Plus_Jakarta_Sans, IBM_Plex_Mono } from "next/font/google";
 import { NuqsAdapter } from "nuqs/adapters/next/app";
 import PlausibleProvider from "next-plausible";
 import QueryProviders from "../components/providers/query-providers";
@@ -15,9 +15,16 @@ import { TooltipProvider } from "@/components/shadcn/tooltip";
 import { MaintenanceScreen } from "@/components/layout/maintenance-screen";
 import { zenaoClient } from "@/lib/zenao-client";
 
-const albertSans = Albert_Sans({
-  variable: "--font-albert-sans",
+const plusJakartaSans = Plus_Jakarta_Sans({
+  variable: "--font-sans",
   subsets: ["latin"],
+  weight: ["400", "500", "600", "700", "800"],
+});
+
+const ibmPlexMono = IBM_Plex_Mono({
+  variable: "--font-mono",
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
 });
 
 export const metadata: Metadata = {
@@ -260,7 +267,7 @@ export default async function RootLayout({
       <html suppressHydrationWarning lang={locale}>
         <body
           suppressHydrationWarning
-          className={`${albertSans.variable} antialiased`}
+          className={`${plusJakartaSans.variable} ${ibmPlexMono.variable} font-sans antialiased`}
         >
           <MaintenanceScreen />
         </body>
@@ -272,7 +279,7 @@ export default async function RootLayout({
     <html suppressHydrationWarning lang={locale}>
       <body
         suppressHydrationWarning
-        className={`${albertSans.variable} antialiased`}
+        className={`${plusJakartaSans.variable} ${ibmPlexMono.variable} font-sans antialiased`}
       >
         <ClerkProvider>
           <QueryProviders>

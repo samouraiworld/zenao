@@ -7,6 +7,7 @@ import { useTranslations } from "next-intl";
 import { cva } from "class-variance-authority";
 import { profileOptions } from "@/lib/queries/profile";
 import { cn } from "@/lib/tailwind";
+import { generativeAvatarDataUri } from "@/lib/generative-poster";
 import { Web3Image } from "@/components/widgets/images/web3-image";
 import { Skeleton } from "@/components/shadcn/skeleton";
 import { Avatar, AvatarFallback } from "@/components/shadcn/avatar";
@@ -60,9 +61,9 @@ export function UserAvatar({
       <AvatarFallback>
         <Web3Image
           src={
-            (profile?.avatarUri && profile.avatarUri !== ""
+            profile?.avatarUri && profile.avatarUri !== ""
               ? profile.avatarUri
-              : undefined) ?? "/zenao-profile.png"
+              : generativeAvatarDataUri(userId || "zenao")
           }
           width={imgSize}
           height={imgSize}

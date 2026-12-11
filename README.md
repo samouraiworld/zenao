@@ -473,11 +473,9 @@ while read -r cid file; do
     ipfs add --cid-version=1 --raw-leaves --chunker=size-262144 --pin -Q)
   [ "$got" = "$cid" ] && echo "ok $file" || echo "MISMATCH $file: $got"
 done <<'EOF'
-bafybeib2gyk2yagrcdrnhpgbaj6an6ghk2liwx2mshhoa6d54y2mheny24 community-image-fallback.png
 bafkreiaknq3mxzx5ulryv5tnikjkntmckvz3h4mhjyjle4zbtqkwhyb5xa mail-calendar-icon.png
 bafkreidfskfo2ld3i75s3d2uf6asiena3jletbz5cy7ostihwoyjclceqa mail-pin-icon.png
 bafybeigirez6x4hn5ghchng5eoxoi2bkcglaybuz4np6joub6zja5om6l4 manifesto-image.png
-bafybeidp4z4cywvdzoyqgdolcqmmxeug62qukpl3nfumjquqragxwr7bny profile-avatar-fallback.png
 bafybeidrbpiyfvwsel6fxb7wl4p64tymnhgd7xnt3nowquqymtllrq67uy user-default-avatar.png
 EOF
 ```

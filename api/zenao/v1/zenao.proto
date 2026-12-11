@@ -89,6 +89,9 @@ service ZenaoService {
 
   // HEALTH
   rpc Health(HealthRequest) returns (HealthResponse);
+
+  // PRICING
+  rpc GetPricingPolicy(GetPricingPolicyRequest) returns (GetPricingPolicyResponse);
 }
 
 message HealthRequest {}
@@ -750,3 +753,12 @@ message RemoveEventFromCommunityRequest {
 }
 
 message RemoveEventFromCommunityResponse {}
+
+message GetPricingPolicyRequest {}
+
+message GetPricingPolicyResponse {
+  uint32 platform_fee_bps = 1;
+  bool paid_events_enabled = 2;
+  uint32 free_events_fee_bps = 3;
+  repeated string supported_currencies = 4;
+}

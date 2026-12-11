@@ -97,7 +97,7 @@ export const eventFormPriceGroupSchema = z.object({
 export const eventFormSchema = z.object({
   title: z.string().trim().min(2).max(140),
   description: z.string().trim().min(10).max(10000),
-  imageUri: uriSchema,
+  imageUri: uriSchema.or(z.literal("")),
   startDate: z.coerce.bigint(),
   endDate: z.coerce.bigint(),
   location: locationSchema,

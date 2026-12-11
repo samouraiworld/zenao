@@ -29,7 +29,11 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     return {
       title: event.title,
       openGraph: {
-        images: [{ url: web2URL(event.imageUri) }],
+        images: [
+          {
+            url: event.imageUri ? web2URL(event.imageUri) : "/zenao-logo.png",
+          },
+        ],
       },
     };
   } catch {
