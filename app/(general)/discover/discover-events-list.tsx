@@ -2,8 +2,8 @@
 
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useMemo, useState, useCallback } from "react";
-import { format, fromUnixTime } from "date-fns";
 import { Loader2 } from "lucide-react";
+import { useLocale } from "next-intl";
 import {
   DEFAULT_EVENTS_LIMIT,
   eventsList,
@@ -16,6 +16,8 @@ import { EventCard } from "@/components/features/event/event-card";
 import { LoaderMoreButton } from "@/components/widgets/buttons/load-more-button";
 import { EventLocationFilter } from "@/components/features/event/event-location-filter";
 import { SafeEventInfo } from "@/types/schemas";
+import { useLayoutTimezone } from "@/hooks/use-layout-timezone";
+import { formatEventDayKey, getEventDayKey } from "@/lib/event-time";
 
 export function DiscoverEventsList({
   from,
@@ -24,6 +26,8 @@ export function DiscoverEventsList({
   from: "upcoming" | "past";
   now: number;
 }) {
+  const locale = useLocale();
+  const timeZone = useLayoutTimezone();
   const [locationFilter, setLocationFilter] = useState<
     LocationFilterParams | undefined
   >(undefined);
@@ -67,9 +71,7 @@ export function DiscoverEventsList({
   const eventsByDay = useMemo(() => {
     return events.reduce(
       (acc, event) => {
-        const dateKey = fromUnixTime(Number(event.startDate))
-          .toISOString()
-          .split("T")[0];
+        const dateKey = getEventDayKey(Number(event.startDate), timeZone);
 
         if (!acc[dateKey]) {
           acc[dateKey] = [];
@@ -80,7 +82,7 @@ export function DiscoverEventsList({
       },
       {} as Record<string, SafeEventInfo[]>,
     );
-  }, [events]);
+  }, [events, timeZone]);
 
   return (
     <div className="space-y-6">
@@ -104,8 +106,12 @@ export function DiscoverEventsList({
           {Object.entries(eventsByDay).map(([startOfDay, eventsOfTheDay]) => {
             return (
               <div key={startOfDay} className="flex flex-col gap-4">
-                <Text size="lg" className="font-semibold">
-                  {format(startOfDay, "iiii d  MMM")}
+                <Text
+                  size="lg"
+                  className="font-semibold"
+                  suppressHydrationWarning
+                >
+                  {formatEventDayKey(startOfDay, "iiii d  MMM", locale)}
                 </Text>
 
                 <EventCardListLayout>

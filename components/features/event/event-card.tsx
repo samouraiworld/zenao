@@ -1,10 +1,8 @@
 "use client";
 
 import { Eye, EyeOff, Lock, MapPin, Users } from "lucide-react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import Link from "next/link";
-import { format as formatTZ } from "date-fns-tz";
-import { fromUnixTime } from "date-fns";
 import Heading from "../../widgets/texts/heading";
 import Text from "../../widgets/texts/text";
 import { Card } from "../../widgets/cards/card";
@@ -13,6 +11,7 @@ import { EventImage } from "./event-image";
 import { makeLocationFromEvent } from "@/lib/location";
 import { useLayoutTimezone } from "@/hooks/use-layout-timezone";
 import { locationTimezone } from "@/lib/event-location";
+import { formatEventDateInTimeZone } from "@/lib/event-time";
 import {
   Tooltip,
   TooltipContent,
@@ -29,11 +28,15 @@ const EventDateTime = ({
   timezone: string;
   fullDate: boolean;
 }) => {
+  const locale = useLocale();
   return (
     <Text variant="secondary" suppressHydrationWarning>
-      {formatTZ(fromUnixTime(Number(startDate)), fullDate ? "PPp" : "p O", {
-        timeZone: timezone,
-      })}
+      {formatEventDateInTimeZone(
+        startDate,
+        timezone,
+        fullDate ? "PPp" : "p O",
+        locale,
+      )}
     </Text>
   );
 };

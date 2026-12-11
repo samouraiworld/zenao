@@ -3,10 +3,9 @@
 import { FieldValues, useController } from "react-hook-form";
 import React, { useMemo, useState } from "react";
 import { CalendarIcon } from "lucide-react";
-import { format, fromUnixTime, getUnixTime, minutesToSeconds } from "date-fns";
-import { format as formatTZ } from "date-fns-tz";
+import { fromUnixTime } from "date-fns";
 import { DateInterval, DateRange, Matcher } from "react-day-picker";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import {
   FormControl,
   FormField,
@@ -32,34 +31,39 @@ import {
 import { ScrollArea } from "@/components/shadcn/scroll-area";
 import Text from "@/components/widgets/texts/text";
 import { FormFieldProps } from "@/types/schemas";
+import {
+  calendarDateToWallYMD,
+  formatEventDateInTimeZone,
+  getDefaultZonedTimeString,
+  getZonedTimeString,
+  getZonedWallParts,
+  resolveWallDateTimeToUnix,
+  unixToZonedCalendarDate,
+} from "@/lib/event-time";
+import { useLayoutTimezone } from "@/hooks/use-layout-timezone";
 
 function isDateDisabled(date: Date, matcher: Matcher): boolean {
   if (!matcher) return false;
 
   if (typeof matcher === "boolean") return matcher;
 
-  // If it's a date, check for direct equality
   if (matcher instanceof Date) {
     return date.getTime() === matcher.getTime();
   }
 
-  // If it's an array, check if any matcher in the array applies
   if (Array.isArray(matcher)) {
     return matcher.some((m) => isDateDisabled(date, m));
   }
 
-  // If it's a function, call it
   if (typeof matcher === "function") {
     return matcher(date);
   }
 
-  // If it's a DateRange, check if the date falls within the range
   if ("from" in matcher && "to" in matcher) {
     const { from, to } = matcher as DateRange;
     return from && to ? date >= from && date <= to : false;
   }
 
-  // If it's a DateInterval, check interval conditions
   if ("before" in matcher || "after" in matcher) {
     const { before, after } = matcher as DateInterval;
     return (before ? date < before : true) && (after ? date > after : true);
@@ -78,76 +82,81 @@ export function FormFieldDatePicker<T extends FieldValues>(
     label?: string;
   },
 ) {
+  const locale = useLocale();
   const tA11y = useTranslations("a11y");
+  const tEventForm = useTranslations("eventForm");
+  const resolvedTimeZone = useLayoutTimezone(
+    props.timeZone.length > 0 ? props.timeZone : undefined,
+  );
+
   const { field } = useController({
     name: props.name,
     control: props.control,
   });
   const [isOpen, setIsOpen] = useState(false);
+  const [dstError, setDstError] = useState<string | null>(null);
 
   const defaultTime = useMemo(() => {
-    let formattedValue: Date;
-
     if (field.value) {
-      formattedValue = fromUnixTime(Number(field.value));
-
-      const hours = formattedValue.getHours().toString().padStart(2, "0");
-      const minutes = formattedValue.getMinutes().toString().padStart(2, "0");
-
-      return `${hours}:${minutes}`;
+      return getZonedTimeString(Number(field.value), resolvedTimeZone);
     }
-    // Default time
-    formattedValue = fromUnixTime(Date.now() / 1000 + minutesToSeconds(15));
-    const { hour, minute } = roundToNearestQuarter(
-      formattedValue.getHours(),
-      formattedValue.getMinutes(),
-    );
-
-    const hours = hour.toString().padStart(2, "0");
-    const minutes = minute.toString().padStart(2, "0");
-
-    return `${hours}:${minutes}`;
-  }, [field.value]);
+    return getDefaultZonedTimeString(resolvedTimeZone);
+  }, [field.value, resolvedTimeZone]);
 
   const isTimeDisabled = React.useCallback(
-    (date: Date, hours: number, minutes: number) => {
+    (unixValue: bigint | undefined, hours: number, minutes: number) => {
+      if (!unixValue) return true;
+
+      const dayParts = getZonedWallParts(Number(unixValue), resolvedTimeZone);
+      const resolved = resolveWallDateTimeToUnix(
+        {
+          year: dayParts.year,
+          month: dayParts.month,
+          day: dayParts.day,
+          hour: hours,
+          minute: minutes,
+          second: 0,
+        },
+        resolvedTimeZone,
+      );
+
+      // Nonexistent spring-forward DST wall time is unselectable
+      if (!resolved.ok) {
+        return true;
+      }
+
       if (!props.disabledHours) {
         return false;
       }
 
-      if (isNaN(date.getTime())) {
-        return true;
-      }
-
-      const newDate = new Date(date);
-
-      newDate.setHours(hours);
-      newDate.setMinutes(minutes);
-
-      const disabled = Array.isArray(props.disabledHours)
-        ? props.disabledHours.reduce<boolean>(
-            (acc, matcher) => acc || isDateDisabled(newDate, matcher),
-            false,
+      const instantDate = fromUnixTime(resolved.unixSec);
+      return Array.isArray(props.disabledHours)
+        ? props.disabledHours.some((matcher) =>
+            isDateDisabled(instantDate, matcher),
           )
-        : isDateDisabled(newDate, props.disabledHours);
-
-      return disabled;
+        : isDateDisabled(instantDate, props.disabledHours);
     },
-    [props.disabledHours],
+    [props.disabledHours, resolvedTimeZone],
   );
 
   return (
     <FormField
       control={props.control}
       name={props.name}
-      render={({ field }) => {
-        const formattedValue = fromUnixTime(Number(field.value));
+      render={({ field: renderField }) => {
+        const currentUnix = renderField.value
+          ? Number(renderField.value)
+          : undefined;
+        const selectedCalendarDate =
+          currentUnix !== undefined && Number.isFinite(currentUnix)
+            ? unixToZonedCalendarDate(currentUnix, resolvedTimeZone)
+            : undefined;
 
         return (
-          <div className="flex flex-col w-full gap-2">
+          <FormItem className="flex flex-col w-full gap-2">
             {props.label && <FormLabel>{props.label}</FormLabel>}
             <div className="flex w-full gap-4">
-              <FormItem className="flex w-full">
+              <div className="flex w-full">
                 <Popover open={isOpen} onOpenChange={setIsOpen}>
                   <PopoverTrigger asChild>
                     <FormControl>
@@ -157,16 +166,15 @@ export function FormFieldDatePicker<T extends FieldValues>(
                         disabled={props.disabled}
                         className={cn(
                           "w-full",
-                          !field.value && "text-muted-foreground",
+                          !renderField.value && "text-muted-foreground",
                         )}
                       >
-                        {field.value ? (
-                          props.timeZone.length ? (
-                            formatTZ(formattedValue, "MM/dd/yyyy", {
-                              timeZone: props.timeZone,
-                            })
-                          ) : (
-                            format(formattedValue, "MM/dd/yyyy")
+                        {currentUnix !== undefined ? (
+                          formatEventDateInTimeZone(
+                            currentUnix,
+                            resolvedTimeZone,
+                            "P",
+                            locale,
                           )
                         ) : (
                           <Text variant="secondary">{props.placeholder}</Text>
@@ -179,112 +187,131 @@ export function FormFieldDatePicker<T extends FieldValues>(
                     <Calendar
                       mode="single"
                       captionLayout="dropdown"
-                      selected={
-                        !Number.isNaN(formattedValue.getTime())
-                          ? formattedValue
-                          : undefined
-                      }
+                      selected={selectedCalendarDate}
                       onSelect={(selectedDate) => {
-                        const [hours, minutes] = defaultTime.split(":")!;
-                        selectedDate?.setHours(
-                          parseInt(hours),
-                          parseInt(minutes),
+                        if (!selectedDate) return;
+                        const ymd = calendarDateToWallYMD(selectedDate);
+                        const existing =
+                          currentUnix !== undefined
+                            ? getZonedWallParts(currentUnix, resolvedTimeZone)
+                            : null;
+                        const [fallbackH, fallbackM] = defaultTime
+                          .split(":")
+                          .map(Number);
+
+                        const resolved = resolveWallDateTimeToUnix(
+                          {
+                            year: ymd.year,
+                            month: ymd.month,
+                            day: ymd.day,
+                            hour: existing ? existing.hour : fallbackH,
+                            minute: existing ? existing.minute : fallbackM,
+                            second: existing ? (existing.second ?? 0) : 0,
+                          },
+                          resolvedTimeZone,
+                          currentUnix,
                         );
-                        if (selectedDate) {
-                          const value = BigInt(getUnixTime(selectedDate));
-                          field.onChange(value);
-                          if (props.onChange) {
-                            props.onChange(selectedDate);
-                          }
+
+                        if (!resolved.ok) {
+                          setDstError(tEventForm("invalid-dst-time"));
+                          return;
+                        }
+
+                        setDstError(null);
+                        const nextUnix = BigInt(resolved.unixSec);
+                        renderField.onChange(nextUnix);
+                        if (props.onChange) {
+                          props.onChange(fromUnixTime(resolved.unixSec));
                         }
                       }}
                       fromYear={new Date().getFullYear()}
                       toYear={new Date().getFullYear() + 10}
                       onDayClick={() => setIsOpen(false)}
                       disabled={props.disabledDates}
-                      defaultMonth={
-                        !Number.isNaN(formattedValue.getTime())
-                          ? formattedValue
-                          : undefined
-                      }
+                      defaultMonth={selectedCalendarDate}
                     />
                   </PopoverContent>
                 </Popover>
-              </FormItem>
+              </div>
 
-              <FormItem className="flex flex-col">
-                <FormControl>
-                  <Select
-                    disabled={props.disabled || !field.value}
-                    defaultValue={defaultTime}
-                    value={defaultTime}
-                    onValueChange={(e) => {
-                      if (field.value) {
-                        const [hours, minutes] = e.split(":");
-                        const newDate = new Date(formattedValue);
-                        newDate.setHours(parseInt(hours), parseInt(minutes));
-                        field.onChange(BigInt(getUnixTime(newDate)));
-                        if (props.onChange) {
-                          props.onChange(newDate);
-                        }
-                      }
-                    }}
+              <div className="flex flex-col">
+                <Select
+                  disabled={props.disabled || !renderField.value}
+                  defaultValue={defaultTime}
+                  value={defaultTime}
+                  onValueChange={(e) => {
+                    if (currentUnix === undefined) return;
+                    const [hours, minutes] = e.split(":").map(Number);
+                    const existing = getZonedWallParts(
+                      currentUnix,
+                      resolvedTimeZone,
+                    );
+                    const resolved = resolveWallDateTimeToUnix(
+                      {
+                        year: existing.year,
+                        month: existing.month,
+                        day: existing.day,
+                        hour: hours,
+                        minute: minutes,
+                        second: 0,
+                      },
+                      resolvedTimeZone,
+                    );
+
+                    if (!resolved.ok) {
+                      setDstError(tEventForm("invalid-dst-time"));
+                      return;
+                    }
+
+                    setDstError(null);
+                    renderField.onChange(BigInt(resolved.unixSec));
+                    if (props.onChange) {
+                      props.onChange(fromUnixTime(resolved.unixSec));
+                    }
+                  }}
+                >
+                  <SelectTrigger
+                    aria-label={tA11y("pick-time")}
+                    className="font-normal focus:ring-0 w-[120px] focus:ring-offset-0"
                   >
-                    <SelectTrigger className="font-normal focus:ring-0 w-[120px] focus:ring-offset-0">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <ScrollArea className="h-[15rem]">
-                        {Array.from({ length: 96 }).map((_, i) => {
-                          const hour = Math.floor(i / 4)
-                            .toString()
-                            .padStart(2, "0");
-                          const minute = ((i % 4) * 15)
-                            .toString()
-                            .padStart(2, "0");
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <ScrollArea className="h-[15rem]">
+                      {Array.from({ length: 96 }).map((_, i) => {
+                        const hourNum = Math.floor(i / 4);
+                        const minNum = (i % 4) * 15;
+                        const hour = hourNum.toString().padStart(2, "0");
+                        const minute = minNum.toString().padStart(2, "0");
 
-                          return (
-                            <SelectItem
-                              key={i}
-                              value={`${hour}:${minute}`}
-                              disabled={
-                                props.disabledHours
-                                  ? isTimeDisabled(
-                                      formattedValue,
-                                      parseInt(hour),
-                                      parseInt(minute),
-                                    )
-                                  : undefined
-                              }
-                            >
-                              {hour}:{minute}
-                            </SelectItem>
-                          );
-                        })}
-                      </ScrollArea>
-                    </SelectContent>
-                  </Select>
-                </FormControl>
-              </FormItem>
+                        return (
+                          <SelectItem
+                            key={i}
+                            value={`${hour}:${minute}`}
+                            disabled={isTimeDisabled(
+                              renderField.value,
+                              hourNum,
+                              minNum,
+                            )}
+                          >
+                            {hour}:{minute}
+                          </SelectItem>
+                        );
+                      })}
+                    </ScrollArea>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
+            {dstError && (
+              <p className="text-[0.8rem] font-medium text-destructive">
+                {dstError}
+              </p>
+            )}
             <FormMessage />
-          </div>
+          </FormItem>
         );
       }}
     />
   );
-}
-
-function roundToNearestQuarter(
-  hour: number,
-  minute: number,
-): { hour: number; minute: number } {
-  let roundedMinutes = Math.round(minute / 15) * 15;
-
-  if (roundedMinutes === 60) {
-    hour = (hour + 1) % 24; // Handle 24-hour wraparound
-    roundedMinutes = 0;
-  }
-
-  return { hour, minute: roundedMinutes };
 }

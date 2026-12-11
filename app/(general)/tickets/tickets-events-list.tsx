@@ -2,8 +2,8 @@
 
 import { useSuspenseInfiniteQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { format, fromUnixTime } from "date-fns";
 import { useAuth } from "@clerk/nextjs";
+import { useLocale } from "next-intl";
 import { DiscoverableFilter } from "../../gen/zenao/v1/zenao_pb";
 import {
   DEFAULT_EVENTS_LIMIT,
@@ -17,6 +17,8 @@ import EventCardListLayout from "@/components/features/event/event-card-list-lay
 import { LoaderMoreButton } from "@/components/widgets/buttons/load-more-button";
 import { SafeEventInfo } from "@/types/schemas";
 import useActor from "@/hooks/use-actor";
+import { useLayoutTimezone } from "@/hooks/use-layout-timezone";
+import { formatEventDayKey, getEventDayKey } from "@/lib/event-time";
 
 export function TicketsEventsList({
   now,
@@ -27,6 +29,8 @@ export function TicketsEventsList({
 }) {
   const actor = useActor();
   const { getToken } = useAuth();
+  const locale = useLocale();
+  const timeZone = useLayoutTimezone();
 
   const teamId = actor?.type === "team" ? actor.actingAs : undefined;
 
@@ -63,9 +67,7 @@ export function TicketsEventsList({
   const eventsByDay = useMemo(() => {
     return events.reduce(
       (acc, event) => {
-        const dateKey = fromUnixTime(Number(event.startDate))
-          .toISOString()
-          .split("T")[0];
+        const dateKey = getEventDayKey(Number(event.startDate), timeZone);
 
         if (!acc[dateKey]) {
           acc[dateKey] = [];
@@ -76,7 +78,7 @@ export function TicketsEventsList({
       },
       {} as Record<string, SafeEventInfo[]>,
     );
-  }, [events]);
+  }, [events, timeZone]);
 
   if (events.length === 0) {
     return (
@@ -92,7 +94,7 @@ export function TicketsEventsList({
         return (
           <div key={startOfDay} className="flex flex-col gap-4">
             <Text suppressHydrationWarning size="lg" className="font-semibold">
-              {format(new Date(startOfDay), "iiii d  MMM")}
+              {formatEventDayKey(startOfDay, "iiii d  MMM", locale)}
             </Text>
 
             <EventCardListLayout>

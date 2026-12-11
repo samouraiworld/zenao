@@ -5,6 +5,7 @@
     "set-post-type": "définir type publication",
     "submit-post": "publier",
     "pick-date": "Choisir une date",
+    "pick-time": "Choisir une heure",
     "switch-language": "Changer de langue"
   },
   "images": {
@@ -100,6 +101,7 @@
     "from": "De",
     "to": "À",
     "displayed-timezone": "L'heure affichée correspond à {timeZone}",
+    "invalid-dst-time": "Cette heure n'existe pas à cette date de changement d'heure.",
     "no-file-selected-error": "Aucun fichier sélectionné.",
     "error-file-uploading-img": "Erreur lors du téléchargement de l'image",
     "error-file-uploading-audio": "Erreur lors du téléchargement de l'audio",

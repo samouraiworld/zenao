@@ -2,13 +2,7 @@ import Link from "next/link";
 import { UseFormReturn, useFieldArray } from "react-hook-form";
 import { useTranslations } from "next-intl";
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  fromUnixTime,
-  getUnixTime,
-  hoursToMinutes,
-  isSameDay,
-  minutesToSeconds,
-} from "date-fns";
+import { fromUnixTime, getUnixTime, minutesToSeconds } from "date-fns";
 import { AudioWaveformIcon, Eye, EyeOff, ImageIcon } from "lucide-react";
 import { Card } from "../../widgets/cards/card";
 import { Tabs, TabsContent } from "../../shadcn/tabs";
@@ -22,6 +16,7 @@ import EventFormCommunitySelector from "./event-form-community-selector";
 import { eventImageAspectRatio } from "./event-image";
 import { Form, FormDescription } from "@/components/shadcn/form";
 import { currentTimezone } from "@/lib/time";
+import { calendarDateToWallYMD, getEventDayKey } from "@/lib/event-time";
 import { cn } from "@/lib/tailwind";
 import { useToast } from "@/hooks/use-toast";
 import useMarkdownUpload from "@/hooks/use-markdown-upload";
@@ -488,27 +483,22 @@ export const EventForm: React.FC<EventFormProps> = ({
             disabled={!startDate}
             disabledHours={[
               (date: Date) => {
-                if (startDate) {
-                  // We accept events on the same day
-                  const currentStartDate = fromUnixTime(Number(startDate));
-
-                  return (
-                    isSameDay(currentStartDate, date) &&
-                    hoursToMinutes(currentStartDate.getHours()) +
-                      currentStartDate.getMinutes() +
-                      15 /* Event duration 15 minutes minimum */ >
-                      date.getHours() * 60 + date.getMinutes()
-                  );
-                }
-
-                return false;
+                if (!startDate) return false;
+                return (
+                  getUnixTime(date) < Number(startDate) + minutesToSeconds(15)
+                );
               },
             ]}
             disabledDates={[
               ...(minDateRange
                 ? [
-                    {
-                      before: minDateRange,
+                    (date: Date) => {
+                      const ymd = calendarDateToWallYMD(date);
+                      const dayKey = `${ymd.year}-${String(ymd.month).padStart(2, "0")}-${String(ymd.day).padStart(2, "0")}`;
+                      return (
+                        dayKey <
+                        getEventDayKey(getUnixTime(minDateRange), timeZone)
+                      );
                     },
                   ]
                 : []),
@@ -520,17 +510,10 @@ export const EventForm: React.FC<EventFormProps> = ({
                   ]
                 : []),
               (date: Date) => {
-                if (startDate) {
-                  // We accept events on the same day
-                  const currentStartDate = fromUnixTime(Number(startDate));
-
-                  return (
-                    !isSameDay(currentStartDate, date) &&
-                    currentStartDate > date
-                  );
-                }
-
-                return false;
+                if (!startDate) return false;
+                const ymd = calendarDateToWallYMD(date);
+                const dayKey = `${ymd.year}-${String(ymd.month).padStart(2, "0")}-${String(ymd.day).padStart(2, "0")}`;
+                return dayKey < getEventDayKey(Number(startDate), timeZone);
               },
             ]}
           />

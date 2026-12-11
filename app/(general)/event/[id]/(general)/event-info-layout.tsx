@@ -5,10 +5,8 @@ import {
   useSuspenseInfiniteQuery,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { fromUnixTime } from "date-fns";
-import { format as formatTZ } from "date-fns-tz";
 import { Calendar, Banknote } from "lucide-react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import React, { Suspense, useMemo } from "react";
 import { Event, WithContext } from "schema-dts";
 import dynamic from "next/dynamic";
@@ -20,6 +18,7 @@ import { web2URL } from "@/lib/uris";
 import { UserAvatarWithName } from "@/components/features/user/user";
 import { EventImage } from "@/components/features/event/event-image";
 import { locationTimezone } from "@/lib/event-location";
+import { formatEventDateInTimeZone } from "@/lib/event-time";
 import { useLayoutTimezone } from "@/hooks/use-layout-timezone";
 import {
   communitiesListByEvent,
@@ -75,6 +74,7 @@ export function EventInfoLayout({
   const eventTimezone = locationTimezone(location);
   const timezone = useLayoutTimezone(eventTimezone);
 
+  const locale = useLocale();
   const t = useTranslations("event");
   const tImages = useTranslations("images");
   const priceLabel = usePriceLabel(data.pricesGroups);
@@ -125,26 +125,35 @@ export function EventInfoLayout({
             <Calendar width={iconSize} height={iconSize} />
             <div className="flex flex-col">
               <Heading level={2} size="xl" suppressHydrationWarning>
-                {formatTZ(fromUnixTime(Number(data.startDate)), "PPP", {
-                  timeZone: timezone,
-                })}
+                {formatEventDateInTimeZone(
+                  data.startDate,
+                  timezone,
+                  "PPP",
+                  locale,
+                )}
               </Heading>
               <div
                 className="flex flex-row text-sm gap-1"
                 suppressHydrationWarning
               >
                 <Text variant="secondary" size="sm">
-                  {formatTZ(fromUnixTime(Number(data.startDate)), "p", {
-                    timeZone: timezone,
-                  })}
+                  {formatEventDateInTimeZone(
+                    data.startDate,
+                    timezone,
+                    "p",
+                    locale,
+                  )}
                 </Text>
                 <Text variant="secondary" size="sm">
                   -
                 </Text>
                 <Text variant="secondary" size="sm" suppressHydrationWarning>
-                  {formatTZ(fromUnixTime(Number(data.endDate)), "PPp O", {
-                    timeZone: timezone,
-                  })}
+                  {formatEventDateInTimeZone(
+                    data.endDate,
+                    timezone,
+                    "PPp O",
+                    locale,
+                  )}
                 </Text>
               </div>
             </div>
