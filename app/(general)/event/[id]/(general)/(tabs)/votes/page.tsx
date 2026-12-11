@@ -94,7 +94,7 @@ function EventPolls({ params }: EventPollsProps) {
             }
             onDelete={onDelete}
             replyHrefFormatter={(postId) =>
-              `feed/event/${eventId}/post/${postId}`
+              `/feed/event/${eventId}/post/${postId}`
             }
             canReply
             isReacting={isReacting}

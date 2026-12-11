@@ -534,6 +534,9 @@ func (g *gormZenaoDB) VotePoll(userID string, req *zenaov1.VotePollRequest) erro
 		if err := tx.Where("id = ?", pollIDint).Preload("Results").First(&poll).Error; err != nil {
 			return err
 		}
+		if poll.Duration > 0 && time.Now().After(poll.CreatedAt.Add(time.Duration(poll.Duration)*time.Second)) {
+			return errors.New("poll has ended")
+		}
 
 		var selectedResult PollResult
 		if err := tx.Where("poll_id = ? AND option = ?", pollIDint, req.Option).First(&selectedResult).Error; err != nil {

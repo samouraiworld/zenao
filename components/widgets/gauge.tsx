@@ -12,7 +12,7 @@ export function Gauge({
   return (
     <div className={cn("flex w-full h-10 rounded-lg", className)}>
       <div
-        className="rounded-lg h-full bg-[#EC7E17]/30"
+        className="rounded-lg h-full bg-[var(--vermilion)]/30"
         style={{ width: `${percent}%` }}
       />
     </div>

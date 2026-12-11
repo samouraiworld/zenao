@@ -113,6 +113,7 @@ export function EventInfoLayout({
           <div className="rounded-2xl overflow-hidden border border-border bg-card">
             <EventImage
               src={data.imageUri}
+              seed={data.id}
               sizes="(max-width: 768px) 100vw,
                 (max-width: 1200px) 50vw,
                 33vw"

@@ -59,7 +59,7 @@ export const useCreateEvent = () => {
       }
 
       const sanitizedPriceGroups = sanitizePriceGroupsForCommunity(data);
-      const timezone = locationTimezone(data.location) ?? "";
+      const timezone = locationTimezone(data.location) || undefined;
       const event = await zenaoClient.createEvent(
         {
           ...data,
@@ -131,7 +131,7 @@ export const useEditEvent = (getToken: GetToken) => {
       }
 
       const sanitizedPriceGroups = sanitizePriceGroupsForCommunity(data);
-      const timezone = locationTimezone(data.location) ?? "";
+      const timezone = locationTimezone(data.location) || undefined;
       await zenaoClient.editEvent(
         {
           ...data,

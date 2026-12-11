@@ -226,8 +226,7 @@ func (s *ZenaoServer) CreateEvent(
 	if cmt != nil && len(targets) > 0 && req.Msg.CommunityEmail && s.MailClient != nil {
 		var authIDs []string
 		for _, target := range targets {
-			// Skip teams which don't have AuthID
-			if target.AuthID == "" {
+			if target.IsTeam || target.AuthID == "" {
 				continue
 			}
 			authIDs = append(authIDs, target.AuthID)

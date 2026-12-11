@@ -185,6 +185,19 @@ func (s *ZenaoServer) EditEvent(
 			}
 		}
 
+		// Preserve existing co-organizers when EditEvent omits the organizers field.
+		if len(req.Msg.Organizers) == 0 {
+			existingOrgs, err := db.GetOrgUsersWithRoles(zeni.EntityTypeEvent, req.Msg.EventId, []string{zeni.RoleOrganizer})
+			if err != nil {
+				return err
+			}
+			for _, existingOrg := range existingOrgs {
+				if !slices.Contains(organizersIDs, existingOrg.ID) {
+					organizersIDs = append(organizersIDs, existingOrg.ID)
+				}
+			}
+		}
+
 		if evt, err = db.EditEvent(req.Msg.EventId, organizersIDs, gatekeepersIDs, req.Msg); err != nil {
 			return err
 		}
@@ -323,8 +336,7 @@ func (s *ZenaoServer) EditEvent(
 
 		var authIDs []string
 		for _, target := range targets {
-			// Skip teams which don't have AuthID
-			if target.AuthID == "" {
+			if target.IsTeam || target.AuthID == "" {
 				continue
 			}
 			if !participantsIDS[target.ID] {

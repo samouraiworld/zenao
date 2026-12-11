@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -53,29 +54,49 @@ func (s *ZenaoServer) CancelEvent(
 
 	if s.MailClient != nil {
 		idsList := make([]string, 0, len(users))
+		seenEmails := make(map[string]struct{}, len(users))
+		var emails []string
 		for _, u := range users {
-			// Skip teams which don't have AuthID
+			if u.IsTeam {
+				continue
+			}
 			if u.AuthID == "" {
+				if email := strings.ToLower(strings.TrimSpace(u.Email)); email != "" {
+					if _, seen := seenEmails[email]; !seen {
+						seenEmails[email] = struct{}{}
+						emails = append(emails, email)
+					}
+				}
 				continue
 			}
 			idsList = append(idsList, u.AuthID)
 		}
-		if len(idsList) == 0 {
-			return connect.NewResponse(&zenaov1.CancelEventResponse{}), nil
+		if len(idsList) > 0 {
+			authUsers, err := s.Auth.GetUsersFromIDs(ctx, idsList)
+			if err != nil {
+				return nil, err
+			}
+			for _, authUser := range authUsers {
+				if email := strings.ToLower(strings.TrimSpace(authUser.Email)); email != "" {
+					if _, seen := seenEmails[email]; !seen {
+						seenEmails[email] = struct{}{}
+						emails = append(emails, email)
+					}
+				}
+			}
 		}
-		authUsers, err := s.Auth.GetUsersFromIDs(ctx, idsList)
-		if err != nil {
-			return nil, err
+		if len(emails) == 0 {
+			return connect.NewResponse(&zenaov1.CancelEventResponse{}), nil
 		}
 		htmlStr, textStr, err := eventCancelledMailContent(evt)
 		if err != nil {
 			return nil, err
 		}
 		var requests []*resend.SendEmailRequest
-		for _, authUser := range authUsers {
+		for _, email := range emails {
 			requests = append(requests, &resend.SendEmailRequest{
 				From:    fmt.Sprintf("Zenao <%s>", s.MailSender),
-				To:      []string{authUser.Email},
+				To:      []string{email},
 				Subject: "Event cancelled: " + evt.Title,
 				Html:    htmlStr,
 				Text:    textStr,

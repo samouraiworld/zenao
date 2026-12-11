@@ -49,6 +49,7 @@
     "customer-view": "Customer view",
     "create-event": "Create Event",
     "quick-menu-aria-label": "quick menu create",
+    "go-back": "Go back",
     "footer": {
       "tagline": "Made with ❤️ by Samourai.world crew",
       "report-bug": "Report a bug"
@@ -175,6 +176,7 @@
     "votes": "Votes",
     "your-email": "Your email",
     "guests": "Guests",
+    "not-going-anymore": "Not going to the event anymore?",
     "cancel-my-participation": "Cancel my participation",
     "tickets-paid": "Tickets paid",
     "tickets-paid-no-refund": "Refunds are not available at this time.",
@@ -231,7 +233,8 @@
   "profile-info": {
     "profile-header": {
       "dashboard-access": "Go to dashboard",
-      "edit-profile": "Edit my profile"
+      "edit-profile": "Edit my profile",
+      "team-badge": "Team"
     },
     "profile-not-exist": "Profile doesn't exist",
     "hosting-events": "Hosting events",
@@ -513,6 +516,7 @@
   "no-events-title": "No events to show.",
   "no-events-description": "You have no events. Why not create one?",
   "no-more-events": "No more to show for now.",
+  "no-more-communities": "No more communities to show for now.",
   "no-members-title": "No members to show.",
   "no-members-description": "Let's change that!",
   "no-proposals-title": "No proposals to show.",

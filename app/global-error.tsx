@@ -58,7 +58,7 @@ export default function GlobalError({
                         messages={enMessages}
                         now={contextNow}
                       >
-                        <NextTopLoader showSpinner={false} color="#EC7E17" />
+                        <NextTopLoader showSpinner={false} color="#E8451C" />
                         <div className="standalone:bottom-bar-padding h-screen flex flex-col family-name:var(--font-geist-sans)]">
                           <Header />
 

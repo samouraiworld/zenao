@@ -436,7 +436,7 @@ export const EventForm: React.FC<EventFormProps> = ({
                 {t("price-stripe-not-configured")}{" "}
                 <Link
                   href={`/dashboard/community/${communityId}/payouts`}
-                  className="text-main hover:underline"
+                  className="text-[var(--vermilion-text)] hover:underline"
                 >
                   {t("price-stripe-setup-link")}
                 </Link>

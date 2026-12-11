@@ -72,7 +72,9 @@ export function MarkdownPreview({
         audio: (props) => (
           <Web3Audio {...props} src={(props.src as string) ?? ""} />
         ),
-        a: (props) => <a {...props} target="_blank" />,
+        a: (props) => (
+          <a {...props} target="_blank" rel="noopener noreferrer" />
+        ),
       }}
       urlTransform={(options) => {
         const isWeb3 = options.startsWith("ipfs://");

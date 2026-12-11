@@ -944,20 +944,73 @@ interface MissingResult {
   found: number;
 }
 
-const checkMissingTranslations = (locales: string[]): MissingResult[] => {
+const flattenLocaleLeafKeys = (
+  obj: Record<string, unknown>,
+  prefix = "",
+): string[] => {
+  const keys: string[] = [];
+  for (const [key, value] of Object.entries(obj)) {
+    const fullKey = prefix ? `${prefix}.${key}` : key;
+    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+      keys.push(
+        ...flattenLocaleLeafKeys(value as Record<string, unknown>, fullKey),
+      );
+    } else {
+      keys.push(fullKey);
+    }
+  }
+  return keys;
+};
+
+const readFlattenedLocaleKeys = (filePath: string): Set<string> => {
+  const raw = readFileSync(filePath, "utf-8");
+  const parsed = JSON.parse(raw) as Record<string, unknown>;
+  return new Set(flattenLocaleLeafKeys(parsed));
+};
+
+const checkMissingTranslations = (
+  locales: string[],
+  localesPath: string,
+  defaultLanguage: string,
+): MissingResult[] => {
   const results: MissingResult[] = [];
+  const defaultLocaleKeys = readFlattenedLocaleKeys(
+    resolve(localesPath, `${defaultLanguage}.json`),
+  );
 
   for (const locale of locales) {
+    let parsed: MissingResult;
     try {
       const output = execSync(`npx i18next-cli status ${locale}`, {
         encoding: "utf-8",
         stdio: ["pipe", "pipe", "pipe"],
       });
-      results.push(parseMissingOutput(locale, output));
+      parsed = parseMissingOutput(locale, output);
     } catch (error: unknown) {
       const execError = error as { stdout?: string };
-      results.push(parseMissingOutput(locale, execError.stdout || ""));
+      parsed = parseMissingOutput(locale, execError.stdout || "");
     }
+
+    if (locale !== defaultLanguage) {
+      const localeKeys = readFlattenedLocaleKeys(
+        resolve(localesPath, `${locale}.json`),
+      );
+      const missingSet = new Set(parsed.missing);
+      for (const key of defaultLocaleKeys) {
+        if (!localeKeys.has(key)) {
+          missingSet.add(key);
+        }
+      }
+      parsed.missing = [...missingSet].sort();
+      if (parsed.total === 0) {
+        parsed.total = defaultLocaleKeys.size;
+        parsed.found = [...defaultLocaleKeys].filter((k) =>
+          localeKeys.has(k),
+        ).length;
+      }
+    }
+
+    results.push(parsed);
   }
 
   return results;
@@ -1228,7 +1281,11 @@ const main = (): void => {
     config.eslintConfig,
   );
   const hardcodedResult = checkHardcodedStrings(config.localesPath);
-  const missingResults = checkMissingTranslations(config.locales);
+  const missingResults = checkMissingTranslations(
+    config.locales,
+    config.localesPath,
+    defaultLanguage,
+  );
 
   // Generate and output report
   const report = generateReport(

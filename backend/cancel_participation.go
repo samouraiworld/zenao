@@ -36,6 +36,9 @@ func (s *ZenaoServer) CancelParticipation(ctx context.Context, req *connect.Requ
 		if ticket.Checkin != nil {
 			return errors.New("user already checked-in")
 		}
+		if ticket.AmountMinor > 0 {
+			return errors.New("cannot cancel participation with a paid ticket")
+		}
 		err = db.CancelParticipation(evt.ID, actor.ID())
 		if err != nil {
 			return err

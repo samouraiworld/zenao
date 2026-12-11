@@ -33,6 +33,7 @@ export default function ProfileHeader({
   bio,
   isTeam,
 }: ProfileHeaderProps) {
+  const t = useTranslations("profile-info.profile-header");
   const tImages = useTranslations("images");
   const profileDetails = deserializeWithFrontMatter({
     serialized: bio,
@@ -100,8 +101,8 @@ export default function ProfileHeader({
                 {displayName}
               </Heading>
               {isTeam && (
-                <span className="bg-muted text-white text-sm font-medium px-3 py-1 rounded-md">
-                  Team
+                <span className="bg-secondary text-secondary-foreground text-sm font-medium px-3 py-1 rounded-md">
+                  {t("team-badge")}
                 </span>
               )}
             </div>
