@@ -5,7 +5,6 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { userInfoOptions } from "@/lib/queries/user";
 import { feedPost } from "@/lib/queries/social-feed";
@@ -25,7 +24,7 @@ import Heading from "@/components/widgets/texts/heading";
 import CommunityPostInfo from "@/components/features/community/community-post-info";
 import EventPostInfo from "@/components/features/event/event-post-info";
 import PostCommentForm from "@/components/social-feed/forms/post-comment-form";
-import { Tabs, TabsList, TabsTrigger } from "@/components/shadcn/tabs";
+import RoutedTabNav from "@/components/widgets/tabs/routed-tab-nav";
 import { Separator } from "@/components/shadcn/separator";
 import { EventInfoLayout } from "@/app/(general)/event/[id]/(general)/event-info-layout";
 import CommunityInfoLayout from "@/app/(general)/community/(general)/[id]/community-info-layout";
@@ -55,86 +54,68 @@ export default function PostInfo({
 function EventPostTabsNav({ eventId }: { eventId: string }) {
   const t = useTranslations("event");
   return (
-    <Tabs value="feed" className="w-full min-h-0">
-      <TabsList className="flex w-full bg-transparent p-0 m-0 overflow-auto justify-start">
-        <Link href={`/event/${eventId}`} scroll={false}>
-          <TabsTrigger
-            value="description"
-            className="w-fit p-2 data-[state=active]:font-semibold hover:bg-secondary/80"
-          >
-            {t("about-event")}
-          </TabsTrigger>
-        </Link>
-        <Link href={`/event/${eventId}/feed`} scroll={false}>
-          <TabsTrigger
-            value="feed"
-            className="w-fit p-2 data-[state=active]:font-semibold hover:bg-secondary/80"
-          >
-            {t("discussion")}
-          </TabsTrigger>
-        </Link>
-        <Link href={`/event/${eventId}/votes`} scroll={false}>
-          <TabsTrigger
-            value="votes"
-            className="w-fit p-2 data-[state=active]:font-semibold hover:bg-secondary/80"
-          >
-            {t("votes")}
-          </TabsTrigger>
-        </Link>
-      </TabsList>
+    <div className="w-full min-h-0">
+      <RoutedTabNav
+        activeValue="feed"
+        items={[
+          {
+            value: "description",
+            href: `/event/${eventId}`,
+            label: t("about-event"),
+          },
+          {
+            value: "feed",
+            href: `/event/${eventId}/feed`,
+            label: t("discussion"),
+          },
+          {
+            value: "votes",
+            href: `/event/${eventId}/votes`,
+            label: t("votes"),
+          },
+        ]}
+      />
       <Separator className="mb-3" />
-    </Tabs>
+    </div>
   );
 }
 
 function CommunityPostTabsNav({ communityId }: { communityId: string }) {
   const t = useTranslations("community");
   return (
-    <Tabs value="chat" className="w-full min-h-0">
-      <TabsList className="flex w-full bg-transparent p-0 m-0 overflow-auto justify-start">
-        <Link href={`/community/${communityId}`}>
-          <TabsTrigger
-            value="chat"
-            className="w-fit p-2 data-[state=active]:font-semibold hover:bg-secondary/80"
-          >
-            {t("chat")}
-          </TabsTrigger>
-        </Link>
-        <Link href={`/community/${communityId}/votes`}>
-          <TabsTrigger
-            value="votes"
-            className="w-fit p-2 data-[state=active]:font-semibold hover:bg-secondary/80"
-          >
-            {t("votes")}
-          </TabsTrigger>
-        </Link>
-        <Link href={`/community/${communityId}/events`}>
-          <TabsTrigger
-            value="events"
-            className="w-fit p-2 data-[state=active]:font-semibold hover:bg-secondary/80"
-          >
-            {t("events")}
-          </TabsTrigger>
-        </Link>
-        <Link href={`/community/${communityId}/members`}>
-          <TabsTrigger
-            value="members"
-            className="w-fit p-2 data-[state=active]:font-semibold hover:bg-secondary/80"
-          >
-            {t("members")}
-          </TabsTrigger>
-        </Link>
-        <Link href={`/community/${communityId}/portfolio`}>
-          <TabsTrigger
-            value="portfolio"
-            className="w-fit p-2 data-[state=active]:font-semibold hover:bg-secondary/80"
-          >
-            {t("portfolio")}
-          </TabsTrigger>
-        </Link>
-      </TabsList>
+    <div className="w-full min-h-0">
+      <RoutedTabNav
+        activeValue="chat"
+        items={[
+          {
+            value: "chat",
+            href: `/community/${communityId}`,
+            label: t("chat"),
+          },
+          {
+            value: "votes",
+            href: `/community/${communityId}/votes`,
+            label: t("votes"),
+          },
+          {
+            value: "events",
+            href: `/community/${communityId}/events`,
+            label: t("events"),
+          },
+          {
+            value: "members",
+            href: `/community/${communityId}/members`,
+            label: t("members"),
+          },
+          {
+            value: "portfolio",
+            href: `/community/${communityId}/portfolio`,
+            label: t("portfolio"),
+          },
+        ]}
+      />
       <Separator className="mb-3" />
-    </Tabs>
+    </div>
   );
 }
 

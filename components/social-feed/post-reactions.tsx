@@ -1,5 +1,10 @@
-import EmojiPicker, { Theme } from "emoji-picker-react";
+import type { Theme } from "emoji-picker-react";
+import dynamic from "next/dynamic";
 import { Smile } from "lucide-react";
+
+const EmojiPicker = dynamic(() => import("emoji-picker-react"), {
+  ssr: false,
+});
 import { useTheme } from "next-themes";
 import { useState } from "react";
 import { ReactionView } from "@/app/gen/feeds/v1/feeds_pb";
@@ -41,14 +46,16 @@ function PostReactions({
             </Button>
           </PopoverTrigger>
           <PopoverContent className="w-fit bg-transparent p-0 border-none transition-all">
-            <EmojiPicker
-              theme={resolvedTheme === "dark" ? Theme.DARK : Theme.LIGHT}
-              onEmojiClick={(choice) => {
-                if (isPending) return;
-                onReactionChange?.(choice.emoji);
-                setEmojiPickerOpen(false);
-              }}
-            />
+            {emojiPickerOpen && (
+              <EmojiPicker
+                theme={(resolvedTheme === "dark" ? "dark" : "light") as Theme}
+                onEmojiClick={(choice) => {
+                  if (isPending) return;
+                  onReactionChange?.(choice.emoji);
+                  setEmojiPickerOpen(false);
+                }}
+              />
+            )}
           </PopoverContent>
         </Popover>
       )}

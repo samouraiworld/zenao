@@ -13,12 +13,9 @@ import {
 } from "react";
 import { XIcon } from "lucide-react";
 import { z } from "zod";
-import OpenStreetMapProvider from "leaflet-geosearch/lib/providers/openStreetMapProvider.js";
-import { SearchResult } from "leaflet-geosearch/dist/providers/provider.js";
+import type { SearchResult } from "leaflet-geosearch/dist/providers/provider.js";
 import { Button } from "@/components/shadcn/button";
 import { FormField, FormItem, FormMessage } from "@/components/shadcn/form";
-import "leaflet/dist/leaflet.css";
-import "leaflet-geosearch/dist/geosearch.css";
 import {
   CommandGroup,
   CommandInput,
@@ -187,23 +184,44 @@ export const useSearchField = (value: string) => {
   const [results, setResults] = useState<SearchResult[]>([]);
 
   useEffect(() => {
+    const query = value.trim();
+    if (!query) {
+      setResults([]);
+      setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
     // Created a timeout else we query too many times the provider and it takes too much time to process
     const timeoutId = setTimeout(async () => {
-      const provider = new OpenStreetMapProvider({
-        params: {
-          addressdetails: 1,
-        },
-      });
       setLoading(true);
+      try {
+        const { default: OpenStreetMapProvider } = await import(
+          "leaflet-geosearch/lib/providers/openStreetMapProvider.js"
+        );
+        const provider = new OpenStreetMapProvider({
+          params: {
+            addressdetails: 1,
+          },
+        });
 
-      const results = await provider.search({
-        query: value,
-      });
-      setResults(results);
-      setLoading(false);
+        const nextResults = await provider.search({
+          query,
+        });
+        if (!cancelled) {
+          setResults(nextResults);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
     }, 300);
 
-    return () => clearTimeout(timeoutId);
+    return () => {
+      cancelled = true;
+      clearTimeout(timeoutId);
+    };
   }, [value]);
 
   return { loading, results };

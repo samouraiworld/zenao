@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { Suspense, useMemo } from "react";
 import { Loader2 } from "lucide-react";
@@ -9,12 +8,7 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Separator } from "@/components/shadcn/separator";
-import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from "@/components/shadcn/tabs";
+import RoutedTabNav from "@/components/widgets/tabs/routed-tab-nav";
 import {
   CommunityTabsSchemaType,
   socialFeedPostFormSchema,
@@ -74,49 +68,37 @@ function CommunityMainSections({
   });
 
   return (
-    <Tabs value={section} className="w-full">
-      <TabsList className="flex w-full bg-transparent p-0 m-0 overflow-auto justify-start">
-        <Link href={`/community/${communityId}`}>
-          <TabsTrigger
-            value="chat"
-            className="w-fit p-2 data-[state=active]:font-semibold hover:bg-secondary/80"
-          >
-            {t("chat")}
-          </TabsTrigger>
-        </Link>
-        <Link href={`/community/${communityId}/votes`}>
-          <TabsTrigger
-            value="votes"
-            className="w-fit p-2 data-[state=active]:font-semibold hover:bg-secondary/80"
-          >
-            {t("votes")}
-          </TabsTrigger>
-        </Link>
-        <Link href={`/community/${communityId}/events`}>
-          <TabsTrigger
-            value="events"
-            className="w-fit p-2 data-[state=active]:font-semibold hover:bg-secondary/80"
-          >
-            {t("events")}
-          </TabsTrigger>
-        </Link>
-        <Link href={`/community/${communityId}/members`}>
-          <TabsTrigger
-            value="members"
-            className="w-fit p-2 data-[state=active]:font-semibold hover:bg-secondary/80"
-          >
-            {t("members")}
-          </TabsTrigger>
-        </Link>
-        <Link href={`/community/${communityId}/portfolio`}>
-          <TabsTrigger
-            value="portfolio"
-            className="w-fit p-2 data-[state=active]:font-semibold hover:bg-secondary/80"
-          >
-            {t("portfolio")}
-          </TabsTrigger>
-        </Link>
-      </TabsList>
+    <div className="w-full">
+      <RoutedTabNav
+        activeValue={section}
+        items={[
+          {
+            value: "chat",
+            href: `/community/${communityId}`,
+            label: t("chat"),
+          },
+          {
+            value: "votes",
+            href: `/community/${communityId}/votes`,
+            label: t("votes"),
+          },
+          {
+            value: "events",
+            href: `/community/${communityId}/events`,
+            label: t("events"),
+          },
+          {
+            value: "members",
+            href: `/community/${communityId}/members`,
+            label: t("members"),
+          },
+          {
+            value: "portfolio",
+            href: `/community/${communityId}/portfolio`,
+            label: t("portfolio"),
+          },
+        ]}
+      />
 
       <Separator className="mb-3" />
 
@@ -125,38 +107,38 @@ function CommunityMainSections({
           <SocialFeedForm orgType="community" orgId={communityId} form={form} />
         )}
 
-        <TabsContent value="chat">
+        {section === "chat" && (
           <Suspense fallback={<PostCardSkeleton />}>
             <CommunityChat communityId={communityId} />
           </Suspense>
-        </TabsContent>
-        <TabsContent value="votes">
+        )}
+        {section === "votes" && (
           <Suspense fallback={<PostCardSkeleton />}>
             <CommunityPolls communityId={communityId} />
           </Suspense>
-        </TabsContent>
-        <TabsContent value="events">
+        )}
+        {section === "events" && (
           <Suspense fallback={<Loader2 className="animate-spin" />}>
             <CommunityEvents communityId={communityId} now={now} />
           </Suspense>
-        </TabsContent>
-        <TabsContent value="members">
+        )}
+        {section === "members" && (
           <Suspense fallback={<Loader2 className="animate-spin" />}>
             <CommunityMembers communityId={communityId} />
           </Suspense>
-        </TabsContent>
-        <TabsContent value="portfolio">
+        )}
+        {section === "portfolio" && (
           <Suspense fallback={<Loader2 className="animate-spin" />}>
             <CommunityPortfolio communityId={communityId} />
           </Suspense>
-        </TabsContent>
-        <TabsContent value="proposals">
+        )}
+        {section === "proposals" && (
           <Suspense fallback={<Loader2 className="animate-spin" />}>
             <CommunityProposals />
           </Suspense>
-        </TabsContent>
+        )}
       </div>
-    </Tabs>
+    </div>
   );
 }
 

@@ -2,13 +2,7 @@
 
 import { useTranslations } from "next-intl";
 import { useSelectedLayoutSegment } from "next/navigation";
-import Link from "next/link";
-import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from "@/components/shadcn/tabs";
+import RoutedTabNav from "@/components/widgets/tabs/routed-tab-nav";
 import { Separator } from "@/components/shadcn/separator";
 import { useDashboardCommunityContext } from "@/components/providers/dashboard-community-context-provider";
 
@@ -24,69 +18,42 @@ export default function DashboardCommunityTabs({
   const section = useSelectedLayoutSegment() || "general";
 
   return (
-    <Tabs value={section} className="w-full min-h-[300px]">
-      <TabsList className="flex w-full bg-transparent p-0 m-0 overflow-auto justify-start">
-        <Link href={`/dashboard/community/${communityId}`} scroll={false}>
-          <TabsTrigger
-            value="general"
-            className="w-fit p-2 data-[state=active]:font-semibold hover:bg-secondary/80"
-          >
-            {t("general")}
-          </TabsTrigger>
-        </Link>
-        <Link
-          href={`/dashboard/community/${communityId}/members`}
-          scroll={false}
-        >
-          <TabsTrigger
-            value="members"
-            className="w-fit flex gap-2 p-2 data-[state=active]:font-semibold hover:bg-secondary/80"
-          >
-            {t("members")}
-          </TabsTrigger>
-        </Link>
-
-        <Link
-          href={`/dashboard/community/${communityId}/administrators`}
-          scroll={false}
-        >
-          <TabsTrigger
-            value="administrators"
-            className="w-fit gap-2 p-2 data-[state=active]:font-semibold hover:bg-secondary/80"
-          >
-            {t("administrators")}
-          </TabsTrigger>
-        </Link>
-        <Link
-          href={`/dashboard/community/${communityId}/events`}
-          scroll={false}
-        >
-          <TabsTrigger
-            value="events"
-            className="w-fit p-2 data-[state=active]:font-semibold hover:bg-secondary/80"
-          >
-            {t("events")}
-          </TabsTrigger>
-        </Link>
-        <Link
-          href={`/dashboard/community/${communityId}/payouts`}
-          scroll={false}
-        >
-          <TabsTrigger
-            value="payouts"
-            className="w-fit p-2 data-[state=active]:font-semibold hover:bg-secondary/80"
-          >
-            {t("payouts")}
-          </TabsTrigger>
-        </Link>
-      </TabsList>
+    <div className="w-full min-h-[300px]">
+      <RoutedTabNav
+        activeValue={section}
+        items={[
+          {
+            value: "general",
+            href: `/dashboard/community/${communityId}`,
+            label: t("general"),
+          },
+          {
+            value: "members",
+            href: `/dashboard/community/${communityId}/members`,
+            label: t("members"),
+          },
+          {
+            value: "administrators",
+            href: `/dashboard/community/${communityId}/administrators`,
+            label: t("administrators"),
+          },
+          {
+            value: "events",
+            href: `/dashboard/community/${communityId}/events`,
+            label: t("events"),
+          },
+          {
+            value: "payouts",
+            href: `/dashboard/community/${communityId}/payouts`,
+            label: t("payouts"),
+          },
+        ]}
+      />
       <Separator className="mb-3" />
 
       <div className="flex flex-col gap-4">
-        <div className="flex flex-col gap-6 min-h-0 pt-4">
-          <TabsContent value={section}>{children}</TabsContent>
-        </div>
+        <div className="flex flex-col gap-6 min-h-0 pt-4">{children}</div>
       </div>
-    </Tabs>
+    </div>
   );
 }

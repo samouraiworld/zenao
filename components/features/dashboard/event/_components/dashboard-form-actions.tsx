@@ -25,11 +25,59 @@ export default function DashboardFormActions() {
     return Date.now() / 1000 >= Number(startDate);
   }, [startDate]);
 
-  if (isMobile) {
-    return (
-      <>
-        <div className="flex gap-4 justify-end">
-          <Button type="button" variant="outline" disabled={isUpdating}>
+  const cancelDisabled = isUpdating || hasStarted;
+
+  return (
+    <>
+      <CancelEventDialog
+        eventId={eventId}
+        onOpenChange={setIsCancelDialogOpen}
+        open={isCancelDialogOpen}
+      />
+
+      {isMobile ? (
+        <>
+          <div className="flex gap-4 justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={cancelDisabled}
+              onClick={() => setIsCancelDialogOpen(true)}
+            >
+              <CircleX />
+              {t("cancel")}
+            </Button>
+
+            <Button type="button" variant="outline" asChild>
+              <Link href={`/event/${eventId}`} target="_blank">
+                <Eye />
+                {t("seeAsCustomer")}
+              </Link>
+            </Button>
+          </div>
+
+          <div className="w-full fixed bottom-0 left-0 right-0 flex flex-col pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] bg-muted border-t z-50">
+            <div className="flex mx-auto">
+              <Button
+                type="button"
+                disabled={!isSubmittable || isUpdating}
+                onClick={() => form.handleSubmit(save)()}
+                className="w-fit"
+              >
+                <Save />
+                {t("saveChanges")}
+              </Button>
+            </div>
+          </div>
+        </>
+      ) : (
+        <div className="flex flex-wrap-reverse h-fit gap-4 justify-end">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={cancelDisabled}
+            onClick={() => setIsCancelDialogOpen(true)}
+          >
             <CircleX />
             {t("cancel")}
           </Button>
@@ -41,50 +89,7 @@ export default function DashboardFormActions() {
             </Link>
           </Button>
         </div>
-
-        <div className="w-full fixed bottom-0 flex flex-col py-4 bg-muted z-50">
-          <div className="flex mx-auto">
-            <form onSubmit={form.handleSubmit(save)}>
-              <Button
-                type="submit"
-                disabled={!isSubmittable || isUpdating}
-                className="w-fit"
-              >
-                <Save />
-                {t("saveChanges")}
-              </Button>
-            </form>
-          </div>
-        </div>
-      </>
-    );
-  }
-
-  return (
-    <>
-      <CancelEventDialog
-        eventId={eventId}
-        onOpenChange={setIsCancelDialogOpen}
-        open={isCancelDialogOpen}
-      />
-      <div className="flex flex-wrap-reverse h-fit gap-4 justify-end">
-        <Button
-          type="button"
-          variant="outline"
-          disabled={isUpdating || hasStarted}
-          onClick={() => setIsCancelDialogOpen(true)}
-        >
-          <CircleX />
-          {t("cancel")}
-        </Button>
-
-        <Button type="button" variant="outline" asChild>
-          <Link href={`/event/${eventId}`} target="_blank">
-            <Eye />
-            {t("seeAsCustomer")}
-          </Link>
-        </Button>
-      </div>
+      )}
     </>
   );
 }
