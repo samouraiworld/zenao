@@ -21,6 +21,7 @@ import (
 	"github.com/samouraiworld/zenao/backend/payment/zpstripe"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.uber.org/zap"
+	"golang.org/x/time/rate"
 
 	"github.com/samouraiworld/zenao/backend/czauth"
 	"github.com/samouraiworld/zenao/backend/gzdb"
@@ -58,6 +59,8 @@ type config struct {
 	allowedOrigins      string
 	trustedProxies      string
 	clientIPHeader      string
+	rateLimitRPS        int
+	rateLimitBurst      int
 	clerkSecretKey      string
 	clerkAuthParties    string
 	bindAddr            string
@@ -84,6 +87,8 @@ func (conf *config) RegisterFlags(flset *flag.FlagSet) {
 	flset.StringVar(&conf.allowedOrigins, "allowed-origins", "*", "CORS allowed origin")
 	flset.StringVar(&conf.trustedProxies, "trusted-proxies", "", "Comma-separated trusted reverse-proxy IPs or CIDRs; empty ignores forwarded headers")
 	flset.StringVar(&conf.clientIPHeader, "client-ip-header", clientIPHeaderXFF, "Authoritative proxy header when trusted-proxies is set (x-forwarded-for or x-real-ip)")
+	flset.IntVar(&conf.rateLimitRPS, "rate-limit-rps", 10, "Per-IP ConnectRPC rate limit in requests per second (1-10000)")
+	flset.IntVar(&conf.rateLimitBurst, "rate-limit-burst", 20, "Per-IP ConnectRPC rate limit burst capacity (1-10000)")
 	flset.StringVar(&conf.clerkSecretKey, "clerk-secret-key", "", "Clerk secret key")
 	flset.StringVar(&conf.clerkAuthParties, "clerk-authorized-parties", "", "Comma-separated allowed 'azp' claims (frontend origins); empty disables the check")
 	flset.StringVar(&conf.bindAddr, "bind-addr", "localhost:4242", "Address to bind to")
@@ -165,6 +170,27 @@ func injectStartEnv() error {
 	if conf.platformFeeBps < 0 || conf.platformFeeBps > zpstripe.MaxPlatformFeeBps {
 		return fmt.Errorf("platform fee bps must be between 0 and %d, got %d", zpstripe.MaxPlatformFeeBps, conf.platformFeeBps)
 	}
+
+	const maxRateLimitSetting = 10000
+	for _, limitConf := range []struct {
+		envKey string
+		label  string
+		target *int
+	}{
+		{envKey: "ZENAO_RATE_LIMIT_RPS", label: "rate limit rps", target: &conf.rateLimitRPS},
+		{envKey: "ZENAO_RATE_LIMIT_BURST", label: "rate limit burst", target: &conf.rateLimitBurst},
+	} {
+		if val := strings.TrimSpace(os.Getenv(limitConf.envKey)); val != "" {
+			parsed, err := strconv.Atoi(val)
+			if err != nil {
+				return fmt.Errorf("invalid %s %q: %w", limitConf.envKey, val, err)
+			}
+			*limitConf.target = parsed
+		}
+		if *limitConf.target < 1 || *limitConf.target > maxRateLimitSetting {
+			return fmt.Errorf("%s must be between 1 and %d, got %d", limitConf.label, maxRateLimitSetting, *limitConf.target)
+		}
+	}
 	return nil
 }
 
@@ -245,8 +271,8 @@ func execStart(ctx context.Context) (retErr error) {
 		return fmt.Errorf("invalid client IP header: %w", err)
 	}
 
-	// Per-IP rate limiter: 10 requests/second, burst of 20, entries expire after 5 minutes (enforced before auth lookup)
-	rateLimiter := NewRateLimiter(10, 20, 5*time.Minute)
+	// Per-IP rate limiter (default 10 req/s, burst 20, entries expire after 5 minutes; enforced before auth lookup)
+	rateLimiter := NewRateLimiter(rate.Limit(conf.rateLimitRPS), conf.rateLimitBurst, 5*time.Minute)
 	defer rateLimiter.Close()
 
 	path, handler := zenaov1connect.NewZenaoServiceHandler(zenao,

@@ -84,17 +84,34 @@ describe("main", () => {
     cy.get('a[href^="/ticket/"]').should("be.visible");
   });
 
-  it("blog exists", () => {
-    // start from the index page
-    cy.visit("/blog");
+  it("retired blog returns 410", () => {
+    for (const path of ["/blog", "/blog/any-post", "/blog/sitemap.xml"]) {
+      cy.request({
+        url: path,
+        failOnStatusCode: false,
+        followRedirect: false,
+      }).then((res) => {
+        expect(res.status, path).to.eq(410);
+        expect(res.headers["x-robots-tag"]).to.include("noindex");
+      });
+    }
 
-    // go to blog page
-    // cy.get("a").contains("Blog").click();
+    cy.request({
+      method: "HEAD",
+      url: "/blog",
+      failOnStatusCode: false,
+      followRedirect: false,
+    }).then((res) => {
+      expect(res.status, "HEAD /blog").to.eq(410);
+    });
 
-    // check that blog page's header text is present
-    cy.get("p")
-      .contains("Explore the exciting updates and innovations of Zenao")
-      .should("be.visible");
+    cy.request({
+      url: "/blogg",
+      failOnStatusCode: false,
+      followRedirect: false,
+    }).then((res) => {
+      expect(res.status, "/blogg").to.not.eq(410);
+    });
   });
 
   it("edit it's profile", () => {

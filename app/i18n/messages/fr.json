@@ -44,7 +44,6 @@
     "communities": "Communautés",
     "features": "Fonctionnalités",
     "manifesto": "Manifeste",
-    "blog": "Blog",
     "view-profile": "Voir mon profil",
     "dashboard-view": "Vue tableau de bord",
     "customer-view": "Vue client",
@@ -559,15 +558,6 @@
       "confirm-action-aria-label": "Confirmer l'action"
     }
   },
-  "blog": {
-    "pageTitle": "Blog",
-    "pageSubheading": "Explorez les mises à jour et innovations passionnantes de Zenao",
-    "no-blog-posts-title": "Aucun article de blog à afficher."
-  },
-  "blog-post": {
-    "link-copied-toast": "Lien copié dans le presse-papiers !",
-    "failed-to-copy-link-toast": "Échec de la copie du lien !"
-  },
   "load-more": "Charger plus",
   "no-posts-title": "Aucune publication à afficher.",
   "no-posts-description": "Vous n'avez pas de publications. Pourquoi ne pas en créer une ?",
@@ -1018,12 +1008,6 @@
         "rows-per-page": "Lignes par page",
         "page-of": "Page {page} sur {pages}"
       }
-    }
-  },
-  "metadata": {
-    "blog-page": {
-      "title": "Blog | Zenao",
-      "description": "Découvrez les derniers articles, nouvelles et mises à jour de Zenao sur notre blog."
     }
   }
 }

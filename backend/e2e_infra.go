@@ -102,7 +102,7 @@ func execE2EInfra() error {
 				return err
 			}
 
-			args := []string{"go", "run", "./backend", "start", "--db", dbCopyPath}
+			args := []string{"go", "run", "./backend", "start", "--db", dbCopyPath, "--rate-limit-rps", "100", "--rate-limit-burst", "200"}
 			wg.Add(1)
 			go func() {
 				defer func() { wg.Done(); backendDone <- struct{}{} }()
