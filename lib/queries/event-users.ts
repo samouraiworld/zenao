@@ -3,7 +3,7 @@ import { z } from "zod";
 import { withSpan } from "../tracer";
 import { zenaoClient } from "../zenao-client";
 import { buildQueryHeaders } from "./build-query-headers";
-import { EventQueryAuthOpts, getBrowserEventAuth } from "./event";
+import { EventQueryAuthOpts, getBrowserEventAuth } from "./event-auth";
 
 export const DEFAULT_EVENT_PARTICIPANTS_LIMIT = 20;
 
