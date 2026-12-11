@@ -118,7 +118,7 @@ export default async function Home() {
             </Text>
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
-              <Link href="/create">
+              <Link href="/dashboard/event/create">
                 <Button
                   size="lg"
                   className="h-11 px-6 rounded-lg font-medium gap-2"
@@ -190,7 +190,7 @@ export default async function Home() {
         {/* Fee-only pricing specification */}
         <section className="flex flex-col gap-8">
           <div className="flex flex-col gap-3 max-w-2xl">
-            <span className="font-mono text-xs uppercase tracking-wider text-[#E8451C]">
+            <span className="font-mono text-xs uppercase tracking-wider text-[var(--vermilion-text)]">
               {t("pricing-kicker")}
             </span>
             <Heading

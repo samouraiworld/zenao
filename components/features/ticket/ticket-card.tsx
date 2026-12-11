@@ -94,8 +94,13 @@ export function TicketCard({
             {event.title}
           </Heading>
           <p className="font-mono text-xs text-muted-foreground">
-            {formatEventDateInTimeZone(event.startDate, timezone, locale)} ·{" "}
-            {timezone}
+            {formatEventDateInTimeZone(
+              event.startDate,
+              timezone,
+              "PPp",
+              locale,
+            )}{" "}
+            · {timezone}
           </p>
           {locationSummary && (
             <div className="flex items-baseline gap-2">
@@ -134,7 +139,7 @@ export function TicketCard({
             </div>
             <Link
               href={`/event/${eventId}`}
-              className="text-sm font-medium text-foreground underline underline-offset-4 hover:text-[#E8451C] w-fit"
+              className="text-sm font-medium text-foreground underline underline-offset-4 hover:text-[var(--vermilion-text)] w-fit"
             >
               {t("see-event-details")}
             </Link>
