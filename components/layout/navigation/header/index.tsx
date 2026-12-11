@@ -10,7 +10,6 @@ import {
   CompassIcon,
   FileText,
   LucideProps,
-  RssIcon,
   Tickets,
 } from "lucide-react";
 import { SignedIn, SignedOut, SignInButton } from "@clerk/nextjs";
@@ -82,13 +81,6 @@ const HeaderLinks = () => {
         icon: FileText,
         needsAuth: true,
         children: t("orders"),
-      },
-      {
-        key: "blog",
-        to: "/blog",
-        icon: RssIcon,
-        needsAuth: false,
-        children: t("blog"),
       },
     ],
     [t],

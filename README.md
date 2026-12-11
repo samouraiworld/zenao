@@ -158,7 +158,6 @@ NEXT_PUBLIC_IPFS_GATEWAY_URL=http://127.0.0.1:8080  # IPFS gateway, scheme inclu
 
 # Observability (optional)
 OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
-SEOBOT_API_KEY=
 
 # Sentry (optional — error monitoring)
 NEXT_PUBLIC_SENTRY_DSN= # Your Sentry DSN (leave empty to disable)
@@ -476,7 +475,6 @@ while read -r cid file; do
 done <<'EOF'
 bafybeib2gyk2yagrcdrnhpgbaj6an6ghk2liwx2mshhoa6d54y2mheny24 community-image-fallback.png
 bafkreiaknq3mxzx5ulryv5tnikjkntmckvz3h4mhjyjle4zbtqkwhyb5xa mail-calendar-icon.png
-bafkreifqabflxtsqvaggg2kw4lyju3pckq4osun4vdlltsn7lal7ak5hli mail-logo.jpg
 bafkreidfskfo2ld3i75s3d2uf6asiena3jletbz5cy7ostihwoyjclceqa mail-pin-icon.png
 bafybeigirez6x4hn5ghchng5eoxoi2bkcglaybuz4np6joub6zja5om6l4 manifesto-image.png
 bafybeidp4z4cywvdzoyqgdolcqmmxeug62qukpl3nfumjquqragxwr7bny profile-avatar-fallback.png

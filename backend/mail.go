@@ -41,7 +41,7 @@ func newMailCmd() *commands.Command {
 
 func execMail() error {
 	evt := &zeni.Event{
-		ImageURI:  "https://zenao.io/images/mail-logo.jpg",
+		ImageURI:  "https://zenao.io/zenao-logo.png",
 		Title:     "PEER IN STEP: n0izn0iz + zooma + pwnh4",
 		StartDate: time.Now().Add(time.Hour * 24),
 		EndDate:   time.Now().Add(time.Hour * 30),

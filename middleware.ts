@@ -1,6 +1,15 @@
+import { NextFetchEvent, NextRequest, NextResponse } from "next/server";
 import { clerkMiddleware } from "@clerk/nextjs/server";
 
-export default clerkMiddleware();
+const handleClerk = clerkMiddleware();
+
+export default function middleware(req: NextRequest, event: NextFetchEvent) {
+  if (/^\/blog(?:\/|$)/.test(req.nextUrl.pathname)) {
+    return NextResponse.next();
+  }
+
+  return handleClerk(req, event);
+}
 
 export const config = {
   matcher: [
