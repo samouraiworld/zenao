@@ -18,13 +18,10 @@ import { Web3Image } from "@/components/widgets/images/web3-image";
 import { Skeleton } from "@/components/shadcn/skeleton";
 import Text from "@/components/widgets/texts/text";
 import { useSidebarItems } from "@/lib/navigation/dashboard/sidebar/sidebar-items";
-import useActor from "@/hooks/use-actor";
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const t = useTranslations("navigation");
   const tImages = useTranslations("images");
-  const actor = useActor();
-  const plan = actor?.plan || "free";
 
   const sidebarItems = useSidebarItems();
 
@@ -60,7 +57,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         </SidebarMenu>
       </SidebarHeader>
       <SidebarContent>
-        <NavMain items={sidebarItems} userPlan={plan} />
+        <NavMain items={sidebarItems} />
       </SidebarContent>
       <Suspense fallback={<Skeleton className="h-12 w-full" />}>
         <AppSidebarFooter />

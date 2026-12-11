@@ -6,7 +6,6 @@ import RoutedTabNav from "@/components/widgets/tabs/routed-tab-nav";
 import { Separator } from "@/components/shadcn/separator";
 import { useDashboardEventContext } from "@/components/providers/dashboard-event-context-provider";
 import { EventUserRole } from "@/lib/queries/event-users";
-import useActor from "@/hooks/use-actor";
 
 export default function DashboardEventTabs({
   children,
@@ -15,10 +14,7 @@ export default function DashboardEventTabs({
   children: React.ReactNode;
   roles: EventUserRole[];
 }) {
-  const actor = useActor();
-  const plan = actor?.plan || "free";
   const isOrganizer = roles.includes("organizer");
-  const isPro = plan === "pro";
 
   const t = useTranslations("dashboard.eventDetails.eventTabs");
   const { eventId } = useDashboardEventContext();
@@ -51,7 +47,6 @@ export default function DashboardEventTabs({
             href: `/dashboard/event/${eventId}/broadcast`,
             label: t("broadcast"),
             visible: isOrganizer,
-            locked: !isPro,
           },
         ]}
       />

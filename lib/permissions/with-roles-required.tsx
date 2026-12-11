@@ -8,8 +8,7 @@ import { EventUserRole, eventUserRoles } from "../queries/event-users";
 import { communityUserRoles } from "../queries/community";
 import getActor from "../utils/actor";
 import { ScreenContainerCentered } from "@/components/layout/screen-container";
-import { CommunityUserRole, PlanType } from "@/types/schemas";
-import UpgradePlan from "@/components/features/dashboard/upgrade-plan";
+import { CommunityUserRole } from "@/types/schemas";
 
 type ServerComponent<P> = (
   props: P,
@@ -91,34 +90,6 @@ export function withCommunityRolesRestriction<
 
     if (!allowedRoles.some((role) => roles.includes(role))) {
       notFound();
-    }
-
-    return <Component {...props} />;
-  };
-}
-
-export function withPlanRestriction<P extends object>(
-  Component: ServerComponent<P>,
-  allowedPlans: PlanType[],
-): ServerComponent<P> {
-  return async function PlanProtectedPage(props: P) {
-    const t = await getTranslations();
-    const actor = await getActor();
-
-    if (!actor) {
-      return (
-        <ScreenContainerCentered isSignedOutModal>
-          {t("communityForm.log-in")}
-        </ScreenContainerCentered>
-      );
-    }
-
-    if (!allowedPlans.includes(actor.plan ?? "free")) {
-      return (
-        <ScreenContainerCentered>
-          <UpgradePlan currentPlan={actor.plan || "free"} />
-        </ScreenContainerCentered>
-      );
     }
 
     return <Component {...props} />;

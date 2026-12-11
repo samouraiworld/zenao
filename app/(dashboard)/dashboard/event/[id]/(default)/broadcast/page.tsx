@@ -6,10 +6,7 @@ import DashboardBroadcastForm from "./dashboard-broadcast-form";
 import { getQueryClient } from "@/lib/get-query-client";
 import { eventOptions } from "@/lib/queries/event";
 import Text from "@/components/widgets/texts/text";
-import {
-  withEventRoleRestrictions,
-  withPlanRestriction,
-} from "@/lib/permissions/with-roles-required";
+import { withEventRoleRestrictions } from "@/lib/permissions/with-roles-required";
 import getActor from "@/lib/utils/actor";
 
 interface DashboardEventBroadcastPageProps {
@@ -49,9 +46,10 @@ async function DashboardEventBroadcastPage({
   );
 }
 
-export default withPlanRestriction(
-  withEventRoleRestrictions(DashboardEventBroadcastPage, ["organizer"], {
+export default withEventRoleRestrictions(
+  DashboardEventBroadcastPage,
+  ["organizer"],
+  {
     notFoundOnFail: true,
-  }),
-  ["pro"],
+  },
 );

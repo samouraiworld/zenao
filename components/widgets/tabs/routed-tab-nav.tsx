@@ -2,7 +2,6 @@
 
 import React from "react";
 import Link from "next/link";
-import { Lock } from "lucide-react";
 import { cn } from "@/lib/tailwind";
 
 export interface RoutedTabItem {
@@ -11,7 +10,6 @@ export interface RoutedTabItem {
   label: React.ReactNode;
   scroll?: boolean;
   visible?: boolean;
-  locked?: boolean;
 }
 
 interface RoutedTabNavProps {
@@ -47,23 +45,6 @@ export default function RoutedTabNav({
         .filter((item) => item.visible !== false)
         .map((item) => {
           const isActive = item.value === activeValue;
-
-          if (item.locked) {
-            return (
-              <span
-                key={item.value}
-                aria-disabled="true"
-                data-state="locked"
-                className={cn(
-                  "inline-flex items-center justify-center whitespace-nowrap rounded-sm p-2 text-sm text-muted-foreground opacity-50 cursor-not-allowed select-none",
-                  itemClassName,
-                )}
-              >
-                <Lock className="mr-2 h-4 w-4" aria-hidden="true" />
-                {item.label}
-              </span>
-            );
-          }
 
           return (
             <Link

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/resend/resend-go/v2"
@@ -12,6 +13,34 @@ import (
 	"github.com/samouraiworld/zenao/backend/zeni"
 	"go.uber.org/zap"
 )
+
+const (
+	defaultMaxBroadcastRecipients = 5000
+	broadcastCooldown             = 5 * time.Minute
+)
+
+func (s *ZenaoServer) currentBroadcastTime() time.Time {
+	if s.broadcastNow != nil {
+		return s.broadcastNow()
+	}
+	return time.Now()
+}
+
+func (s *ZenaoServer) reserveBroadcastCooldown(eventID string) error {
+	now := s.currentBroadcastTime()
+
+	s.broadcastMu.Lock()
+	defer s.broadcastMu.Unlock()
+
+	if s.broadcastCooldown == nil {
+		s.broadcastCooldown = make(map[string]time.Time)
+	}
+	if lastSent, ok := s.broadcastCooldown[eventID]; ok && now.Sub(lastSent) < broadcastCooldown {
+		return errors.New("broadcast cooldown active for this event")
+	}
+	s.broadcastCooldown[eventID] = now
+	return nil
+}
 
 func (s *ZenaoServer) BroadcastEvent(
 	ctx context.Context,
@@ -24,7 +53,11 @@ func (s *ZenaoServer) BroadcastEvent(
 
 	s.Logger.Info("broadcast-event", zap.String("event-id", req.Msg.EventId), zap.String("actor-id", actor.ID()), zap.Bool("acting-as-team", actor.IsTeam()))
 
-	if actor.User.Plan != zeni.ProPlan {
+	if actor.AuthUser.Banned {
+		return nil, errors.New("user is banned")
+	}
+
+	if !s.FreeTeamsBroadcast && actor.User.Plan != zeni.ProPlan {
 		return nil, errors.New("broadcast feature is only available for pro users")
 	}
 
@@ -71,6 +104,13 @@ func (s *ZenaoServer) BroadcastEvent(
 	if len(participants) == 0 {
 		return nil, errors.New("a broadcast message cannot be sent to an event without any participants")
 	}
+	recipientCap := s.maxBroadcastRecipients
+	if recipientCap <= 0 {
+		recipientCap = defaultMaxBroadcastRecipients
+	}
+	if len(participants) > recipientCap {
+		return nil, fmt.Errorf("broadcast recipients cap exceeded (%d > %d)", len(participants), recipientCap)
+	}
 
 	var idsList []string
 	for _, participant := range participants {
@@ -94,7 +134,7 @@ func (s *ZenaoServer) BroadcastEvent(
 	var requests []*resend.SendEmailRequest
 	for _, authParticipant := range authParticipants {
 		if authParticipant.Email == "" {
-			s.Logger.Error("event-broadcast-email-content", zap.String("auth-id", authParticipant.ID), zap.String("email", authParticipant.Email))
+			s.Logger.Error("event-broadcast-email-content", zap.String("auth-id", authParticipant.ID), zap.Bool("missing-email", true))
 			continue
 		}
 		attachments := make([]*resend.Attachment, 0, len(tickets))
@@ -126,6 +166,13 @@ func (s *ZenaoServer) BroadcastEvent(
 			Text:        text,
 			Attachments: attachments,
 		})
+	}
+
+	if len(requests) == 0 {
+		return connect.NewResponse(&zenaov1.BroadcastEventResponse{}), nil
+	}
+	if err := s.reserveBroadcastCooldown(req.Msg.EventId); err != nil {
+		return nil, err
 	}
 
 	count := 0
