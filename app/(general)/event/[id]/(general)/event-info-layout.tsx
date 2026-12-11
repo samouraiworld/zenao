@@ -17,7 +17,7 @@ import { serializeJsonLd } from "@/lib/json-ld";
 import { web2URL } from "@/lib/uris";
 import { UserAvatarWithName } from "@/components/features/user/user";
 import { EventImage } from "@/components/features/event/event-image";
-import { locationTimezone } from "@/lib/event-location";
+import { resolveEventTimezone } from "@/lib/event-location";
 import { formatEventDateInTimeZone } from "@/lib/event-time";
 import { useLayoutTimezone } from "@/hooks/use-layout-timezone";
 import {
@@ -71,7 +71,7 @@ export function EventInfoLayout({
 
   const location = makeLocationFromEvent(data.location);
   const hasLocation = data.location != null;
-  const eventTimezone = locationTimezone(location);
+  const eventTimezone = resolveEventTimezone(location, data.timezone);
   const timezone = useLayoutTimezone(eventTimezone);
 
   const locale = useLocale();

@@ -4,8 +4,9 @@ import { fromUnixTime, getUnixTime, minutesToSeconds } from "date-fns";
 import { EventFormSchemaType } from "@/types/schemas";
 import { calendarDateToWallYMD, getEventDayKey } from "@/lib/event-time";
 import { FormFieldDatePicker } from "@/components/widgets/form/form-field-date-picker";
-import { locationTimezone } from "@/lib/event-location";
+import { resolveEventTimezone } from "@/lib/event-location";
 import { useLayoutTimezone } from "@/hooks/use-layout-timezone";
+import { useDashboardEventContext } from "@/components/providers/dashboard-event-context-provider";
 import { FormDescription } from "@/components/shadcn/form";
 
 interface DashboardFormDateTimeProps {
@@ -18,12 +19,13 @@ export default function DashboardFormDateTime({
   maxDateRange,
 }: DashboardFormDateTimeProps) {
   const form = useFormContext<EventFormSchemaType>();
+  const { eventInfo } = useDashboardEventContext();
   const t = useTranslations("eventForm");
 
   const startDate = form.watch("startDate");
   const endDate = form.watch("endDate");
   const location = form.watch("location");
-  const eventTimezone = locationTimezone(location);
+  const eventTimezone = resolveEventTimezone(location, eventInfo.timezone);
   const timeZone = useLayoutTimezone(eventTimezone);
 
   return (

@@ -11,7 +11,7 @@ import (
 )
 
 // applyEventPrivacy sets info.Privacy from passwordHash and redacts sensitive fields
-// (description and location) for password-guarded events unless unlocked is true.
+// (description, location, and timezone) for password-guarded events unless unlocked is true.
 func applyEventPrivacy(info *zenaov1.EventInfo, passwordHash string, unlocked bool) error {
 	privacy, err := zeni.EventPrivacyFromPasswordHash(passwordHash)
 	if err != nil {
@@ -21,8 +21,17 @@ func applyEventPrivacy(info *zenaov1.EventInfo, passwordHash string, unlocked bo
 	if passwordHash != "" && !unlocked {
 		info.Description = ""
 		info.Location = nil
+		info.Timezone = nil
 	}
 	return nil
+}
+
+func optionalEventTimezone(tz string) *string {
+	if tz == "" {
+		return nil
+	}
+	copyTZ := tz
+	return &copyTZ
 }
 
 // authorizeGuardedEvent enforces that password-protected events can only be accessed

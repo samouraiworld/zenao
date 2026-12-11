@@ -35,6 +35,9 @@ type Event struct {
 
 	LocTimezone string
 
+	// Explicit event-level IANA timezone (overrides LocTimezone when set)
+	Timezone string `gorm:"column:timezone;not null;default:''"`
+
 	// Specific to "geo" LocKind
 
 	LocLat float32
@@ -118,6 +121,7 @@ func dbEventToZeniEvent(dbevt *Event) (*zeni.Event, error) {
 		Discoverable:      dbevt.Discoverable,
 		CreatorID:         fmt.Sprintf("%d", dbevt.CreatorID),
 		Location:          loc,
+		IANATimezone:      dbevt.Timezone,
 		PasswordHash:      dbevt.PasswordHash,
 		ICSSequenceNumber: dbevt.ICSSequenceNumber,
 	}

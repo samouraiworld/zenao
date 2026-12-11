@@ -142,6 +142,7 @@ type Event struct {
 	Capacity          uint32
 	CreatorID         string
 	Location          *zenaov1.EventLocation
+	IANATimezone      string
 	PasswordHash      string
 	ICSSequenceNumber uint32
 	Discoverable      bool
@@ -360,6 +361,10 @@ func getTZFinder() (tzf.F, error) {
 }
 
 func (e *Event) Timezone() (*time.Location, error) {
+	if tz := strings.TrimSpace(e.IANATimezone); tz != "" && tz != "Local" {
+		return time.LoadLocation(tz)
+	}
+
 	switch val := e.Location.GetAddress().(type) {
 	case *zenaov1.EventLocation_Virtual:
 		return time.UTC, nil

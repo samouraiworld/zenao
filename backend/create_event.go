@@ -32,6 +32,9 @@ func (s *ZenaoServer) CreateEvent(
 	if err := validateEvent(req.Msg.StartDate, req.Msg.EndDate, req.Msg.Title, req.Msg.Description, req.Msg.Location, req.Msg.ImageUri, req.Msg.Capacity, req.Msg.TicketPrice, req.Msg.Password); err != nil {
 		return nil, fmt.Errorf("invalid input: %w", err)
 	}
+	if err := normalizeAndValidateOptionalTimezone(req.Msg.Timezone); err != nil {
+		return nil, fmt.Errorf("invalid input: %w", err)
+	}
 	if err := validatePriceGroups(req.Msg.PricesGroups); err != nil {
 		return nil, fmt.Errorf("invalid price groups: %w", err)
 	}
@@ -336,6 +339,28 @@ func validateEvent(startDate, endDate uint64, title, description string, locatio
 		return errors.New("password too long")
 	}
 
+	return nil
+}
+
+func normalizeAndValidateOptionalTimezone(tz *string) error {
+	if tz == nil {
+		return nil
+	}
+	trimmed := strings.TrimSpace(*tz)
+	if trimmed == "" {
+		*tz = ""
+		return nil
+	}
+	if len(trimmed) > 100 {
+		return errors.New("timezone too long")
+	}
+	if trimmed == "Local" {
+		return errors.New("timezone can't be Local")
+	}
+	if _, err := time.LoadLocation(trimmed); err != nil {
+		return fmt.Errorf("timezone: %w", err)
+	}
+	*tz = trimmed
 	return nil
 }
 

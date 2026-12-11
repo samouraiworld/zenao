@@ -15,7 +15,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/shadcn/dropdown-menu";
 import { useLayoutTimezone } from "@/hooks/use-layout-timezone";
-import { locationTimezone } from "@/lib/event-location";
+import { resolveEventTimezone } from "@/lib/event-location";
 import { makeLocationFromEvent } from "@/lib/location";
 import { formatEventDateInTimeZone } from "@/lib/event-time";
 
@@ -51,8 +51,9 @@ export const useCommunityEventsColumns = (): ColumnDef<SafeEventInfo>[] => {
         cell: ({ row }) => (
           <CommunityEventDateCell
             startDate={row.original.startDate}
-            eventTimezone={locationTimezone(
+            eventTimezone={resolveEventTimezone(
               makeLocationFromEvent(row.original.location),
+              row.original.timezone,
             )}
           />
         ),

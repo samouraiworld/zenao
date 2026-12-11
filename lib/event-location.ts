@@ -12,3 +12,14 @@ export const locationTimezone = (location: EventFormSchemaType["location"]) => {
       return tz;
   }
 };
+
+export const resolveEventTimezone = (
+  location: EventFormSchemaType["location"],
+  explicitTimezone?: string,
+) => {
+  const trimmed = explicitTimezone?.trim();
+  if (trimmed && trimmed !== "Local") {
+    return trimmed;
+  }
+  return locationTimezone(location);
+};
