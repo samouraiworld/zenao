@@ -76,7 +76,12 @@ describe("dashboard", () => {
     });
 
     it("create an event", () => {
-      cy.accessCreateEventPage();
+      cy.visit("/dashboard");
+      cy.get(
+        'button[aria-label="quick menu create"][data-sidebar="menu-button"]',
+      ).click();
+      cy.get('[role="menu"]').should("be.visible");
+      cy.get('a[href="/dashboard/event/create"] > div[role="menuitem"]').click();
       cy.createEvent({ exclusive: false });
 
       // check we are on event page with correct name
