@@ -62,7 +62,7 @@ export default function EventDashboardQuickAccessBanner({
   const userProfileId = userInfo?.userId;
 
   const { data: roles } = useSuspenseQuery(
-    eventUserRoles(eventId, userProfileId),
+    eventUserRoles(eventId, userProfileId, { getToken, teamId: null }),
   );
 
   if (

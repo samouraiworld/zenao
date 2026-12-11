@@ -215,11 +215,16 @@ func rateLimitBucketKey(addr netip.Addr) string {
 }
 
 // clientIP resolves the caller bucket key for rate limiting.
+func clientIP(r *http.Request, trusted []netip.Prefix, ipHeader string) string {
+	return clientIPFromParts(r.RemoteAddr, r.Header, trusted, ipHeader)
+}
+
+// clientIPFromParts resolves the caller bucket key from a peer address and request headers.
 // When len(trusted) == 0 or the socket peer is not in trusted, forwarded headers are ignored.
 // When trusted, only the single configured authoritative header (ipHeader: x-forwarded-for or x-real-ip)
 // is consulted. IPv6 addresses are normalized to /64 prefixes.
-func clientIP(r *http.Request, trusted []netip.Prefix, ipHeader string) string {
-	rawPeer := extractIP(r.RemoteAddr)
+func clientIPFromParts(remoteAddr string, headers http.Header, trusted []netip.Prefix, ipHeader string) string {
+	rawPeer := extractIP(remoteAddr)
 	peerAddr, err := netip.ParseAddr(strings.TrimSpace(rawPeer))
 	if err != nil {
 		return rawPeer
@@ -232,7 +237,7 @@ func clientIP(r *http.Request, trusted []netip.Prefix, ipHeader string) string {
 	}
 
 	if ipHeader == clientIPHeaderRealIP {
-		if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIP != "" {
+		if realIP := strings.TrimSpace(headers.Get("X-Real-IP")); realIP != "" {
 			if addr, parseErr := netip.ParseAddr(realIP); parseErr == nil {
 				return rateLimitBucketKey(addr)
 			}
@@ -240,7 +245,7 @@ func clientIP(r *http.Request, trusted []netip.Prefix, ipHeader string) string {
 		return peerKey
 	}
 
-	if xffHeaders := r.Header.Values("X-Forwarded-For"); len(xffHeaders) > 0 {
+	if xffHeaders := headers.Values("X-Forwarded-For"); len(xffHeaders) > 0 {
 		var hops []string
 		for _, header := range xffHeaders {
 			for _, part := range strings.Split(header, ",") {

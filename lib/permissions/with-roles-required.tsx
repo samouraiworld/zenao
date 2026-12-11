@@ -1,5 +1,6 @@
 // lib/auth/withRoleRestrictions.tsx
 import "server-only";
+import { auth } from "@clerk/nextjs/server";
 import { redirect, notFound } from "next/navigation";
 import React from "react";
 import { getTranslations } from "next-intl/server";
@@ -41,8 +42,11 @@ export function withEventRoleRestrictions<
       );
     }
 
+    const { getToken } = await auth();
+    const token = await getToken();
+    const teamId = actor.type === "team" ? actor.actingAs : undefined;
     const roles = await queryClient.fetchQuery(
-      eventUserRoles(eventId, actor.actingAs),
+      eventUserRoles(eventId, actor.actingAs, { token, teamId }),
     );
 
     if (!allowedRoles.some((role) => roles.includes(role))) {

@@ -90,7 +90,7 @@ export default function DashboardEventEditionContextProvider({
   const userProfileId = userInfo?.userId || "";
 
   const { data: roles } = useSuspenseQuery(
-    eventUserRoles(eventId, userProfileId),
+    eventUserRoles(eventId, userProfileId, { getToken, teamId: null }),
   );
 
   const defaultValues: EventFormSchemaType = {

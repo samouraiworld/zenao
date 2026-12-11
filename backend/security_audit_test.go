@@ -252,6 +252,12 @@ func TestSecurityAuditHardening(t *testing.T) {
 		}))
 		require.Error(t, err)
 		require.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err))
+
+		// Different ephemeral ports from the same client IP share one bucket.
+		for range 10 {
+			require.True(t, srv.allowPasswordAttempt(nil, "203.0.113.9:11111", evt.ID))
+		}
+		require.False(t, srv.allowPasswordAttempt(nil, "203.0.113.9:22222", evt.ID))
 	})
 
 	t.Run("URI and email validators reject unsafe schemes and display names", func(t *testing.T) {

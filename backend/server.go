@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/netip"
 	"sync"
 	"time"
 
@@ -35,4 +36,6 @@ type ZenaoServer struct {
 
 	passwordRateLimiterOnce sync.Once
 	passwordRateLimiter     *RateLimiter
+	TrustedProxies          []netip.Prefix
+	ClientIPHeader          string
 }

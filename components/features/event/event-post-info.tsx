@@ -1,5 +1,6 @@
 "use client";
 
+import { useAuth } from "@clerk/nextjs";
 import { useRouter } from "next/navigation";
 import { Suspense } from "react";
 import { useSuspenseQuery } from "@tanstack/react-query";
@@ -53,7 +54,10 @@ export default function EventPostInfo({
   onPinToggle,
 }: EventPostInfoProps) {
   const router = useRouter();
-  const { data: roles } = useSuspenseQuery(eventUserRoles(eventId, userId));
+  const { getToken } = useAuth();
+  const { data: roles } = useSuspenseQuery(
+    eventUserRoles(eventId, userId, { getToken }),
+  );
 
   if (isStandardPost(post)) {
     return (
