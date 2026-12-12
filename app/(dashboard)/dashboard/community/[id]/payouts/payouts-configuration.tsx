@@ -206,6 +206,7 @@ export default function PayoutsConfiguration() {
                   window.open(
                     process.env.NEXT_PUBLIC_STRIPE_DASHBOARD_URL,
                     "_blank",
+                    "noopener,noreferrer",
                   );
                   return;
                 }

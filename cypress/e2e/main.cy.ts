@@ -216,7 +216,7 @@ describe("main", () => {
     cy.get("nav a").contains("Discussions").click();
 
     // SocialFeedForm should not exist
-    cy.get('textarea[placeholder="Dont\'t be shy, say something!"]').should(
+    cy.get('textarea[placeholder="Don\'t be shy, say something!"]').should(
       "not.exist",
     );
 
@@ -414,7 +414,7 @@ describe("main", () => {
       .should("be.visible");
 
     cy.get("button").contains("Cancel my participation").click();
-    cy.get('button[aria-label="cancel participation"').click();
+    cy.get('button[aria-label="cancel participation"]').click();
     cy.wait(2000);
 
     toastShouldContain("Your participation has been cancelled");
@@ -494,7 +494,7 @@ describe("main", () => {
     cy.url().should("contain", "/community/");
 
     // SocialFeedForm should not exist
-    cy.get('textarea[placeholder="Dont\'t be shy, say something!"]').should(
+    cy.get('textarea[placeholder="Don\'t be shy, say something!"]').should(
       "not.exist",
     );
 
@@ -529,7 +529,7 @@ describe("main", () => {
     cy.url().should("contain", "/community/");
 
     // SocialFeedForm should not exist
-    cy.get('textarea[placeholder="Dont\'t be shy, say something!"]').should(
+    cy.get('textarea[placeholder="Don\'t be shy, say something!"]').should(
       "not.exist",
     );
 

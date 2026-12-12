@@ -36,6 +36,7 @@ jobs:
           NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_Y2xlcmsuZXhhbXBsZS5jb20k"
           NEXT_PUBLIC_ZENAO_BACKEND_ENDPOINT: "http://localhost:4242"
           NEXT_PUBLIC_ZENAO_NAMESPACE: "zenao"
+          NEXT_PUBLIC_IPFS_GATEWAY_URL: "https://ipfs.samourai.live"
           NEXT_PUBLIC_GATEWAY_URL: "placeholder.mypinata.cloud"
           NEXT_PUBLIC_STRIPE_DASHBOARD_URL: "https://dashboard.stripe.com/test"
 

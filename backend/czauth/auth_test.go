@@ -456,3 +456,64 @@ func TestWithAuthInvalidTokenReturns401(t *testing.T) {
 	require.False(t, called)
 	require.Equal(t, http.StatusUnauthorized, rec.Code)
 }
+
+func TestClerkUserCacheDeduplicatesAndExpires(t *testing.T) {
+	clock := newFakeClock()
+	var fetches atomic.Int32
+	cache := newClerkUserCache(func(_ context.Context, userID string) (*clerk.User, error) {
+		fetches.Add(1)
+		time.Sleep(15 * time.Millisecond)
+		return &clerk.User{ID: userID}, nil
+	}, 30*time.Second, 16)
+	cache.now = clock.Now
+
+	const workers = 12
+	var wg sync.WaitGroup
+	var errs atomic.Int32
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			u, err := cache.Get(context.Background(), "user_123")
+			if err != nil || u.ID != "user_123" {
+				errs.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	require.Zero(t, errs.Load())
+	require.Equal(t, int32(1), fetches.Load())
+
+	clock.Advance(31 * time.Second)
+	u, err := cache.Get(context.Background(), "user_123")
+	require.NoError(t, err)
+	require.Equal(t, "user_123", u.ID)
+	require.Equal(t, int32(2), fetches.Load())
+}
+
+func TestToAuthUserEmailVerification(t *testing.T) {
+	primID := "em_1"
+	unverifiedUser := &clerk.User{
+		ID:                    "u_unverified",
+		PrimaryEmailAddressID: &primID,
+		EmailAddresses: []*clerk.EmailAddress{
+			{ID: "em_1", EmailAddress: "victim@example.com"},
+		},
+	}
+	au := toAuthUser(unverifiedUser)
+	require.True(t, au.EmailUnverified)
+
+	verifiedUser := &clerk.User{
+		ID:                    "u_verified",
+		PrimaryEmailAddressID: &primID,
+		EmailAddresses: []*clerk.EmailAddress{
+			{
+				ID:           "em_1",
+				EmailAddress: "victim@example.com",
+				Verification: &clerk.Verification{Status: "verified"},
+			},
+		},
+	}
+	au2 := toAuthUser(verifiedUser)
+	require.False(t, au2.EmailUnverified)
+}

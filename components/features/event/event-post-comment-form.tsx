@@ -1,5 +1,6 @@
 "use client";
 
+import { useAuth } from "@clerk/nextjs";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { UseFormReturn } from "react-hook-form";
 import { SocialFeedPostFormSchemaType } from "@/types/schemas";
@@ -21,7 +22,10 @@ export default function EventPostCommentForm({
   onSubmit,
   isPending,
 }: EventPostCommentFormProps) {
-  const { data: roles } = useSuspenseQuery(eventUserRoles(eventId, userId));
+  const { getToken } = useAuth();
+  const { data: roles } = useSuspenseQuery(
+    eventUserRoles(eventId, userId, { getToken }),
+  );
 
   return (
     <GuardedPostCommentForm

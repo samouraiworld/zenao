@@ -115,16 +115,15 @@ const nextConfig: NextConfig = {
     // (Clerk, Sentry, IPFS gateway, Stripe, Plausible, Leaflet) while blocking XSS vectors
     // Dynamically include backend endpoint so CSP works across all environments
     const backendEndpoint =
-      process.env.NEXT_PUBLIC_ZENAO_BACKEND_ENDPOINT ||
-      "http://localhost:4242";
+      process.env.NEXT_PUBLIC_ZENAO_BACKEND_ENDPOINT || "http://localhost:4242";
     const backendCspOrigin = backendEndpoint
       ? (() => {
-        try {
-          return new URL(backendEndpoint).origin;
-        } catch {
-          return "";
-        }
-      })()
+          try {
+            return new URL(backendEndpoint).origin;
+          } catch {
+            return "";
+          }
+        })()
       : "";
 
     const cspDirectives = [
@@ -209,8 +208,7 @@ export default withSentryConfig(withNextIntl(nextConfig), {
 
   sourcemaps: {
     deleteSourcemapsAfterUpload: true,
-    disable:
-      (process.env.NEXT_PUBLIC_ENV ?? "development") === "development",
+    disable: (process.env.NEXT_PUBLIC_ENV ?? "development") === "development",
   },
   bundleSizeOptimizations: {
     excludeReplayIframe: true,
@@ -223,4 +221,3 @@ export default withSentryConfig(withNextIntl(nextConfig), {
     automaticVercelMonitors: true,
   },
 });
-

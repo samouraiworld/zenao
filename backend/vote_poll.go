@@ -16,7 +16,7 @@ func (s *ZenaoServer) VotePoll(ctx context.Context, req *connect.Request[zenaov1
 		return nil, err
 	}
 
-	s.Logger.Info("vote-poll", zap.String("poll-id", req.Msg.PollId), zap.String("option", req.Msg.Option), zap.String("actor-id", actor.ID()), zap.Bool("acting-as-team", actor.IsTeam()))
+	s.Logger.Info("vote-poll", zap.String("poll-id", req.Msg.PollId), zap.Int("option-len", len(req.Msg.Option)), zap.String("actor-id", actor.ID()), zap.Bool("acting-as-team", actor.IsTeam()))
 
 	if err := s.DB.TxWithSpan(ctx, "db.VotePoll", func(db zeni.DB) error {
 		orgType, orgID, err := db.GetOrgByPollID(req.Msg.PollId)

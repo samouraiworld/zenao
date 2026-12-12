@@ -42,6 +42,42 @@ func (s *ZenaoServer) EditEvent(
 	if paid && req.Msg.CommunityId == "" {
 		return nil, errors.New("community is required for paid events")
 	}
+	if err := validateEmailSlice(req.Msg.Organizers, "organizers", 20); err != nil {
+		return nil, fmt.Errorf("invalid input: %w", err)
+	}
+	if err := validateEmailSlice(req.Msg.Gatekeepers, "gatekeepers", 20); err != nil {
+		return nil, fmt.Errorf("invalid input: %w", err)
+	}
+
+	// Authorize target event (and any target community) before provisioning external Clerk/DB users.
+	if err := s.DB.TxWithSpan(ctx, "db.CheckEditEventAuth", func(db zeni.DB) error {
+		roles, err := db.EntityRoles(zeni.EntityTypeUser, actor.ID(), zeni.EntityTypeEvent, req.Msg.EventId)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(roles, zeni.RoleOrganizer) {
+			return errors.New("user is not organizer of the event")
+		}
+		currentCmt, err := db.GetEventCommunity(req.Msg.EventId)
+		if err != nil {
+			return err
+		}
+		if req.Msg.CommunityId != "" && (currentCmt == nil || req.Msg.CommunityId != currentCmt.ID) {
+			if _, err := db.GetCommunity(req.Msg.CommunityId); err != nil {
+				return err
+			}
+			cmtRoles, err := db.EntityRoles(zeni.EntityTypeUser, actor.ID(), zeni.EntityTypeCommunity, req.Msg.CommunityId)
+			if err != nil {
+				return err
+			}
+			if !slices.Contains(cmtRoles, zeni.RoleAdministrator) {
+				return errors.New("user is not administrator of the community")
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
 
 	authOrgas, err := s.Auth.EnsureUsersExists(ctx, req.Msg.Organizers)
 	if err != nil {
@@ -145,6 +181,19 @@ func (s *ZenaoServer) EditEvent(
 					if err := db.AddMemberToCommunity(req.Msg.CommunityId, participant.ID); err != nil {
 						return err
 					}
+				}
+			}
+		}
+
+		// Preserve existing co-organizers when EditEvent omits the organizers field.
+		if len(req.Msg.Organizers) == 0 {
+			existingOrgs, err := db.GetOrgUsersWithRoles(zeni.EntityTypeEvent, req.Msg.EventId, []string{zeni.RoleOrganizer})
+			if err != nil {
+				return err
+			}
+			for _, existingOrg := range existingOrgs {
+				if !slices.Contains(organizersIDs, existingOrg.ID) {
+					organizersIDs = append(organizersIDs, existingOrg.ID)
 				}
 			}
 		}
@@ -287,8 +336,7 @@ func (s *ZenaoServer) EditEvent(
 
 		var authIDs []string
 		for _, target := range targets {
-			// Skip teams which don't have AuthID
-			if target.AuthID == "" {
+			if target.IsTeam || target.AuthID == "" {
 				continue
 			}
 			if !participantsIDS[target.ID] {

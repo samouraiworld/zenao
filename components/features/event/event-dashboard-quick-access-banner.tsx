@@ -22,7 +22,7 @@ function OrganizerQuickAccessBanner({
       <div>
         <Link
           href={`/dashboard/event/${eventId}`}
-          className="text-main hover:underline"
+          className="text-[var(--vermilion-text)] hover:underline"
         >
           {t("edit-event")}
         </Link>
@@ -42,7 +42,7 @@ function GatekeeperQuickAccessBanner({
       <div>
         <Link
           href={`/dashboard/event/${eventId}/participants`}
-          className="text-main hover:underline"
+          className="text-[var(--vermilion-text)] hover:underline"
         >
           {t("start-scanning")}
         </Link>
@@ -62,7 +62,7 @@ export default function EventDashboardQuickAccessBanner({
   const userProfileId = userInfo?.userId;
 
   const { data: roles } = useSuspenseQuery(
-    eventUserRoles(eventId, userProfileId),
+    eventUserRoles(eventId, userProfileId, { getToken, teamId: null }),
   );
 
   if (

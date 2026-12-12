@@ -56,12 +56,18 @@ export function UserAvatar({
   const imgSize = size === "sm" ? 24 : size === "md" ? 48 : 96;
   const imgQuality = size === "sm" ? 60 : size === "md" ? 80 : 90;
 
+  const hasCustomAvatar =
+    !!profile?.avatarUri &&
+    profile.avatarUri !== "" &&
+    profile.avatarUri !== "https://zenao.io/zenao-profile.png" &&
+    profile.avatarUri !== "/zenao-profile.png";
+
   return (
     <Avatar className={cn(avatarClassName({ size }), className)}>
       <AvatarFallback>
         <Web3Image
           src={
-            profile?.avatarUri && profile.avatarUri !== ""
+            hasCustomAvatar
               ? profile.avatarUri
               : generativeAvatarDataUri(userId || "zenao")
           }

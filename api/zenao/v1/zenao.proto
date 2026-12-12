@@ -551,6 +551,7 @@ message Entity {
 message EntityRolesRequest {
   Entity org = 1; // one of: community, event
   Entity entity = 2; // one of: user, event
+  string password = 3;
 }
 
 message EntityRolesResponse {
@@ -560,6 +561,7 @@ message EntityRolesResponse {
 message EntitiesWithRolesRequest {
   Entity org = 1; // one of: community, event
   repeated string roles = 2; // one of: administrator, organizer, gatekeeper, member, participant
+  string password = 3;
 }
 
 message EntityWithRoles {

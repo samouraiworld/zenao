@@ -2,9 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
-	srand "crypto/rand"
-	_ "embed"
 	"flag"
 	"fmt"
 
@@ -36,11 +33,6 @@ func newGenticketCmd() *commands.Command {
 }
 
 func execGenticket(genticketConf *genticketConfig) error {
-	secret := make([]byte, ed25519.SeedSize)
-	if _, err := srand.Read(secret); err != nil {
-		return err
-	}
-
 	ticket, err := zeni.NewTicket()
 	if err != nil {
 		return err

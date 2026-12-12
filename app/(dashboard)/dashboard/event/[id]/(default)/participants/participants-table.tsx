@@ -20,6 +20,7 @@ import { DataTablePagination } from "@/components/widgets/data-table/data-table-
 import { Button } from "@/components/shadcn/button";
 import { zenaoClient } from "@/lib/zenao-client";
 import { useDashboardEventContext } from "@/components/providers/dashboard-event-context-provider";
+import { useActiveAccount } from "@/components/providers/active-account-provider";
 import { useRemoveParticipant } from "@/lib/mutations/event-remove-participant";
 import { useToast } from "@/hooks/use-toast";
 import { captureException } from "@/lib/report";
@@ -36,6 +37,8 @@ export default function ParticipantsTable({ eventId }: ParticipantsTableProps) {
   const { toast } = useToast();
 
   const { roles, eventInfo } = useDashboardEventContext();
+  const { activeAccount } = useActiveAccount();
+  const teamId = activeAccount?.type === "team" ? activeAccount.id : undefined;
   const isOrganizer = roles.includes("organizer");
 
   const isEventPaid = useMemo(
@@ -54,7 +57,7 @@ export default function ParticipantsTable({ eventId }: ParticipantsTableProps) {
   const canDelete = isOrganizer && !isEventPaid && !hasEventStarted;
 
   const { data: participants } = useSuspenseQuery(
-    eventUsersWithRole(eventId, "participant"),
+    eventUsersWithRole(eventId, "participant", { getToken, teamId }),
   );
 
   const { removeParticipant } = useRemoveParticipant();

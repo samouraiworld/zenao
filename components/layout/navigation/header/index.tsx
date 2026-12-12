@@ -115,7 +115,9 @@ const HeaderLinks = () => {
 
 // Extract the NavLink rendering to a separate component
 const NavLink = ({ item, pathname }: { item: NavItem; pathname: string }) => {
-  const isActive = pathname === item.to;
+  const isActive =
+    pathname === item.to ||
+    (typeof item.to === "string" && pathname.startsWith(`${item.to}/`));
 
   return (
     <Link href={item.to}>
@@ -141,6 +143,7 @@ const NavLink = ({ item, pathname }: { item: NavItem; pathname: string }) => {
 };
 
 const GoBackButton = ({ className }: { className?: string }) => {
+  const t = useTranslations("navigation");
   const { handleBack, canGoBack } = useSmartBack();
 
   if (!canGoBack) {
@@ -151,6 +154,7 @@ const GoBackButton = ({ className }: { className?: string }) => {
     <Button
       variant="ghost"
       size="icon"
+      aria-label={t("go-back")}
       className={cn("flex items-center justify-center", className)}
       onClick={handleBack}
     >

@@ -38,10 +38,9 @@ func (s *ZenaoServer) GetCommunityAdministrators(ctx context.Context, req *conne
 		return nil, err
 	}
 
-	// TODO: handle team administrators
 	var admIDs []string
 	for _, adm := range admins {
-		if adm.AuthID == "" {
+		if adm.IsTeam || adm.AuthID == "" {
 			continue
 		}
 		admIDs = append(admIDs, adm.AuthID)

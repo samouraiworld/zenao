@@ -48,7 +48,9 @@ export default async function TicketsPage({ params }: PageProps) {
   }
 
   // Check if user is a participant
-  const roles = await queryClient.fetchQuery(eventUserRoles(id, userProfileId));
+  const roles = await queryClient.fetchQuery(
+    eventUserRoles(id, userProfileId, { token }),
+  );
 
   if (!roles.includes("participant")) {
     // For now not found handler

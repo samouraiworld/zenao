@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -90,7 +91,7 @@ func (s *ZenaoServer) BroadcastEvent(
 		}
 		if req.Msg.AttachTicket {
 			for _, participant := range participants {
-				tickets[participant.AuthID], err = db.GetEventUserOrBuyerTickets(req.Msg.EventId, participant.ID)
+				tickets[participant.ID], err = db.GetEventUserOrBuyerTickets(req.Msg.EventId, participant.ID)
 				if err != nil {
 					return err
 				}
@@ -112,35 +113,65 @@ func (s *ZenaoServer) BroadcastEvent(
 		return nil, fmt.Errorf("broadcast recipients cap exceeded (%d > %d)", len(participants), recipientCap)
 	}
 
+	type broadcastRecipient struct {
+		userID string
+		email  string
+	}
 	var idsList []string
+	authParticipantByAuthID := make(map[string]*zeni.User, len(participants))
+	var recipients []broadcastRecipient
+	seenEmails := make(map[string]struct{}, len(participants))
 	for _, participant := range participants {
-		// Skip teams which don't have AuthID
+		if participant.IsTeam {
+			continue
+		}
 		if participant.AuthID == "" {
+			if email := strings.ToLower(strings.TrimSpace(participant.Email)); email != "" {
+				if _, seen := seenEmails[email]; !seen {
+					seenEmails[email] = struct{}{}
+					recipients = append(recipients, broadcastRecipient{userID: participant.ID, email: email})
+				}
+			}
 			continue
 		}
 		idsList = append(idsList, participant.AuthID)
+		authParticipantByAuthID[participant.AuthID] = participant
 	}
-	if len(idsList) == 0 {
+	if len(idsList) > 0 {
+		authParticipants, err := s.Auth.GetUsersFromIDs(ctx, idsList)
+		if err != nil {
+			return nil, err
+		}
+		for _, authParticipant := range authParticipants {
+			email := strings.ToLower(strings.TrimSpace(authParticipant.Email))
+			if email == "" {
+				s.Logger.Error("event-broadcast-email-content", zap.String("auth-id", authParticipant.ID), zap.Bool("missing-email", true))
+				continue
+			}
+			if _, seen := seenEmails[email]; seen {
+				continue
+			}
+			seenEmails[email] = struct{}{}
+			if p, ok := authParticipantByAuthID[authParticipant.ID]; ok {
+				recipients = append(recipients, broadcastRecipient{userID: p.ID, email: email})
+			}
+		}
+	}
+	if len(recipients) == 0 {
 		return connect.NewResponse(&zenaov1.BroadcastEventResponse{}), nil
-	}
-	authParticipants, err := s.Auth.GetUsersFromIDs(ctx, idsList)
-	if err != nil {
-		return nil, err
 	}
 	htmlStr, text, err := eventBroadcastMailContent(evt, req.Msg.Message)
 	if err != nil {
 		return nil, err
 	}
 	var requests []*resend.SendEmailRequest
-	for _, authParticipant := range authParticipants {
-		if authParticipant.Email == "" {
-			s.Logger.Error("event-broadcast-email-content", zap.String("auth-id", authParticipant.ID), zap.Bool("missing-email", true))
-			continue
-		}
-		attachments := make([]*resend.Attachment, 0, len(tickets))
+	for _, recipient := range recipients {
+		var attachments []*resend.Attachment
 		if req.Msg.AttachTicket {
-			for i, ticket := range tickets[authParticipant.ID] {
-				pdfData, err := GeneratePDFTicket(evt, ticket.Ticket.Secret(), ticket.User.DisplayName, authParticipant.Email, ticket.CreatedAt, nil, s.Logger)
+			userTickets := tickets[recipient.userID]
+			attachments = make([]*resend.Attachment, 0, len(userTickets))
+			for i, ticket := range userTickets {
+				pdfData, err := GeneratePDFTicket(evt, ticket.Ticket.Secret(), ticket.User.DisplayName, recipient.email, ticket.CreatedAt, nil, s.Logger)
 				if err != nil {
 					// Never log the ticket secret: it is the Ed25519 seed that
 					// grants check-in. The pubkey identifies the ticket safely.
@@ -160,7 +191,7 @@ func (s *ZenaoServer) BroadcastEvent(
 
 		requests = append(requests, &resend.SendEmailRequest{
 			From:        fmt.Sprintf("Zenao <%s>", s.MailSender),
-			To:          []string{authParticipant.Email},
+			To:          []string{recipient.email},
 			Subject:     fmt.Sprintf("Message from %s's organizer", evt.Title),
 			Html:        htmlStr,
 			Text:        text,

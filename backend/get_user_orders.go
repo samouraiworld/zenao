@@ -19,7 +19,7 @@ func (s *ZenaoServer) GetUserOrders(
 
 	s.Logger.Info("get-user-orders", zap.String("actor-id", actor.ID()), zap.Bool("acting-as-team", actor.IsTeam()))
 
-	orders, err := s.DB.WithContext(ctx).ListOrdersByBuyer(actor.ID())
+	orders, err := s.DB.WithContext(ctx).ListOrdersByBuyer(actor.UserID())
 	if err != nil {
 		return nil, err
 	}

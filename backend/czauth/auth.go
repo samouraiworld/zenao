@@ -32,6 +32,7 @@ type clerkZenaoAuth struct {
 	logger            *zap.Logger
 	client            *user.Client
 	store             *JWKStore
+	userCache         *clerkUserCache
 	authorizedParties map[string]struct{}
 }
 
@@ -72,6 +73,9 @@ func SetupAuth(clerkSecretKey string, logger *zap.Logger, opts ...Option) (zeni.
 		logger: logger,
 		client: client,
 		store:  NewJWKStore(ClerkJWKSFetcher(jwksClient), DefaultJWKTTL),
+		userCache: newClerkUserCache(func(fetchCtx context.Context, id string) (*clerk.User, error) {
+			return client.Get(fetchCtx, id)
+		}, defaultUserCacheTTL, maxUserCacheEntries),
 	}
 	for _, opt := range opts {
 		opt(auth)
@@ -125,14 +129,17 @@ func (c *clerkZenaoAuth) GetUsersFromIDs(ctx context.Context, ids []string) ([]*
 			return nil, err
 		}
 
-		// assume remaining IDs are invalid
-		if len(userList.Users) == 0 {
-			return nil, fmt.Errorf("no clerk users found for ids: %v", chunk)
+		// Mark all queried IDs processed so missing/deleted Clerk accounts do not
+		// abort entire admin/participant batches.
+		for _, id := range chunk {
+			delete(pending, id)
+		}
+		if len(userList.Users) < len(chunk) && c.logger != nil {
+			c.logger.Warn("clerk-users-not-found", zap.Int("requested", len(chunk)), zap.Int("returned", len(userList.Users)))
 		}
 
 		for _, u := range userList.Users {
 			found[u.ID] = toAuthUser(u)
-			delete(pending, u.ID)
 		}
 	}
 
@@ -172,19 +179,14 @@ func (c *clerkZenaoAuth) EnsureUsersExists(ctx context.Context, emails []string)
 
 	emails = mapsl.Map(emails, strings.ToLower)
 
-	existing, err := c.client.List(ctx, &user.ListParams{EmailAddresses: emails})
+	existingByEmail, err := c.listUsersByEmailBatches(ctx, emails)
 	if err != nil {
 		return nil, err
 	}
 
 	return mapsl.MapErr(emails, func(email string) (*zeni.AuthUser, error) {
-		idx := slices.IndexFunc(existing.Users, func(u *clerk.User) bool {
-			return slices.ContainsFunc(u.EmailAddresses, func(cm *clerk.EmailAddress) bool {
-				return cm.EmailAddress == email
-			})
-		})
-		if idx != -1 {
-			return toAuthUser(existing.Users[idx]), nil
+		if existingUser, ok := existingByEmail[email]; ok {
+			return existingUser, nil
 		}
 
 		passwordBz := make([]byte, 32)
@@ -201,8 +203,47 @@ func (c *clerkZenaoAuth) EnsureUsersExists(ctx context.Context, emails []string)
 			return nil, err
 		}
 
-		return toAuthUser(clerkUser), nil
+		authUser := toAuthUser(clerkUser)
+		existingByEmail[email] = authUser
+		return authUser, nil
 	})
+}
+
+func (c *clerkZenaoAuth) listUsersByEmailBatches(ctx context.Context, normalizedEmails []string) (map[string]*zeni.AuthUser, error) {
+	unique := make([]string, 0, len(normalizedEmails))
+	seen := make(map[string]struct{}, len(normalizedEmails))
+	for _, email := range normalizedEmails {
+		e := strings.ToLower(strings.TrimSpace(email))
+		if e == "" {
+			continue
+		}
+		if _, dup := seen[e]; dup {
+			continue
+		}
+		seen[e] = struct{}{}
+		unique = append(unique, e)
+	}
+
+	found := make(map[string]*zeni.AuthUser, len(unique))
+	const batchSize = 100
+	for start := 0; start < len(unique); start += batchSize {
+		end := min(start+batchSize, len(unique))
+		chunk := unique[start:end]
+		params := &user.ListParams{EmailAddresses: chunk}
+		params.Limit = clerk.Int64(int64(len(chunk)))
+
+		existing, err := c.client.List(ctx, params)
+		if err != nil {
+			return nil, err
+		}
+		for _, u := range existing.Users {
+			authUser := toAuthUser(u)
+			for _, cm := range u.EmailAddresses {
+				found[strings.ToLower(cm.EmailAddress)] = authUser
+			}
+		}
+	}
+	return found, nil
 }
 
 // GetUsersFromEmails implements zeni.Auth.
@@ -221,17 +262,9 @@ func (c *clerkZenaoAuth) GetUsersFromEmails(ctx context.Context, emails []string
 
 	emails = mapsl.Map(emails, strings.ToLower)
 
-	existing, err := c.client.List(ctx, &user.ListParams{EmailAddresses: emails})
+	found, err := c.listUsersByEmailBatches(ctx, emails)
 	if err != nil {
 		return nil, err
-	}
-
-	found := make(map[string]*zeni.AuthUser, len(existing.Users))
-	for _, u := range existing.Users {
-		authUser := toAuthUser(u)
-		for _, cm := range u.EmailAddresses {
-			found[strings.ToLower(cm.EmailAddress)] = authUser
-		}
 	}
 
 	// Keep only the requested emails (a Clerk user may carry extra addresses).
@@ -269,7 +302,7 @@ func (c *clerkZenaoAuth) WithAuth() func(http.Handler) http.Handler {
 			return nil, err
 		}
 
-		usr, err := c.client.Get(ctx, claims.Subject)
+		usr, err := c.userCache.Get(ctx, claims.Subject)
 		if err != nil {
 			return nil, err
 		}
@@ -318,20 +351,113 @@ func (c *clerkZenaoAuth) verifySessionToken(ctx context.Context, sessionToken st
 var errUnauthorized = errors.New("unauthorized")
 
 func toAuthUser(clerkUser *clerk.User) *zeni.AuthUser {
-	email := ""
+	var selected *clerk.EmailAddress
 	if clerkUser.PrimaryEmailAddressID != nil {
 		emailIdx := slices.IndexFunc(clerkUser.EmailAddresses, func(cm *clerk.EmailAddress) bool {
 			return cm.ID == *clerkUser.PrimaryEmailAddressID
 		})
 		if emailIdx != -1 {
-			email = clerkUser.EmailAddresses[emailIdx].EmailAddress
+			selected = clerkUser.EmailAddresses[emailIdx]
 		}
 	}
-	if email == "" && len(clerkUser.EmailAddresses) > 0 {
-		email = clerkUser.EmailAddresses[0].EmailAddress
+	if selected == nil && len(clerkUser.EmailAddresses) > 0 {
+		selected = clerkUser.EmailAddresses[0]
 	}
 
-	return &zeni.AuthUser{ID: clerkUser.ID, Banned: clerkUser.Banned, Email: email}
+	email := ""
+	emailUnverified := false
+	if selected != nil {
+		email = selected.EmailAddress
+		emailUnverified = selected.Verification == nil || selected.Verification.Status != "verified"
+	}
+
+	return &zeni.AuthUser{
+		ID:              clerkUser.ID,
+		Banned:          clerkUser.Banned,
+		Email:           email,
+		EmailUnverified: emailUnverified,
+	}
+}
+
+const (
+	defaultUserCacheTTL = 30 * time.Second
+	maxUserCacheEntries = 4096
+)
+
+type cachedClerkUser struct {
+	user      *clerk.User
+	expiresAt time.Time
+}
+
+type clerkUserCache struct {
+	mu      sync.RWMutex
+	entries map[string]cachedClerkUser
+	sf      singleflight.Group
+	fetch   func(context.Context, string) (*clerk.User, error)
+	ttl     time.Duration
+	maxSize int
+	now     func() time.Time
+}
+
+func newClerkUserCache(
+	fetch func(context.Context, string) (*clerk.User, error),
+	ttl time.Duration,
+	maxSize int,
+) *clerkUserCache {
+	return &clerkUserCache{
+		entries: make(map[string]cachedClerkUser),
+		fetch:   fetch,
+		ttl:     ttl,
+		maxSize: maxSize,
+		now:     time.Now,
+	}
+}
+
+func (c *clerkUserCache) Get(ctx context.Context, userID string) (*clerk.User, error) {
+	if c == nil || c.fetch == nil {
+		return nil, errors.New("clerk user cache uninitialized")
+	}
+	now := c.now()
+	c.mu.RLock()
+	entry, ok := c.entries[userID]
+	c.mu.RUnlock()
+	if ok && now.Before(entry.expiresAt) {
+		return entry.user, nil
+	}
+
+	val, err, _ := c.sf.Do(userID, func() (any, error) {
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		u, err := c.fetch(fetchCtx, userID)
+		if err != nil {
+			return nil, err
+		}
+		fetchedAt := c.now()
+		c.mu.Lock()
+		if c.maxSize > 0 && len(c.entries) >= c.maxSize {
+			for k, v := range c.entries {
+				if !fetchedAt.Before(v.expiresAt) {
+					delete(c.entries, k)
+				}
+			}
+			for k := range c.entries {
+				if len(c.entries) < c.maxSize {
+					break
+				}
+				delete(c.entries, k)
+			}
+		}
+		c.entries[userID] = cachedClerkUser{
+			user:      u,
+			expiresAt: fetchedAt.Add(c.ttl),
+		}
+		c.mu.Unlock()
+		return u, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return val.(*clerk.User), nil
 }
 
 const (

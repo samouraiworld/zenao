@@ -6,10 +6,12 @@ import { NuqsAdapter } from "nuqs/adapters/next/app";
 import PlausibleProvider from "next-plausible";
 import { ThemeProvider } from "next-themes";
 import NextTopLoader from "nextjs-toploader";
-import { Albert_Sans } from "next/font/google";
+import { Plus_Jakarta_Sans, IBM_Plex_Mono } from "next/font/google";
 import { NextIntlClientProvider, useTranslations } from "next-intl";
+import "./globals.css";
 import enMessages from "@/app/i18n/messages/en.json";
 import PwaStateProvider from "@/components/providers/pwa-state-provider";
+import ActiveAccountProvider from "@/components/providers/active-account-provider";
 import QueryProviders from "@/components/providers/query-providers";
 import { TooltipProvider } from "@/components/shadcn/tooltip";
 import { Header } from "@/components/layout/navigation/header";
@@ -19,9 +21,16 @@ import { ScreenContainerCentered } from "@/components/layout/screen-container";
 import { Button } from "@/components/shadcn/button";
 import { captureException } from "@/lib/report";
 
-const albertSans = Albert_Sans({
-  variable: "--font-albert-sans",
+const plusJakartaSans = Plus_Jakarta_Sans({
+  variable: "--font-sans",
   subsets: ["latin"],
+  weight: ["400", "500", "600", "700", "800"],
+});
+
+const ibmPlexMono = IBM_Plex_Mono({
+  variable: "--font-mono",
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
 });
 
 export default function GlobalError({
@@ -39,38 +48,40 @@ export default function GlobalError({
     <html suppressHydrationWarning lang="en">
       <body
         suppressHydrationWarning
-        className={`${albertSans.variable} antialiased`}
+        className={`${plusJakartaSans.variable} ${ibmPlexMono.variable} font-sans antialiased`}
       >
         <ClerkProvider>
           <QueryProviders>
             <NuqsAdapter>
               <PlausibleProvider domain="zenao.io">
                 <PwaStateProvider>
-                  <ThemeProvider
-                    attribute="class"
-                    defaultTheme="system"
-                    enableSystem
-                    disableTransitionOnChange
-                  >
-                    <TooltipProvider>
-                      <NextIntlClientProvider
-                        locale="en"
-                        messages={enMessages}
-                        now={contextNow}
-                      >
-                        <NextTopLoader showSpinner={false} color="#EC7E17" />
-                        <div className="standalone:bottom-bar-padding h-screen flex flex-col family-name:var(--font-geist-sans)]">
-                          <Header />
+                  <ActiveAccountProvider>
+                    <ThemeProvider
+                      attribute="class"
+                      defaultTheme="system"
+                      enableSystem
+                      disableTransitionOnChange
+                    >
+                      <TooltipProvider>
+                        <NextIntlClientProvider
+                          locale="en"
+                          messages={enMessages}
+                          now={contextNow}
+                        >
+                          <NextTopLoader showSpinner={false} color="#E8451C" />
+                          <div className="standalone:bottom-bar-padding min-h-screen flex flex-col">
+                            <Header />
 
-                          <ScreenContainerCentered>
-                            <MainErrorContent />
-                          </ScreenContainerCentered>
-                          <Footer />
-                          <PwaBottomBar />
-                        </div>
-                      </NextIntlClientProvider>
-                    </TooltipProvider>
-                  </ThemeProvider>
+                            <ScreenContainerCentered>
+                              <MainErrorContent />
+                            </ScreenContainerCentered>
+                            <Footer />
+                            <PwaBottomBar />
+                          </div>
+                        </NextIntlClientProvider>
+                      </TooltipProvider>
+                    </ThemeProvider>
+                  </ActiveAccountProvider>
                 </PwaStateProvider>
               </PlausibleProvider>
             </NuqsAdapter>

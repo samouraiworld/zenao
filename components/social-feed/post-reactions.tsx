@@ -72,7 +72,7 @@ function PostReactions({
               }}
               className={cn(
                 "flex flex-row items-center h-8 px-2 rounded-full gap-1 dark:bg-neutral-800/50 dark:hover:bg-neutral-800",
-                reaction.userHasVoted && "border-[#EC7E17]",
+                reaction.userHasVoted && "border-[var(--vermilion)]",
               )}
               key={reaction.icon}
             >

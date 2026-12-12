@@ -49,6 +49,7 @@
     "customer-view": "Vista de cliente",
     "create-event": "Crear evento",
     "quick-menu-aria-label": "menú rápido crear",
+    "go-back": "Volver",
     "footer": {
       "tagline": "Hecho con ❤️ por el equipo de Samourai.world",
       "report-bug": "Reportar un error"
@@ -175,6 +176,7 @@
     "votes": "Votos",
     "your-email": "Tu email",
     "guests": "Invitados",
+    "not-going-anymore": "¿Ya no vas a asistir al evento?",
     "cancel-my-participation": "Cancelar mi participación",
     "tickets-paid": "Entradas pagadas",
     "tickets-paid-no-refund": "Los reembolsos no están disponibles por el momento.",
@@ -231,7 +233,8 @@
   "profile-info": {
     "profile-header": {
       "dashboard-access": "Ir al panel",
-      "edit-profile": "Editar mi perfil"
+      "edit-profile": "Editar mi perfil",
+      "team-badge": "Equipo"
     },
     "profile-not-exist": "El perfil no existe",
     "hosting-events": "Eventos organizados",
@@ -513,6 +516,7 @@
   "no-events-title": "No hay eventos que mostrar.",
   "no-events-description": "No tienes eventos. ¿Por qué no crear uno?",
   "no-more-events": "No hay más que mostrar por ahora.",
+  "no-more-communities": "No hay más comunidades para mostrar por ahora.",
   "no-members-title": "No hay miembros que mostrar.",
   "no-members-description": "¡Cambiemos eso!",
   "no-proposals-title": "No hay propuestas que mostrar.",
@@ -623,6 +627,7 @@
       "message-placeholder-sm": "Di algo...",
       "message-placeholder-lg": "¡No seas tímido, di algo!",
       "toast-post-creation-success": "¡Publicación creada!",
+      "toast-comment-creation-success": "¡Comentario creado!",
       "toast-post-creation-error": "¡Error al crear la publicación!",
       "toast-post-edit-error": "¡Error al editar la publicación!",
       "comment-restricted-to-members": "Debes ser miembro para enviar un comentario.",

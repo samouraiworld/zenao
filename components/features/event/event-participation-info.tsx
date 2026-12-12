@@ -1,6 +1,6 @@
 "use client";
 
-import { ClerkLoaded, ClerkLoading } from "@clerk/nextjs";
+import { ClerkLoaded, ClerkLoading, useAuth } from "@clerk/nextjs";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { EventParticipation } from "./event-participation";
 import { Skeleton } from "@/components/shadcn/skeleton";
@@ -20,9 +20,11 @@ function EventParticipationInfo({
   eventData,
 }: EventParticipationInfoProps) {
   const { password } = useEventPassword();
+  const { getToken } = useAuth();
   const actor = useActor();
+  const teamId = actor?.type === "team" ? actor.actingAs : undefined;
   const { data: roles } = useSuspenseQuery(
-    eventUserRoles(eventId, actor?.actingAs),
+    eventUserRoles(eventId, actor?.actingAs, { getToken, teamId, password }),
   );
 
   return (

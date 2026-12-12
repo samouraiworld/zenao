@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/netip"
 	"sync"
 	"time"
 
@@ -32,4 +33,9 @@ type ZenaoServer struct {
 	broadcastCooldown      map[string]time.Time
 	broadcastNow           func() time.Time
 	maxBroadcastRecipients int
+
+	passwordRateLimiterOnce sync.Once
+	passwordRateLimiter     *RateLimiter
+	TrustedProxies          []netip.Prefix
+	ClientIPHeader          string
 }

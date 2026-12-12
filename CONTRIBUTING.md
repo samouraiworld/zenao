@@ -35,10 +35,15 @@ git checkout -b feat/my-feature
 
 ### 2. Develop & Test Locally
 
+Requires Node.js `20.13.1` (`.nvmrc`) and Go `1.26.11+`:
+
 ```bash
-make dev          # Start backend + frontend
-make test         # Run Go unit tests
-make test-e2e     # Run Cypress E2E suite locally
+make dev             # Start backend + frontend
+make test            # Run Go unit tests
+npm run test:unit    # Run frontend TypeScript unit specs
+npm run translations # Verify EN/FR/ES i18n key parity
+make lint-buf        # Lint protobuf definitions
+make test-e2e        # Run Cypress E2E suite locally
 ```
 
 Note: Local SQLite uses `_busy_timeout=5000&_txlock=immediate` automatically via `gzdb.SetupDB` (test databases additionally enable WAL mode). Never read or commit `.env` secrets; keep `.env.example` sanitized with placeholders (and supply your own test Clerk key locally).

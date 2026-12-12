@@ -41,11 +41,12 @@ func (s *ZenaoServer) ListEventsByUserRoles(ctx context.Context, req *connect.Re
 	isSelf := actor != nil && actor.ID() == req.Msg.UserId
 
 	var eventUsers []*zenaov1.EventUser
+	limit := clampListEventsLimit(req.Msg.Limit)
 	if err := s.DB.TxWithSpan(ctx, "ListEventsByUserRoles", func(tx zeni.DB) error {
 		eventsWithRoles, err := tx.ListEventsByUserRoles(
 			req.Msg.UserId,
 			req.Msg.Roles,
-			int(req.Msg.Limit),
+			limit,
 			int(req.Msg.Offset),
 			req.Msg.From,
 			req.Msg.To,

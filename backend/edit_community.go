@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"slices"
 
 	"connectrpc.com/connect"
@@ -23,6 +22,22 @@ func (s *ZenaoServer) EditCommunity(ctx context.Context, req *connect.Request[ze
 
 	if err := validateCommunity(req.Msg.DisplayName, req.Msg.Description, req.Msg.AvatarUri, req.Msg.BannerUri); err != nil {
 		return nil, fmt.Errorf("invalid input: %w", err)
+	}
+	if err := validateEmailSlice(req.Msg.Administrators, "administrators", 20); err != nil {
+		return nil, fmt.Errorf("invalid input: %w", err)
+	}
+
+	if err := s.DB.TxWithSpan(ctx, "db.CheckEditCommunityAuth", func(tx zeni.DB) error {
+		roles, err := tx.EntityRoles(zeni.EntityTypeUser, actor.ID(), zeni.EntityTypeCommunity, req.Msg.CommunityId)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(roles, zeni.RoleAdministrator) {
+			return errors.New("you must be an administrator of the community to edit it")
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 
 	authAdmins, err := s.Auth.EnsureUsersExists(ctx, req.Msg.Administrators)
@@ -77,16 +92,15 @@ func validateCommunity(name, description, avatarURI, bannerURI string) error {
 	if len(avatarURI) == 0 || len(avatarURI) > 400 {
 		return errors.New("avatar URI must be length 1 to 400")
 	}
-	// NOTE: url package supports uri parsing
-	if _, err := url.Parse(avatarURI); err != nil {
-		return fmt.Errorf("invalid avatar URI: %w", err)
+	if err := validateSafeURI(avatarURI, "avatar URI", "https", "http", "ipfs"); err != nil {
+		return err
 	}
 	if len(bannerURI) > 400 {
 		return errors.New("banner URI must be length lte 400")
 	}
 	if len(bannerURI) > 0 {
-		if _, err := url.Parse(bannerURI); err != nil {
-			return fmt.Errorf("invalid banner URI: %w", err)
+		if err := validateSafeURI(bannerURI, "banner URI", "https", "http", "ipfs"); err != nil {
+			return err
 		}
 	}
 	return nil

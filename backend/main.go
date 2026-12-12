@@ -285,6 +285,8 @@ func execStart(ctx context.Context) (retErr error) {
 	if err != nil {
 		return fmt.Errorf("invalid client IP header: %w", err)
 	}
+	zenao.TrustedProxies = trustedProxies
+	zenao.ClientIPHeader = clientIPHeader
 
 	// Per-IP rate limiter (default 10 req/s, burst 20, entries expire after 5 minutes; enforced before auth lookup)
 	rateLimiter := NewRateLimiter(rate.Limit(conf.rateLimitRPS), conf.rateLimitBurst, 5*time.Minute)

@@ -179,8 +179,8 @@ export function EventRegistrationForm({
 
     try {
       if (isPaidEvent && checkoutPrice) {
-        const token = await getToken();
-        if (!token) {
+        const token = userId ? await getToken() : undefined;
+        if (userId && !token) {
           throw new Error("invalid clerk token");
         }
 

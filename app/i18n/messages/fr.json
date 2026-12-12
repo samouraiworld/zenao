@@ -49,6 +49,7 @@
     "customer-view": "Vue client",
     "create-event": "Créer un événement",
     "quick-menu-aria-label": "menu rapide créer",
+    "go-back": "Retour",
     "footer": {
       "tagline": "Fait avec ❤️ par l'équipe Samourai.world",
       "report-bug": "Signaler un bug"
@@ -175,6 +176,7 @@
     "votes": "Votes",
     "your-email": "Votre email",
     "guests": "Invités",
+    "not-going-anymore": "Vous ne participez plus à l'événement ?",
     "cancel-my-participation": "Annuler ma participation",
     "tickets-paid": "Billets payés",
     "tickets-paid-no-refund": "Le remboursement n'est pas disponible pour le moment.",
@@ -231,7 +233,8 @@
   "profile-info": {
     "profile-header": {
       "dashboard-access": "Aller au tableau de bord",
-      "edit-profile": "Modifier mon profil"
+      "edit-profile": "Modifier mon profil",
+      "team-badge": "Équipe"
     },
     "profile-not-exist": "Le profil n'existe pas",
     "hosting-events": "Événements organisés",
@@ -513,6 +516,7 @@
   "no-events-title": "Aucun événement à afficher.",
   "no-events-description": "Vous n'avez pas d'événements. Pourquoi ne pas en créer un ?",
   "no-more-events": "Plus rien à afficher pour le moment.",
+  "no-more-communities": "Plus de communautés à afficher pour le moment.",
   "no-members-title": "Aucun membre à afficher.",
   "no-members-description": "Changeons ça !",
   "no-proposals-title": "Aucune proposition à afficher.",
