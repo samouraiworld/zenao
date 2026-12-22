@@ -17,11 +17,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  clear-maintenance:
+  clear-maintenance-prod:
+    if: inputs.target == 'prod'
     runs-on: ubuntu-latest
+    # PROD_SSH_KEY belongs in this environment's secrets, as in deploy-prod.yml.
+    environment: Production
     steps:
       - name: Clear maintenance mode (prod)
-        if: inputs.target == 'prod'
         uses: appleboy/ssh-action@v1
         with:
           host: 62.210.92.144
@@ -46,8 +48,11 @@ jobs:
             # failure here does not hide the backend logs above.
             docker compose -f prod.backend.docker-compose.yml up -d --wait ipfs
 
+  clear-maintenance-staging:
+    if: inputs.target == 'staging'
+    runs-on: ubuntu-latest
+    steps:
       - name: Clear maintenance mode (staging)
-        if: inputs.target == 'staging'
         uses: appleboy/ssh-action@v1
         with:
           host: 51.159.98.163

@@ -39,6 +39,19 @@ staging configuration no longer adds a persistent `authorized_keys` entry and re
 backend restart behavior; it is not a read-only diagnostic (any previously installed server
 keys must still be audited and revoked separately on the host).
 
+Every job that uses `PROD_SSH_KEY` declares `environment: Production`; the
+emergency workflow has one job per target so only its prod job does. Once the
+key is a secret of that environment and the repository-level copy is deleted, a
+run reads it only after the environment's protection rules pass (required
+reviewers, allowed branches). A pending prod deploy holds the `deploy-prod`
+concurrency group while it waits for approval: approve, reject or cancel it
+before an emergency clear. `ProductionEnvironmentTest` fails if a job reads the
+key without declaring the environment, and fails on job headers and indentation
+its text parser does not understand. It guards against a forgotten
+environment, not a crafted workflow: YAML aliases between jobs or multi-line
+flow mappings can still mislead it. The environment's protection rules are the
+security boundary.
+
 Run `python3 -B -m unittest discover -s scripts/tests -p 'test_deploy_secrets.py' -v`
 for offline dummy-secret fixtures. They execute the real shell blocks with
 local git/Docker/curl/Atlas substitutes, including inherited verbose/xtrace,
