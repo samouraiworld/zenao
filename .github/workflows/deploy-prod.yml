@@ -10,6 +10,9 @@ concurrency:
 jobs:
   deploy-prod:
     runs-on: ubuntu-latest
+    # PROD_SSH_KEY belongs in this environment's secrets: a run then waits for
+    # the environment's required reviewer and runs only from its allowed branches.
+    environment: Production
     steps:
       - uses: actions/checkout@v4
 
