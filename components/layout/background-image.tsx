@@ -11,6 +11,9 @@ export interface BackgroundProps {
 
 export function BackgroundImage(props: BackgroundProps) {
   const tImages = useTranslations("images");
+  if (!props.src) {
+    return null;
+  }
   return (
     <Web3Image
       alt={tImages("background")}

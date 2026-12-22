@@ -25,6 +25,7 @@ type ZenaoServer struct {
 	StripeOnboardingGateway stripeOnboardingGateway
 	StripeOnboardingClock   func() time.Time
 	PaidEventsEnabled       bool
+	PlatformFeeBps          uint32
 	PaymentProviders        map[string]payment.Payment
 
 	broadcastMu            sync.Mutex

@@ -265,12 +265,14 @@ func validateEvent(startDate, endDate uint64, title, description string, locatio
 	if len(description) < 10 || len(description) > 10000 {
 		return errors.New("event description must be of length 10 to 10000")
 	}
-	if len(imageURI) == 0 || len(imageURI) > 400 {
-		return errors.New("image uri must be of length 1 to 400")
+	if len(imageURI) > 400 {
+		return errors.New("image uri must be at most 400 characters")
 	}
-	// NOTE: url package supports uri parsing
-	if _, err := url.Parse(imageURI); err != nil {
-		return fmt.Errorf("invalid image uri: %w", err)
+	if imageURI != "" {
+		// NOTE: url package supports uri parsing
+		if _, err := url.Parse(imageURI); err != nil {
+			return fmt.Errorf("invalid image uri: %w", err)
+		}
 	}
 	if capacity <= 0 {
 		return errors.New("capacity must be greater than 0")

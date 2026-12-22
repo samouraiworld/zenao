@@ -121,16 +121,17 @@ const NavLink = ({ item, pathname }: { item: NavItem; pathname: string }) => {
     <Link href={item.to}>
       <div
         className={cn(
-          "flex gap-1 items-center",
-          isActive ? "text-primary-color" : "text-secondary-color",
-          "hover:text-primary-color",
+          "flex gap-1.5 items-center px-2.5 py-1.5 rounded-md transition-colors",
+          isActive
+            ? "text-foreground bg-secondary/70"
+            : "text-muted-foreground hover:text-foreground hover:bg-secondary/40",
         )}
       >
-        <item.icon className="w-5 h-5 text-inherit" />
+        <item.icon className="w-4 h-4 text-inherit" />
         <Text
           size="sm"
           variant={isActive ? "primary" : "secondary"}
-          className="text-inherit max-[999px]:hidden"
+          className="text-inherit font-medium max-[999px]:hidden"
         >
           {item.children}
         </Text>

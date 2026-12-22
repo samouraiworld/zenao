@@ -64,8 +64,8 @@ export function EventCard({
 
   return (
     <Link href={href} className="group">
-      <Card className="flex flex-col w-full overflow-hidden p-0 bg-secondary/50 hover:bg-secondary/100 gap-2">
-        <div className="w-full">
+      <Card className="flex flex-col w-full overflow-hidden p-0 gap-0 rounded-2xl border border-border bg-card hover:border-foreground/30 transition-colors shadow-none">
+        <div className="w-full border-b border-border overflow-hidden">
           <EventImage
             src={evt.imageUri}
             sizes="(max-width: 768px) 100vw,
@@ -73,13 +73,13 @@ export function EventCard({
                 33vw"
             fill
             alt={tImages("event-presentation")}
-            className="group-hover:opacity-80"
+            className="group-hover:opacity-90 transition-opacity"
             quality={60}
           />
         </div>
-        <div className="py-2 px-4">
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between">
+        <div className="p-4">
+          <div className="flex flex-col gap-2.5">
+            <div className="flex items-center justify-between font-mono text-xs text-muted-foreground">
               <EventDateTime
                 startDate={evt.startDate}
                 timezone={timezone}
@@ -126,9 +126,15 @@ export function EventCard({
                 <Text className="line-clamp-1">{locationString} </Text>
               </div>
             )}
-            <div className="flex flex-row gap-2 items-center">
+            <div className="flex flex-row gap-2 items-center font-mono text-xs text-muted-foreground">
               <Users width={iconSize} height={iconSize} />
-              <Text className="truncate">{evt.participants} going</Text>
+              <Text
+                size="xs"
+                variant="secondary"
+                className="font-mono truncate"
+              >
+                {evt.participants} going
+              </Text>
             </div>
             <div className="flex flex-row gap-2 items-center">
               {/* XXX: Display all organizers */}

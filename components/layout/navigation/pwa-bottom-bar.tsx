@@ -62,7 +62,7 @@ function PwaBottomBar() {
   return (
     <div
       className={cn(
-        "hidden standalone:flex w-full h-bottom-bar fixed bottom-0 left-0 right-0 z-[100] items-center justify-between bg-main px-6 sm:px-8 gap-2 pointer-events-auto shadow-md md:hidden",
+        "hidden standalone:flex w-full h-bottom-bar fixed bottom-0 left-0 right-0 z-[100] items-center justify-between bg-background/95 backdrop-blur-md border-t border-border px-6 sm:px-8 gap-2 pointer-events-auto md:hidden",
       )}
     >
       {navItems.map((item) => {
@@ -91,8 +91,10 @@ const PwaNavLink = ({
   return (
     <Link href={item.to}>
       <div
-        className={`flex flex-col gap-1 items-center text-[10px] font-semibold ${
-          isActive ? "text-white" : "text-black hover:text-white"
+        className={`flex flex-col gap-1 items-center font-mono text-xs transition-colors ${
+          isActive
+            ? "text-foreground font-medium"
+            : "text-muted-foreground hover:text-foreground"
         }`}
       >
         <item.icon className="h-4 w-4" />

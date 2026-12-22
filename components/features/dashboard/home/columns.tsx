@@ -29,7 +29,12 @@ function DashboardEventDateCell({
   const timezone = useLayoutTimezone(eventTimezone);
 
   return (
-    <Text size="sm" variant="secondary" suppressHydrationWarning>
+    <Text
+      size="xs"
+      variant="secondary"
+      className="font-mono"
+      suppressHydrationWarning
+    >
       {formatEventDateInTimeZone(startDate, timezone, "PPp O", locale)}
     </Text>
   );
@@ -91,7 +96,7 @@ export const useEventsTableColumns: () => ColumnDef<SafeEventUser>[] = () => {
           />
         ),
         cell: ({ row }) => (
-          <Text size="sm" variant="secondary">
+          <Text size="xs" variant="secondary" className="font-mono">
             {row.original.event.participants}
           </Text>
         ),

@@ -107,6 +107,13 @@ type ticketsConfirmation struct {
 	Src string
 }
 
+func eventMailImageURL(imageURI string) string {
+	if strings.TrimSpace(imageURI) == "" {
+		return "https://zenao.io/zenao-logo.png"
+	}
+	return web2URL(imageURI) + "?img-width=960&img-height=540&img-fit=cover&dpr=2"
+}
+
 func ticketsConfirmationMailContent(event *zeni.Event, welcomeText string, tickets []ticketQR) (string, string, error) {
 	locStr, err := zeni.LocationToString(event.Location)
 	if err != nil {
@@ -117,7 +124,7 @@ func ticketsConfirmationMailContent(event *zeni.Event, welcomeText string, ticke
 		return "", "", err
 	}
 	data := ticketsConfirmation{
-		ImageURL:        web2URL(event.ImageURI) + "?img-width=960&img-height=540&img-fit=cover&dpr=2",
+		ImageURL:        eventMailImageURL(event.ImageURI),
 		CalendarIconURL: "https://zenao.io/images/mail-calendar-icon.png",
 		PinIconURL:      "https://zenao.io/images/mail-pin-icon.png",
 		EventName:       event.Title,
@@ -267,7 +274,7 @@ func purchaseConfirmationMailContentWithLocale(locale string, event *zeni.Event,
 	}
 
 	data := purchaseConfirmation{
-		ImageURL:          web2URL(event.ImageURI) + "?img-width=960&img-height=540&img-fit=cover&dpr=2",
+		ImageURL:          eventMailImageURL(event.ImageURI),
 		CalendarIconURL:   "https://zenao.io/images/mail-calendar-icon.png",
 		PinIconURL:        "https://zenao.io/images/mail-pin-icon.png",
 		EventName:         event.Title,
@@ -347,7 +354,7 @@ func renderBroadcastMarkdown(message string) template.HTML {
 
 func eventBroadcastMailContent(event *zeni.Event, message string) (string, string, error) {
 	data := eventBroadcast{
-		ImageURL:  web2URL(event.ImageURI) + "?img-width=960&img-height=540&img-fit=cover&dpr=2",
+		ImageURL:  eventMailImageURL(event.ImageURI),
 		EventName: event.Title,
 		Message:   renderBroadcastMarkdown(message),
 		EventURL:  eventPublicURL(event.ID),
@@ -380,14 +387,18 @@ type communityNewEvent struct {
 }
 
 func communityNewEventMailContent(event *zeni.Event, community *zeni.Community) (string, string, error) {
+	tz, err := event.Timezone()
+	if err != nil {
+		return "", "", err
+	}
 	data := communityNewEvent{
 		EventName:       event.Title,
-		EventImage:      web2URL(event.ImageURI) + "?img-width=960&img-height=540&img-fit=cover&dpr=2",
-		EventDate:       event.StartDate.Format(time.ANSIC),
-		EventEndDate:    event.EndDate.Format(time.ANSIC),
+		EventImage:      eventMailImageURL(event.ImageURI),
+		EventDate:       event.StartDate.In(tz).Format(time.ANSIC),
+		EventEndDate:    event.EndDate.In(tz).Format(time.ANSIC),
 		EventURL:        eventPublicURL(event.ID),
 		CommunityName:   community.DisplayName,
-		CommunityImage:  web2URL(community.AvatarURI) + "?img-width=960&img-height=540&img-fit=cover&dpr=2",
+		CommunityImage:  eventMailImageURL(community.AvatarURI),
 		CalendarIconURL: "https://zenao.io/images/mail-calendar-icon.png",
 	}
 
@@ -428,7 +439,7 @@ func eventCancelledMailContent(event *zeni.Event) (string, string, error) {
 	}
 
 	data := eventCancelled{
-		ImageURL:        web2URL(event.ImageURI) + "?img-width=960&img-height=540&img-fit=cover&dpr=2",
+		ImageURL:        eventMailImageURL(event.ImageURI),
 		EventName:       event.Title,
 		EventStartDate:  event.StartDate.In(tz).Format(time.ANSIC),
 		EventEndDate:    event.EndDate.In(tz).Format(time.ANSIC),

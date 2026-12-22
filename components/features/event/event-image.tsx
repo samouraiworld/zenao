@@ -3,26 +3,39 @@
 import { ImageProps } from "next/image";
 import { AspectRatio } from "@/components/shadcn/aspect-ratio";
 import { Web3Image } from "@/components/widgets/images/web3-image";
+import { GenerativeEventPoster } from "@/components/widgets/generative/generative-event-poster";
 import { cn } from "@/lib/tailwind";
 import { Skeleton } from "@/components/shadcn/skeleton";
 
 export const eventImageAspectRatio = [16, 9] as const;
 
 export function EventImage(props: ImageProps) {
-  const { className, ...imageProps } = props;
+  const { className, src, alt, ...imageProps } = props;
+  const srcStr = typeof src === "string" ? src.trim() : "";
+
   return (
     <AspectRatio
       ratio={eventImageAspectRatio[0] / eventImageAspectRatio[1]}
       className={cn("overflow-hidden rounded", className)}
     >
-      <Web3Image
-        {...imageProps}
-        className="flex w-full rounded self-center object-cover blur"
-      />
-      <Web3Image
-        {...imageProps}
-        className="flex w-full rounded self-center object-contain"
-      />
+      {srcStr ? (
+        <>
+          <Web3Image
+            src={srcStr}
+            alt={alt}
+            {...imageProps}
+            className="flex w-full rounded self-center object-cover blur"
+          />
+          <Web3Image
+            src={srcStr}
+            alt={alt}
+            {...imageProps}
+            className="flex w-full rounded self-center object-contain"
+          />
+        </>
+      ) : (
+        <GenerativeEventPoster seed={String(alt || "zenao")} label={alt} />
+      )}
     </AspectRatio>
   );
 }

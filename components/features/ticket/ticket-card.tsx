@@ -1,15 +1,15 @@
 "use client";
 
+import Link from "next/link";
 import { motion, useMotionValue, useTransform } from "framer-motion";
 import { useQRCode } from "next-qrcode";
-import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import { cn } from "@/lib/tailwind";
 import { formatEventDateInTimeZone } from "@/lib/event-time";
 import { AspectRatio } from "@/components/shadcn/aspect-ratio";
 import { Web3Image } from "@/components/widgets/images/web3-image";
+import { GenerativeEventPoster } from "@/components/widgets/generative/generative-event-poster";
 import Heading from "@/components/widgets/texts/heading";
-import Text from "@/components/widgets/texts/text";
 import { SafeEventInfo } from "@/types/schemas";
 
 type TicketCardProps = {
@@ -35,93 +35,133 @@ export function TicketCard({
 
   const x = useMotionValue(0);
   const y = useMotionValue(0);
-  const rotateX = useTransform(y, [-80, 80], [25, -25]);
-  const rotateY = useTransform(x, [-80, 80], [-25, 25]);
+  const rotateX = useTransform(y, [-80, 80], [20, -20]);
+  const rotateY = useTransform(x, [-80, 80], [-20, 20]);
+
+  const locationSummary =
+    event.location?.address?.case === "geo"
+      ? event.location.address.value.address
+      : event.location?.address?.case === "custom"
+        ? event.location.address.value.address
+        : t("online-venue");
 
   return (
     <div className="card-3d">
       <motion.div
         style={{ x, y, rotateX, rotateY }}
         className={cn(
-          "max-w-[550px] flex flex-col gap-4 w-full mx-auto bg-white rounded shadow-lg",
-          "max-sm:rounded-tl rounded-tl max-sm:rounded-tr rounded-tr",
+          "max-w-[540px] flex flex-col w-full mx-auto bg-card text-foreground border border-border rounded-2xl shadow-sm overflow-hidden",
         )}
-        whileHover={{ rotateX: -5, rotateY: 5 }}
+        onPointerMove={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          x.set(e.clientX - rect.left - rect.width / 2);
+          y.set(e.clientY - rect.top - rect.height / 2);
+        }}
+        onPointerLeave={() => {
+          x.set(0);
+          y.set(0);
+        }}
       >
-        <div className="w-full max-md:flex justify-center">
-          <div className="w-full">
-            <AspectRatio ratio={16 / 9}>
+        <div className="relative w-full border-b border-border overflow-hidden">
+          <AspectRatio ratio={16 / 9}>
+            {event.imageUri ? (
               <Web3Image
                 src={event.imageUri}
-                sizes="(max-width: 768px) 100vw,
-                (max-width: 1200px) 50vw,
-                33vw"
+                sizes="(max-width: 768px) 100vw, 540px"
                 fill
                 alt={tImages("event")}
-                priority
-                className="flex w-full max-sm:rounded-tl rounded-tl max-md:rounded-tr md:rounded-bl self-center object-cover pointer-events-none"
+                className="w-full h-full object-cover"
               />
-            </AspectRatio>
-          </div>
+            ) : (
+              <GenerativeEventPoster
+                seed={eventId || event.title}
+                label={event.title}
+                className="w-full h-full"
+              />
+            )}
+          </AspectRatio>
+          <span className="absolute top-3 left-3 inline-flex items-center gap-1.5 rounded-full border border-border bg-background/90 backdrop-blur-sm px-2.5 py-1 font-mono text-xs text-foreground">
+            <span
+              aria-hidden="true"
+              className="h-1.5 w-1.5 rounded-full bg-[#E8451C]"
+            />
+            {t("pass-label")}
+          </span>
         </div>
-        <div className="flex grow flex-col gap-4 px-4 py-4 max-sm:items-center">
-          <Heading level={2} size="xl" className="text-black">
+
+        <div className="flex flex-col gap-3 px-6 py-5">
+          <Heading level={2} size="xl" className="font-semibold tracking-tight">
             {event.title}
           </Heading>
-          <Text className="text-black font-semibold">
-            {ticketInfo.userEmail}
-          </Text>
-          <div className="flex flex-row gap-2 max-sm:items-center">
-            <div className="flex flex-col max-sm:items-center">
-              <Heading level={3} variant="secondary" suppressHydrationWarning>
-                {formatEventDateInTimeZone(
-                  event.startDate,
-                  timezone,
-                  "PPP",
-                  locale,
-                )}
-              </Heading>
-              <div className="flex flex-row text-sm gap-1">
-                <Text variant="secondary" suppressHydrationWarning>
-                  {formatEventDateInTimeZone(
-                    event.startDate,
-                    timezone,
-                    "p",
-                    locale,
-                  )}
-                </Text>
-                <Text variant="secondary">-</Text>
-                <Text variant="secondary" suppressHydrationWarning>
-                  {formatEventDateInTimeZone(
-                    event.endDate,
-                    timezone,
-                    "PPp O",
-                    locale,
-                  )}
-                </Text>
-              </div>
+          <p className="font-mono text-xs text-muted-foreground">
+            {formatEventDateInTimeZone(
+              event.startDate,
+              timezone,
+              "PPp",
+              locale,
+            )}{" "}
+            · {timezone}
+          </p>
+          {locationSummary && (
+            <div className="flex items-baseline gap-2">
+              <span className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+                {t("venue-label")}
+              </span>
+              <span className="text-sm text-foreground truncate">
+                {locationSummary}
+              </span>
             </div>
-          </div>
-          <Link href={`/event/${eventId}`} className="text-main underline">
-            {t("see-event-details")}
-          </Link>
+          )}
+        </div>
 
-          <div className="flex flex-col grow items-center justify-center">
-            <div className="aspect-video flex flex-col items-center justify-center qrcode">
-              <QRCode
-                text={ticketInfo.ticketSecret}
-                options={{
-                  errorCorrectionLevel: "M",
-                  margin: 2,
-                  scale: 5,
-                  width: 125,
-                  color: {
-                    dark: "#000005",
-                    light: "#ffffff",
-                  },
-                }}
-              />
+        {/* Perforated ticket tear line */}
+        <div className="relative flex items-center px-6">
+          <span
+            aria-hidden="true"
+            className="absolute -left-2.5 h-5 w-5 rounded-full bg-background border border-border"
+          />
+          <div className="w-full border-t border-dashed border-border" />
+          <span
+            aria-hidden="true"
+            className="absolute -right-2.5 h-5 w-5 rounded-full bg-background border border-border"
+          />
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6 px-6 py-6">
+          <div className="flex flex-col gap-3 min-w-0">
+            <div className="flex flex-col gap-0.5">
+              <span className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+                {t("holder-label")}
+              </span>
+              <span className="font-mono text-xs text-foreground break-all">
+                {ticketInfo.userEmail}
+              </span>
             </div>
+            <Link
+              href={`/event/${eventId}`}
+              className="text-sm font-medium text-foreground underline underline-offset-4 hover:text-[var(--vermilion-text)] w-fit"
+            >
+              {t("see-event-details")}
+            </Link>
+            <span className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+              {t("scan-hint")}
+            </span>
+          </div>
+
+          <div className="shrink-0 self-center sm:self-auto rounded-xl border border-border bg-white p-2.5 shadow-sm qrcode">
+            <QRCode
+              text={ticketInfo.ticketSecret}
+              options={{
+                errorCorrectionLevel: "M",
+                margin: 2,
+                scale: 5,
+                width: 124,
+                color: {
+                  dark: "#090A0C",
+                  light: "#FFFFFF",
+                },
+              }}
+            />
           </div>
         </div>
       </motion.div>

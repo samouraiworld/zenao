@@ -112,14 +112,15 @@ async function CommunityPageLayout({ params, children }: PageProps) {
   return (
     <HydrationBoundary state={dehydratedState}>
       <ScreenContainer
-        background={{
-          src:
-            communityData.bannerUri.length > 0
-              ? communityData.bannerUri
-              : "/images/community-image-fallback.png",
-          width: 3840,
-          height: 720,
-        }}
+        background={
+          communityData.bannerUri.length > 0
+            ? {
+                src: communityData.bannerUri,
+                width: 3840,
+                height: 720,
+              }
+            : undefined
+        }
       >
         <CommunityInfoLayout communityId={communityId}>
           {children}

@@ -7589,6 +7589,110 @@ func (*RemoveEventFromCommunityResponse) Descriptor() ([]byte, []int) {
 	return file_zenao_v1_zenao_proto_rawDescGZIP(), []int{135}
 }
 
+type GetPricingPolicyRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetPricingPolicyRequest) Reset() {
+	*x = GetPricingPolicyRequest{}
+	mi := &file_zenao_v1_zenao_proto_msgTypes[136]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetPricingPolicyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetPricingPolicyRequest) ProtoMessage() {}
+
+func (x *GetPricingPolicyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_zenao_v1_zenao_proto_msgTypes[136]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetPricingPolicyRequest.ProtoReflect.Descriptor instead.
+func (*GetPricingPolicyRequest) Descriptor() ([]byte, []int) {
+	return file_zenao_v1_zenao_proto_rawDescGZIP(), []int{136}
+}
+
+type GetPricingPolicyResponse struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	PlatformFeeBps      uint32                 `protobuf:"varint,1,opt,name=platform_fee_bps,json=platformFeeBps,proto3" json:"platform_fee_bps,omitempty"`
+	PaidEventsEnabled   bool                   `protobuf:"varint,2,opt,name=paid_events_enabled,json=paidEventsEnabled,proto3" json:"paid_events_enabled,omitempty"`
+	FreeEventsFeeBps    uint32                 `protobuf:"varint,3,opt,name=free_events_fee_bps,json=freeEventsFeeBps,proto3" json:"free_events_fee_bps,omitempty"`
+	SupportedCurrencies []string               `protobuf:"bytes,4,rep,name=supported_currencies,json=supportedCurrencies,proto3" json:"supported_currencies,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *GetPricingPolicyResponse) Reset() {
+	*x = GetPricingPolicyResponse{}
+	mi := &file_zenao_v1_zenao_proto_msgTypes[137]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetPricingPolicyResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetPricingPolicyResponse) ProtoMessage() {}
+
+func (x *GetPricingPolicyResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_zenao_v1_zenao_proto_msgTypes[137]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetPricingPolicyResponse.ProtoReflect.Descriptor instead.
+func (*GetPricingPolicyResponse) Descriptor() ([]byte, []int) {
+	return file_zenao_v1_zenao_proto_rawDescGZIP(), []int{137}
+}
+
+func (x *GetPricingPolicyResponse) GetPlatformFeeBps() uint32 {
+	if x != nil {
+		return x.PlatformFeeBps
+	}
+	return 0
+}
+
+func (x *GetPricingPolicyResponse) GetPaidEventsEnabled() bool {
+	if x != nil {
+		return x.PaidEventsEnabled
+	}
+	return false
+}
+
+func (x *GetPricingPolicyResponse) GetFreeEventsFeeBps() uint32 {
+	if x != nil {
+		return x.FreeEventsFeeBps
+	}
+	return 0
+}
+
+func (x *GetPricingPolicyResponse) GetSupportedCurrencies() []string {
+	if x != nil {
+		return x.SupportedCurrencies
+	}
+	return nil
+}
+
 var File_zenao_v1_zenao_proto protoreflect.FileDescriptor
 
 const file_zenao_v1_zenao_proto_rawDesc = "" +
@@ -8096,11 +8200,17 @@ const file_zenao_v1_zenao_proto_rawDesc = "" +
 	"\x1fRemoveEventFromCommunityRequest\x12!\n" +
 	"\fcommunity_id\x18\x01 \x01(\tR\vcommunityId\x12\x19\n" +
 	"\bevent_id\x18\x02 \x01(\tR\aeventId\"\"\n" +
-	" RemoveEventFromCommunityResponse*\x87\x01\n" +
+	" RemoveEventFromCommunityResponse\"\x19\n" +
+	"\x17GetPricingPolicyRequest\"\xd6\x01\n" +
+	"\x18GetPricingPolicyResponse\x12(\n" +
+	"\x10platform_fee_bps\x18\x01 \x01(\rR\x0eplatformFeeBps\x12.\n" +
+	"\x13paid_events_enabled\x18\x02 \x01(\bR\x11paidEventsEnabled\x12-\n" +
+	"\x13free_events_fee_bps\x18\x03 \x01(\rR\x10freeEventsFeeBps\x121\n" +
+	"\x14supported_currencies\x18\x04 \x03(\tR\x13supportedCurrencies*\x87\x01\n" +
 	"\x12DiscoverableFilter\x12#\n" +
 	"\x1fDISCOVERABLE_FILTER_UNSPECIFIED\x10\x00\x12$\n" +
 	" DISCOVERABLE_FILTER_DISCOVERABLE\x10\x01\x12&\n" +
-	"\"DISCOVERABLE_FILTER_UNDISCOVERABLE\x10\x022\xd8$\n" +
+	"\"DISCOVERABLE_FILTER_UNDISCOVERABLE\x10\x022\xb3%\n" +
 	"\fZenaoService\x12A\n" +
 	"\bEditUser\x12\x19.zenao.v1.EditUserRequest\x1a\x1a.zenao.v1.EditUserResponse\x12J\n" +
 	"\vGetUserInfo\x12\x1c.zenao.v1.GetUserInfoRequest\x1a\x1d.zenao.v1.GetUserInfoResponse\x12J\n" +
@@ -8162,7 +8272,8 @@ const file_zenao_v1_zenao_proto_rawDesc = "" +
 	"\tReactPost\x12\x1a.zenao.v1.ReactPostRequest\x1a\x1b.zenao.v1.ReactPostResponse\x12>\n" +
 	"\aPinPost\x12\x18.zenao.v1.PinPostRequest\x1a\x19.zenao.v1.PinPostResponse\x12A\n" +
 	"\bEditPost\x12\x19.zenao.v1.EditPostRequest\x1a\x1a.zenao.v1.EditPostResponse\x12;\n" +
-	"\x06Health\x12\x17.zenao.v1.HealthRequest\x1a\x18.zenao.v1.HealthResponseB9Z7github.com/samouraiworld/zenao/backend/zenao/v1;zenaov1b\x06proto3"
+	"\x06Health\x12\x17.zenao.v1.HealthRequest\x1a\x18.zenao.v1.HealthResponse\x12Y\n" +
+	"\x10GetPricingPolicy\x12!.zenao.v1.GetPricingPolicyRequest\x1a\".zenao.v1.GetPricingPolicyResponseB9Z7github.com/samouraiworld/zenao/backend/zenao/v1;zenaov1b\x06proto3"
 
 var (
 	file_zenao_v1_zenao_proto_rawDescOnce sync.Once
@@ -8177,7 +8288,7 @@ func file_zenao_v1_zenao_proto_rawDescGZIP() []byte {
 }
 
 var file_zenao_v1_zenao_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_zenao_v1_zenao_proto_msgTypes = make([]protoimpl.MessageInfo, 136)
+var file_zenao_v1_zenao_proto_msgTypes = make([]protoimpl.MessageInfo, 138)
 var file_zenao_v1_zenao_proto_goTypes = []any{
 	(DiscoverableFilter)(0),                        // 0: zenao.v1.DiscoverableFilter
 	(*HealthRequest)(nil),                          // 1: zenao.v1.HealthRequest
@@ -8316,9 +8427,11 @@ var file_zenao_v1_zenao_proto_goTypes = []any{
 	(*AddEventToCommunityResponse)(nil),            // 134: zenao.v1.AddEventToCommunityResponse
 	(*RemoveEventFromCommunityRequest)(nil),        // 135: zenao.v1.RemoveEventFromCommunityRequest
 	(*RemoveEventFromCommunityResponse)(nil),       // 136: zenao.v1.RemoveEventFromCommunityResponse
-	(v1.PollKind)(0),                               // 137: polls.v1.PollKind
-	(*v1.Poll)(nil),                                // 138: polls.v1.Poll
-	(*v11.PostView)(nil),                           // 139: feeds.v1.PostView
+	(*GetPricingPolicyRequest)(nil),                // 137: zenao.v1.GetPricingPolicyRequest
+	(*GetPricingPolicyResponse)(nil),               // 138: zenao.v1.GetPricingPolicyResponse
+	(v1.PollKind)(0),                               // 139: polls.v1.PollKind
+	(*v1.Poll)(nil),                                // 140: polls.v1.Poll
+	(*v11.PostView)(nil),                           // 141: feeds.v1.PostView
 }
 var file_zenao_v1_zenao_proto_depIdxs = []int32{
 	7,   // 0: zenao.v1.GetUsersProfileResponse.profiles:type_name -> zenao.v1.Profile
@@ -8344,12 +8457,12 @@ var file_zenao_v1_zenao_proto_depIdxs = []int32{
 	49,  // 20: zenao.v1.EventInfo.prices_groups:type_name -> zenao.v1.EventPriceGroup
 	50,  // 21: zenao.v1.EventPriceGroup.prices:type_name -> zenao.v1.EventPrice
 	51,  // 22: zenao.v1.BatchProfileRequest.fields:type_name -> zenao.v1.BatchProfileField
-	137, // 23: zenao.v1.CreatePollRequest.kind:type_name -> polls.v1.PollKind
-	138, // 24: zenao.v1.GetPollResponse.poll:type_name -> polls.v1.Poll
-	139, // 25: zenao.v1.GetPostResponse.post:type_name -> feeds.v1.PostView
+	139, // 23: zenao.v1.CreatePollRequest.kind:type_name -> polls.v1.PollKind
+	140, // 24: zenao.v1.GetPollResponse.poll:type_name -> polls.v1.Poll
+	141, // 25: zenao.v1.GetPostResponse.post:type_name -> feeds.v1.PostView
 	89,  // 26: zenao.v1.GetFeedPostsRequest.org:type_name -> zenao.v1.Entity
-	139, // 27: zenao.v1.GetFeedPostsResponse.posts:type_name -> feeds.v1.PostView
-	139, // 28: zenao.v1.GetChildrenPostsResponse.posts:type_name -> feeds.v1.PostView
+	141, // 27: zenao.v1.GetFeedPostsResponse.posts:type_name -> feeds.v1.PostView
+	141, // 28: zenao.v1.GetChildrenPostsResponse.posts:type_name -> feeds.v1.PostView
 	77,  // 29: zenao.v1.GetEventTicketsResponse.tickets_info:type_name -> zenao.v1.TicketInfo
 	79,  // 30: zenao.v1.GetOrderDetailsResponse.order:type_name -> zenao.v1.OrderSummary
 	80,  // 31: zenao.v1.GetOrderDetailsResponse.tickets:type_name -> zenao.v1.OrderTicketInfo
@@ -8421,63 +8534,65 @@ var file_zenao_v1_zenao_proto_depIdxs = []int32{
 	71,  // 97: zenao.v1.ZenaoService.PinPost:input_type -> zenao.v1.PinPostRequest
 	73,  // 98: zenao.v1.ZenaoService.EditPost:input_type -> zenao.v1.EditPostRequest
 	1,   // 99: zenao.v1.ZenaoService.Health:input_type -> zenao.v1.HealthRequest
-	4,   // 100: zenao.v1.ZenaoService.EditUser:output_type -> zenao.v1.EditUserResponse
-	6,   // 101: zenao.v1.ZenaoService.GetUserInfo:output_type -> zenao.v1.GetUserInfoResponse
-	19,  // 102: zenao.v1.ZenaoService.CreateEvent:output_type -> zenao.v1.CreateEventResponse
-	21,  // 103: zenao.v1.ZenaoService.CancelEvent:output_type -> zenao.v1.CancelEventResponse
-	23,  // 104: zenao.v1.ZenaoService.EditEvent:output_type -> zenao.v1.EditEventResponse
-	25,  // 105: zenao.v1.ZenaoService.GetEventGatekeepers:output_type -> zenao.v1.GetEventGatekeepersResponse
-	27,  // 106: zenao.v1.ZenaoService.ValidatePassword:output_type -> zenao.v1.ValidatePasswordResponse
-	40,  // 107: zenao.v1.ZenaoService.BroadcastEvent:output_type -> zenao.v1.BroadcastEventResponse
-	33,  // 108: zenao.v1.ZenaoService.Participate:output_type -> zenao.v1.ParticipateResponse
-	36,  // 109: zenao.v1.ZenaoService.StartTicketPayment:output_type -> zenao.v1.StartTicketPaymentResponse
-	38,  // 110: zenao.v1.ZenaoService.ConfirmTicketPayment:output_type -> zenao.v1.ConfirmTicketPaymentResponse
-	30,  // 111: zenao.v1.ZenaoService.CancelParticipation:output_type -> zenao.v1.CancelParticipationResponse
-	76,  // 112: zenao.v1.ZenaoService.GetEventTickets:output_type -> zenao.v1.GetEventTicketsResponse
-	84,  // 113: zenao.v1.ZenaoService.GetUserOrders:output_type -> zenao.v1.GetUserOrdersResponse
-	82,  // 114: zenao.v1.ZenaoService.GetOrderDetails:output_type -> zenao.v1.GetOrderDetailsResponse
-	86,  // 115: zenao.v1.ZenaoService.Checkin:output_type -> zenao.v1.CheckinResponse
-	88,  // 116: zenao.v1.ZenaoService.ExportParticipants:output_type -> zenao.v1.ExportParticipantsResponse
-	32,  // 117: zenao.v1.ZenaoService.RemoveParticipant:output_type -> zenao.v1.RemoveParticipantResponse
-	106, // 118: zenao.v1.ZenaoService.CreateCommunity:output_type -> zenao.v1.CreateCommunityResponse
-	108, // 119: zenao.v1.ZenaoService.EditCommunity:output_type -> zenao.v1.EditCommunityResponse
-	110, // 120: zenao.v1.ZenaoService.StartCommunityStripeOnboarding:output_type -> zenao.v1.StartCommunityStripeOnboardingResponse
-	112, // 121: zenao.v1.ZenaoService.GetCommunityPayoutStatus:output_type -> zenao.v1.GetCommunityPayoutStatusResponse
-	126, // 122: zenao.v1.ZenaoService.GetCommunityAdministrators:output_type -> zenao.v1.GetCommunityAdministratorsResponse
-	128, // 123: zenao.v1.ZenaoService.JoinCommunity:output_type -> zenao.v1.JoinCommunityResponse
-	130, // 124: zenao.v1.ZenaoService.LeaveCommunity:output_type -> zenao.v1.LeaveCommunityResponse
-	132, // 125: zenao.v1.ZenaoService.RemoveCommunityMember:output_type -> zenao.v1.RemoveCommunityMemberResponse
-	134, // 126: zenao.v1.ZenaoService.AddEventToCommunity:output_type -> zenao.v1.AddEventToCommunityResponse
-	136, // 127: zenao.v1.ZenaoService.RemoveEventFromCommunity:output_type -> zenao.v1.RemoveEventFromCommunityResponse
-	114, // 128: zenao.v1.ZenaoService.CreateTeam:output_type -> zenao.v1.CreateTeamResponse
-	116, // 129: zenao.v1.ZenaoService.EditTeam:output_type -> zenao.v1.EditTeamResponse
-	118, // 130: zenao.v1.ZenaoService.DeleteTeam:output_type -> zenao.v1.DeleteTeamResponse
-	120, // 131: zenao.v1.ZenaoService.GetUserTeams:output_type -> zenao.v1.GetUserTeamsResponse
-	123, // 132: zenao.v1.ZenaoService.GetTeamMembers:output_type -> zenao.v1.GetTeamMembersResponse
-	91,  // 133: zenao.v1.ZenaoService.EntityRoles:output_type -> zenao.v1.EntityRolesResponse
-	94,  // 134: zenao.v1.ZenaoService.EntitiesWithRoles:output_type -> zenao.v1.EntitiesWithRolesResponse
-	96,  // 135: zenao.v1.ZenaoService.GetCommunity:output_type -> zenao.v1.GetCommunityResponse
-	99,  // 136: zenao.v1.ZenaoService.ListCommunities:output_type -> zenao.v1.ListCommunitiesResponse
-	101, // 137: zenao.v1.ZenaoService.ListCommunitiesByEvent:output_type -> zenao.v1.ListCommunitiesByEventResponse
-	104, // 138: zenao.v1.ZenaoService.ListCommunitiesByUserRoles:output_type -> zenao.v1.ListCommunitiesByUserRolesResponse
-	11,  // 139: zenao.v1.ZenaoService.GetEvent:output_type -> zenao.v1.GetEventResponse
-	14,  // 140: zenao.v1.ZenaoService.ListEvents:output_type -> zenao.v1.ListEventsResponse
-	17,  // 141: zenao.v1.ZenaoService.ListEventsByUserRoles:output_type -> zenao.v1.ListEventsByUserRolesResponse
-	62,  // 142: zenao.v1.ZenaoService.GetPost:output_type -> zenao.v1.GetPostResponse
-	64,  // 143: zenao.v1.ZenaoService.GetFeedPosts:output_type -> zenao.v1.GetFeedPostsResponse
-	66,  // 144: zenao.v1.ZenaoService.GetChildrenPosts:output_type -> zenao.v1.GetChildrenPostsResponse
-	56,  // 145: zenao.v1.ZenaoService.GetPoll:output_type -> zenao.v1.GetPollResponse
-	9,   // 146: zenao.v1.ZenaoService.GetUsersProfile:output_type -> zenao.v1.GetUsersProfileResponse
-	54,  // 147: zenao.v1.ZenaoService.CreatePoll:output_type -> zenao.v1.CreatePollResponse
-	58,  // 148: zenao.v1.ZenaoService.VotePoll:output_type -> zenao.v1.VotePollResponse
-	60,  // 149: zenao.v1.ZenaoService.CreatePost:output_type -> zenao.v1.CreatePostResponse
-	68,  // 150: zenao.v1.ZenaoService.DeletePost:output_type -> zenao.v1.DeletePostResponse
-	70,  // 151: zenao.v1.ZenaoService.ReactPost:output_type -> zenao.v1.ReactPostResponse
-	72,  // 152: zenao.v1.ZenaoService.PinPost:output_type -> zenao.v1.PinPostResponse
-	74,  // 153: zenao.v1.ZenaoService.EditPost:output_type -> zenao.v1.EditPostResponse
-	2,   // 154: zenao.v1.ZenaoService.Health:output_type -> zenao.v1.HealthResponse
-	100, // [100:155] is the sub-list for method output_type
-	45,  // [45:100] is the sub-list for method input_type
+	137, // 100: zenao.v1.ZenaoService.GetPricingPolicy:input_type -> zenao.v1.GetPricingPolicyRequest
+	4,   // 101: zenao.v1.ZenaoService.EditUser:output_type -> zenao.v1.EditUserResponse
+	6,   // 102: zenao.v1.ZenaoService.GetUserInfo:output_type -> zenao.v1.GetUserInfoResponse
+	19,  // 103: zenao.v1.ZenaoService.CreateEvent:output_type -> zenao.v1.CreateEventResponse
+	21,  // 104: zenao.v1.ZenaoService.CancelEvent:output_type -> zenao.v1.CancelEventResponse
+	23,  // 105: zenao.v1.ZenaoService.EditEvent:output_type -> zenao.v1.EditEventResponse
+	25,  // 106: zenao.v1.ZenaoService.GetEventGatekeepers:output_type -> zenao.v1.GetEventGatekeepersResponse
+	27,  // 107: zenao.v1.ZenaoService.ValidatePassword:output_type -> zenao.v1.ValidatePasswordResponse
+	40,  // 108: zenao.v1.ZenaoService.BroadcastEvent:output_type -> zenao.v1.BroadcastEventResponse
+	33,  // 109: zenao.v1.ZenaoService.Participate:output_type -> zenao.v1.ParticipateResponse
+	36,  // 110: zenao.v1.ZenaoService.StartTicketPayment:output_type -> zenao.v1.StartTicketPaymentResponse
+	38,  // 111: zenao.v1.ZenaoService.ConfirmTicketPayment:output_type -> zenao.v1.ConfirmTicketPaymentResponse
+	30,  // 112: zenao.v1.ZenaoService.CancelParticipation:output_type -> zenao.v1.CancelParticipationResponse
+	76,  // 113: zenao.v1.ZenaoService.GetEventTickets:output_type -> zenao.v1.GetEventTicketsResponse
+	84,  // 114: zenao.v1.ZenaoService.GetUserOrders:output_type -> zenao.v1.GetUserOrdersResponse
+	82,  // 115: zenao.v1.ZenaoService.GetOrderDetails:output_type -> zenao.v1.GetOrderDetailsResponse
+	86,  // 116: zenao.v1.ZenaoService.Checkin:output_type -> zenao.v1.CheckinResponse
+	88,  // 117: zenao.v1.ZenaoService.ExportParticipants:output_type -> zenao.v1.ExportParticipantsResponse
+	32,  // 118: zenao.v1.ZenaoService.RemoveParticipant:output_type -> zenao.v1.RemoveParticipantResponse
+	106, // 119: zenao.v1.ZenaoService.CreateCommunity:output_type -> zenao.v1.CreateCommunityResponse
+	108, // 120: zenao.v1.ZenaoService.EditCommunity:output_type -> zenao.v1.EditCommunityResponse
+	110, // 121: zenao.v1.ZenaoService.StartCommunityStripeOnboarding:output_type -> zenao.v1.StartCommunityStripeOnboardingResponse
+	112, // 122: zenao.v1.ZenaoService.GetCommunityPayoutStatus:output_type -> zenao.v1.GetCommunityPayoutStatusResponse
+	126, // 123: zenao.v1.ZenaoService.GetCommunityAdministrators:output_type -> zenao.v1.GetCommunityAdministratorsResponse
+	128, // 124: zenao.v1.ZenaoService.JoinCommunity:output_type -> zenao.v1.JoinCommunityResponse
+	130, // 125: zenao.v1.ZenaoService.LeaveCommunity:output_type -> zenao.v1.LeaveCommunityResponse
+	132, // 126: zenao.v1.ZenaoService.RemoveCommunityMember:output_type -> zenao.v1.RemoveCommunityMemberResponse
+	134, // 127: zenao.v1.ZenaoService.AddEventToCommunity:output_type -> zenao.v1.AddEventToCommunityResponse
+	136, // 128: zenao.v1.ZenaoService.RemoveEventFromCommunity:output_type -> zenao.v1.RemoveEventFromCommunityResponse
+	114, // 129: zenao.v1.ZenaoService.CreateTeam:output_type -> zenao.v1.CreateTeamResponse
+	116, // 130: zenao.v1.ZenaoService.EditTeam:output_type -> zenao.v1.EditTeamResponse
+	118, // 131: zenao.v1.ZenaoService.DeleteTeam:output_type -> zenao.v1.DeleteTeamResponse
+	120, // 132: zenao.v1.ZenaoService.GetUserTeams:output_type -> zenao.v1.GetUserTeamsResponse
+	123, // 133: zenao.v1.ZenaoService.GetTeamMembers:output_type -> zenao.v1.GetTeamMembersResponse
+	91,  // 134: zenao.v1.ZenaoService.EntityRoles:output_type -> zenao.v1.EntityRolesResponse
+	94,  // 135: zenao.v1.ZenaoService.EntitiesWithRoles:output_type -> zenao.v1.EntitiesWithRolesResponse
+	96,  // 136: zenao.v1.ZenaoService.GetCommunity:output_type -> zenao.v1.GetCommunityResponse
+	99,  // 137: zenao.v1.ZenaoService.ListCommunities:output_type -> zenao.v1.ListCommunitiesResponse
+	101, // 138: zenao.v1.ZenaoService.ListCommunitiesByEvent:output_type -> zenao.v1.ListCommunitiesByEventResponse
+	104, // 139: zenao.v1.ZenaoService.ListCommunitiesByUserRoles:output_type -> zenao.v1.ListCommunitiesByUserRolesResponse
+	11,  // 140: zenao.v1.ZenaoService.GetEvent:output_type -> zenao.v1.GetEventResponse
+	14,  // 141: zenao.v1.ZenaoService.ListEvents:output_type -> zenao.v1.ListEventsResponse
+	17,  // 142: zenao.v1.ZenaoService.ListEventsByUserRoles:output_type -> zenao.v1.ListEventsByUserRolesResponse
+	62,  // 143: zenao.v1.ZenaoService.GetPost:output_type -> zenao.v1.GetPostResponse
+	64,  // 144: zenao.v1.ZenaoService.GetFeedPosts:output_type -> zenao.v1.GetFeedPostsResponse
+	66,  // 145: zenao.v1.ZenaoService.GetChildrenPosts:output_type -> zenao.v1.GetChildrenPostsResponse
+	56,  // 146: zenao.v1.ZenaoService.GetPoll:output_type -> zenao.v1.GetPollResponse
+	9,   // 147: zenao.v1.ZenaoService.GetUsersProfile:output_type -> zenao.v1.GetUsersProfileResponse
+	54,  // 148: zenao.v1.ZenaoService.CreatePoll:output_type -> zenao.v1.CreatePollResponse
+	58,  // 149: zenao.v1.ZenaoService.VotePoll:output_type -> zenao.v1.VotePollResponse
+	60,  // 150: zenao.v1.ZenaoService.CreatePost:output_type -> zenao.v1.CreatePostResponse
+	68,  // 151: zenao.v1.ZenaoService.DeletePost:output_type -> zenao.v1.DeletePostResponse
+	70,  // 152: zenao.v1.ZenaoService.ReactPost:output_type -> zenao.v1.ReactPostResponse
+	72,  // 153: zenao.v1.ZenaoService.PinPost:output_type -> zenao.v1.PinPostResponse
+	74,  // 154: zenao.v1.ZenaoService.EditPost:output_type -> zenao.v1.EditPostResponse
+	2,   // 155: zenao.v1.ZenaoService.Health:output_type -> zenao.v1.HealthResponse
+	138, // 156: zenao.v1.ZenaoService.GetPricingPolicy:output_type -> zenao.v1.GetPricingPolicyResponse
+	101, // [101:157] is the sub-list for method output_type
+	45,  // [45:101] is the sub-list for method input_type
 	45,  // [45:45] is the sub-list for extension type_name
 	45,  // [45:45] is the sub-list for extension extendee
 	0,   // [0:45] is the sub-list for field type_name
@@ -8506,7 +8621,7 @@ func file_zenao_v1_zenao_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_zenao_v1_zenao_proto_rawDesc), len(file_zenao_v1_zenao_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   136,
+			NumMessages:   138,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
