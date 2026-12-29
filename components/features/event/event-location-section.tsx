@@ -3,15 +3,7 @@ import { ExternalLink, MapPin } from "lucide-react";
 import Heading from "../../widgets/texts/heading";
 import { EventFormSchemaType } from "@/types/schemas";
 import { Skeleton } from "@/components/shadcn/skeleton";
-
-function isSafeHttpUrl(raw: string): boolean {
-  try {
-    const parsed = new URL(raw);
-    return parsed.protocol === "https:" || parsed.protocol === "http:";
-  } catch {
-    return false;
-  }
-}
+import { isSafeHttpUrl } from "@/lib/uris";
 
 export function EventLocationSection({
   location,

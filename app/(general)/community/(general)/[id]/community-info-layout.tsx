@@ -13,7 +13,7 @@ import { CommunityLeaveButton } from "@/components/community/community-leave-but
 import { CommunityJoinButton } from "@/components/community/community-join-button";
 import { CommunityEditAdminButton } from "@/components/community/community-edit-button";
 import { serializeJsonLd } from "@/lib/json-ld";
-import { web2URL } from "@/lib/uris";
+import { isSafeHttpUrl, web2URL } from "@/lib/uris";
 import { deserializeWithFrontMatter } from "@/lib/serialization";
 import { communityDetailsSchema } from "@/types/schemas";
 import { MarkdownPreview } from "@/components/widgets/markdown-preview";
@@ -42,6 +42,10 @@ function CommunityInfoLayout({
       },
       contentFieldName: "description",
     });
+
+  const safeSocialLinks = socialMediaLinks.filter((link) =>
+    isSafeHttpUrl(link.url),
+  );
 
   const jsonLd: WithContext<Organization> = {
     "@context": "https://schema.org",
@@ -116,14 +120,14 @@ function CommunityInfoLayout({
 
         <MarkdownPreview markdownString={description} />
 
-        {socialMediaLinks.length > 0 && (
+        {safeSocialLinks.length > 0 && (
           <div className="flex flex-col gap-3">
             <Heading level={2} size="lg" className="flex items-center gap-2">
               <Link2 size={18} className="text-primary" />
               Links
             </Heading>
             <ul className="flex flex-wrap gap-2">
-              {socialMediaLinks.map((link) => (
+              {safeSocialLinks.map((link) => (
                 <li key={link.url}>
                   <Link
                     href={link.url}

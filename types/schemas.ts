@@ -6,6 +6,7 @@ import {
 } from "react-hook-form";
 import { z } from "zod";
 import { eventGetUserRolesSchema } from "@/lib/queries/event-users";
+import { isSafeHttpUrl } from "@/lib/uris";
 
 interface GenericFormFieldProps<T extends FieldValues, TCondition> {
   control: Control<T>;
@@ -123,7 +124,12 @@ export const eventFormSchema = z.object({
 export type EventFormSchemaType = z.infer<typeof eventFormSchema>;
 
 export const socialLinkSchema = z.object({
-  url: z.string().url().max(400),
+  url: z
+    .string()
+    .trim()
+    .url()
+    .max(400)
+    .refine(isSafeHttpUrl, "URL must use http or https"),
 });
 
 export type socialLinkSchemaType = z.infer<typeof socialLinkSchema>;

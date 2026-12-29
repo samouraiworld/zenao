@@ -22,6 +22,7 @@ import RoleBasedViewMode from "@/components/widgets/permissions/view-mode";
 import { useLayoutTimezone } from "@/hooks/use-layout-timezone";
 import { resolveEventTimezone } from "@/lib/event-location";
 import { formatEventDateInTimeZone } from "@/lib/event-time";
+import { isSafeHttpUrl } from "@/lib/uris";
 
 interface DashboardEventHeaderProps {
   location: EventFormSchemaType["location"];
@@ -144,15 +145,24 @@ export default function DashboardEventHeader({
               fallback={
                 <div className="flex flex-row gap-2 items-center">
                   {location.kind === "virtual" ? (
-                    <Link href={location.location} target="_blank">
-                      <Text className="hover:underline hover:underline-offset-1">
-                        {location.location}
-                      </Text>
-                    </Link>
+                    isSafeHttpUrl(location.location) ? (
+                      <Link
+                        href={location.location}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <Text className="hover:underline hover:underline-offset-1">
+                          {location.location}
+                        </Text>
+                      </Link>
+                    ) : (
+                      <Text>{location.location}</Text>
+                    )
                   ) : location.kind === "geo" ? (
                     <Link
                       href={`https://www.openstreetmap.org/?mlat=${location.lat}&mlon=${location.lng}#map=17/${location.lat}/${location.lng}`}
                       target="_blank"
+                      rel="noopener noreferrer"
                     >
                       <div className="flex flex-row gap-1 group items-center">
                         <Text className="group-hover:underline">

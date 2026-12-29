@@ -1,0 +1,196 @@
+import assert from "node:assert/strict";
+import { z } from "zod";
+import {
+  deserializeWithFrontMatter,
+  serializeWithFrontMatter,
+} from "./serialization";
+import { isSafeHttpUrl } from "./uris";
+
+const testProfileSchema = z.object({
+  bio: z.string().default(""),
+  shortBio: z.string().default(""),
+  location: z.string().default(""),
+  skills: z.array(z.object({ name: z.string() })).default([]),
+  socialMediaLinks: z
+    .array(
+      z.object({
+        url: z
+          .string()
+          .trim()
+          .url()
+          .refine(isSafeHttpUrl, "URL must use http or https"),
+      }),
+    )
+    .default([]),
+});
+
+// 1. Round-trip valid JSON frontmatter (exact wire format)
+const serialized = serializeWithFrontMatter("Hello **Zenao**!", {
+  shortBio: "Builder",
+  location: "Paris",
+  skills: [{ name: "Go" }, { name: "TypeScript" }],
+  socialMediaLinks: [{ url: "https://zenao.io" }],
+});
+assert.ok(serialized.startsWith("---\n{\n"));
+assert.ok(serialized.includes("\n---\nHello **Zenao**!"));
+
+const parsed = deserializeWithFrontMatter({
+  serialized,
+  schema: testProfileSchema,
+  contentFieldName: "bio",
+});
+assert.deepEqual(parsed, {
+  bio: "Hello **Zenao**!",
+  shortBio: "Builder",
+  location: "Paris",
+  skills: [{ name: "Go" }, { name: "TypeScript" }],
+  socialMediaLinks: [{ url: "https://zenao.io" }],
+});
+
+// 2. CRLF wire format compatibility
+const crlfSerialized =
+  '---\r\n{"shortBio": "CRLF", "location": "Tokyo"}\r\n---\r\nLine 1\r\nLine 2';
+const crlfParsed = deserializeWithFrontMatter({
+  serialized: crlfSerialized,
+  schema: testProfileSchema,
+  contentFieldName: "bio",
+});
+assert.equal(crlfParsed.shortBio, "CRLF");
+assert.equal(crlfParsed.location, "Tokyo");
+assert.equal(crlfParsed.bio, "Line 1\r\nLine 2");
+
+// 3. Plain text without frontmatter falls back cleanly
+const plainText = "Just a regular user bio\nwith multiple lines.";
+const plainParsed = deserializeWithFrontMatter({
+  serialized: plainText,
+  schema: testProfileSchema,
+  contentFieldName: "bio",
+});
+assert.equal(plainParsed.bio, plainText);
+assert.equal(plainParsed.shortBio, "");
+assert.deepEqual(plainParsed.skills, []);
+
+// 4. Legacy safe flat YAML fallback (no eval)
+const legacyYaml = [
+  "---",
+  'shortBio: "Legacy builder"',
+  "location: Lyon",
+  "skills:",
+  "  - name: Rust",
+  "  - name: Go",
+  "socialMediaLinks:",
+  "  - url: https://samourai.world",
+  "---",
+  "Legacy markdown bio",
+].join("\n");
+const legacyParsed = deserializeWithFrontMatter({
+  serialized: legacyYaml,
+  schema: testProfileSchema,
+  contentFieldName: "bio",
+});
+assert.deepEqual(legacyParsed, {
+  bio: "Legacy markdown bio",
+  shortBio: "Legacy builder",
+  location: "Lyon",
+  skills: [{ name: "Rust" }, { name: "Go" }],
+  socialMediaLinks: [{ url: "https://samourai.world" }],
+});
+
+// 5. Malformed frontmatter falls back safely to plain { [contentFieldName]: serialized }
+const malformedJsonAndYaml = "---\n{invalid json: [[[\n---\nbody";
+const malformedParsed = deserializeWithFrontMatter({
+  serialized: malformedJsonAndYaml,
+  schema: testProfileSchema,
+  contentFieldName: "bio",
+});
+assert.equal(malformedParsed.bio, malformedJsonAndYaml);
+assert.equal(malformedParsed.shortBio, "");
+
+// Unclosed frontmatter falls back to plain content
+const unclosed = '---\n{"shortBio": "unclosed"}\nstill going';
+const unclosedParsed = deserializeWithFrontMatter({
+  serialized: unclosed,
+  schema: testProfileSchema,
+  contentFieldName: "bio",
+});
+assert.equal(unclosedParsed.bio, unclosed);
+assert.equal(unclosedParsed.shortBio, "");
+
+// Non-object JSON frontmatter falls back to plain content
+const arrayFrontMatter = "---\n[1, 2, 3]\n---\nbody";
+const arrayParsed = deserializeWithFrontMatter({
+  serialized: arrayFrontMatter,
+  schema: testProfileSchema,
+  contentFieldName: "bio",
+});
+assert.equal(arrayParsed.bio, arrayFrontMatter);
+
+// 6. Adversarial gray-matter RCE payloads (---js / ---javascript / !!js/function)
+// MUST NEVER execute and must fall back safely.
+const sentinelKey = "__zenao_rce_test_executed__";
+const g = globalThis as Record<string, unknown>;
+delete g[sentinelKey];
+
+const rcePayloads = [
+  `---js\n(function(){ globalThis["${sentinelKey}"] = true; return { shortBio: "pwned" }; })()\n---\nhello`,
+  `---javascript\nglobalThis["${sentinelKey}"] = true;\n---\nhello`,
+  `---js\r\nglobalThis["${sentinelKey}"] = true;\r\n---\r\nhello`,
+  `---\nshortBio: !!js/function >\n  function() { globalThis["${sentinelKey}"] = true; }\n---\nhello`,
+];
+
+for (const payload of rcePayloads) {
+  const res = deserializeWithFrontMatter({
+    serialized: payload,
+    schema: testProfileSchema,
+    contentFieldName: "bio",
+  });
+  assert.equal(
+    g[sentinelKey],
+    undefined,
+    `RCE executed for payload: ${payload}`,
+  );
+  assert.equal(res.bio, payload);
+  assert.equal(res.shortBio, "");
+}
+
+// 7. Prototype pollution payload is stripped
+const protoPayload =
+  '---\n{"__proto__": {"polluted": true}, "shortBio": "safe"}\n---\nBody';
+const protoParsed = deserializeWithFrontMatter({
+  serialized: protoPayload,
+  schema: testProfileSchema,
+  contentFieldName: "bio",
+});
+assert.equal(protoParsed.shortBio, "safe");
+assert.equal(({} as Record<string, unknown>).polluted, undefined);
+
+// 8. Stored XSS URL protocols are rejected by isSafeHttpUrl and schema validation
+assert.equal(isSafeHttpUrl("https://zenao.io/path?a=1"), true);
+assert.equal(isSafeHttpUrl("http://localhost:3000"), true);
+assert.equal(isSafeHttpUrl("javascript:alert(1)"), false);
+assert.equal(isSafeHttpUrl("JAVASCRIPT:alert(1)"), false);
+assert.equal(isSafeHttpUrl("  javascript:alert(1) "), false);
+assert.equal(isSafeHttpUrl("data:text/html,<script>alert(1)</script>"), false);
+assert.equal(isSafeHttpUrl("vbscript:msgbox(1)"), false);
+assert.equal(isSafeHttpUrl("ftp://example.com"), false);
+assert.equal(isSafeHttpUrl("not a url"), false);
+
+const xssFrontMatter = serializeWithFrontMatter("Bio", {
+  socialMediaLinks: [{ url: "javascript:alert(1)" }],
+});
+const xssDefault = {
+  bio: "",
+  shortBio: "",
+  location: "",
+  skills: [],
+  socialMediaLinks: [],
+};
+const xssParsed = deserializeWithFrontMatter({
+  serialized: xssFrontMatter,
+  schema: testProfileSchema,
+  defaultValue: xssDefault,
+  contentFieldName: "bio",
+});
+assert.deepEqual(xssParsed, xssDefault);
+
+console.log("serialization-spec: all assertions passed");

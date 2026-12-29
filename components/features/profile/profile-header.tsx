@@ -14,6 +14,7 @@ import Heading from "@/components/widgets/texts/heading";
 import Text from "@/components/widgets/texts/text";
 import { userInfoOptions } from "@/lib/queries/user";
 import { deserializeWithFrontMatter } from "@/lib/serialization";
+import { isSafeHttpUrl } from "@/lib/uris";
 import { MarkdownPreview } from "@/components/widgets/markdown-preview";
 import { profileDetailsSchema } from "@/types/schemas";
 import ProfileExperience from "@/components/features/user/profile-experience";
@@ -50,6 +51,10 @@ export default function ProfileHeader({
     },
     contentFieldName: "bio",
   });
+
+  const safeSocialLinks = (profileDetails.socialMediaLinks ?? []).filter(
+    (link) => isSafeHttpUrl(link.url),
+  );
 
   return (
     <div className="flex flex-col w-full">
@@ -156,14 +161,14 @@ export default function ProfileHeader({
           </div>
         )}
 
-        {profileDetails.socialMediaLinks?.length > 0 && (
+        {safeSocialLinks.length > 0 && (
           <div className="flex flex-col gap-3">
             <Heading level={2} size="lg" className="flex items-center gap-2">
               <Link2 size={18} className="text-primary" />
               Links
             </Heading>
             <ul className="flex flex-wrap gap-2">
-              {profileDetails.socialMediaLinks.map((link) => (
+              {safeSocialLinks.map((link) => (
                 <li key={link.url}>
                   <Link
                     href={link.url}
@@ -248,7 +253,12 @@ const DashboardButton = ({ userId }: { userId: string }) => {
   const loggedInUserId = info?.userId;
   return (
     loggedInUserId === userId && (
-      <Link href="/dashboard" target="_blank" className="w-full sm:w-auto">
+      <Link
+        href="/dashboard"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="w-full sm:w-auto"
+      >
         <Button variant="outline" className="w-full sm:w-auto">
           {t("dashboard-access")}
         </Button>
