@@ -129,7 +129,7 @@ func TestGuardedEventPrivacyRedactionAndUnlock(t *testing.T) {
 		}
 	}
 
-	// 7. ListEventsByUserRoles redacts guarded events for third-party viewers and keeps them intact for self.
+	// 7. ListEventsByUserRoles omits guarded events for third-party viewers and keeps them intact for self.
 	otherProfileResp, err := outsiderServer.ListEventsByUserRoles(context.Background(), connect.NewRequest(&zenaov1.ListEventsByUserRolesRequest{
 		UserId:             orgUser.ID,
 		Roles:              []string{zeni.RoleOrganizer},
@@ -138,10 +138,7 @@ func TestGuardedEventPrivacyRedactionAndUnlock(t *testing.T) {
 	}))
 	require.NoError(t, err)
 	for _, eu := range otherProfileResp.Msg.Events {
-		if eu.Event.Id == guardedEvt.ID {
-			require.Empty(t, eu.Event.Description)
-			require.Nil(t, eu.Event.Location)
-		}
+		require.NotEqual(t, guardedEvt.ID, eu.Event.Id, "guarded event must be omitted for third-party viewers")
 	}
 
 	selfProfileResp, err := orgServer.ListEventsByUserRoles(context.Background(), connect.NewRequest(&zenaov1.ListEventsByUserRolesRequest{

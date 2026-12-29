@@ -57,7 +57,7 @@ func TestKuboFileStoreAdd(t *testing.T) {
 			name, data := readMultipartFile(t, r)
 			assert.Equal(t, "file", name, "user file names never reach kubo")
 			assert.Equal(t, []byte("image bytes"), data)
-			_, _ = w.Write([]byte(`{"Name":"file","Hash":"bafkreitest","Size":"11"}`))
+			_, _ = w.Write([]byte(`{"Name":"file","Hash":"` + testCIDA + `","Size":"11"}`))
 		default:
 			t.Errorf("unexpected path %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -70,7 +70,7 @@ func TestKuboFileStoreAdd(t *testing.T) {
 
 	cid, err := store.Add(context.Background(), "cat.png", []byte("image bytes"))
 	require.NoError(t, err)
-	require.Equal(t, "bafkreitest", cid)
+	require.Equal(t, testCIDA, cid)
 }
 
 func TestKuboFileStoreAddErrors(t *testing.T) {
@@ -140,6 +140,17 @@ func TestKuboFileStoreAddErrors(t *testing.T) {
 			},
 			isFull:        true,
 			nothingStored: true,
+		},
+		{
+			name: "invalid CID in kubo response",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v0/repo/stat" {
+					writeRepoStat(w, 0, 1<<30)
+					return
+				}
+				_, _ = w.Write([]byte(`{"Name":"file","Hash":"../../evil?x=1","Size":"11"}`))
+			},
+			wantErr: "invalid CID",
 		},
 	}
 
@@ -235,14 +246,25 @@ func TestPinataFileStoreAdd(t *testing.T) {
 		assert.NoError(t, json.Unmarshal([]byte(r.FormValue("pinataOptions")), &options))
 		assert.Equal(t, map[string]any{"cidVersion": float64(1), "groupId": "group-id"}, options)
 
-		_, _ = w.Write([]byte(`{"IpfsHash":"bafkreitest","PinSize":11}`))
+		_, _ = w.Write([]byte(`{"IpfsHash":"` + testCIDA + `","PinSize":11}`))
 	}))
 	defer srv.Close()
 
 	store := &pinataFileStore{apiURL: srv.URL, jwt: "jwt-token", group: "group-id", client: srv.Client()}
 	cid, err := store.Add(context.Background(), "a/b.png", []byte("image bytes"))
 	require.NoError(t, err)
-	require.Equal(t, "bafkreitest", cid)
+	require.Equal(t, testCIDA, cid)
+}
+
+func TestPinataFileStoreRejectsInvalidCID(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"IpfsHash":"not-a-valid-cid/../../evil","PinSize":11}`))
+	}))
+	defer srv.Close()
+
+	store := &pinataFileStore{apiURL: srv.URL, jwt: "jwt-token", client: srv.Client()}
+	_, err := store.Add(context.Background(), "a.png", []byte("image bytes"))
+	require.ErrorContains(t, err, "invalid CID")
 }
 
 func TestNewFileStoreErrors(t *testing.T) {

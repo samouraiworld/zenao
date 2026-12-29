@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 
 	"connectrpc.com/connect"
@@ -58,6 +59,21 @@ func (s *ZenaoServer) ListEventsByUserRoles(ctx context.Context, req *connect.Re
 
 		// XXX: optimize with a single query to get all organizers/gatekeepers/participants counts for all events ?
 		for _, ewr := range eventsWithRoles {
+			unlocked := isSelf
+			if ewr.Event.PasswordHash != "" && !isSelf {
+				if actor == nil {
+					continue
+				}
+				callerRoles, err := tx.EntityRoles(zeni.EntityTypeUser, actor.ID(), zeni.EntityTypeEvent, ewr.Event.ID)
+				if err != nil {
+					return err
+				}
+				if !slices.Contains(callerRoles, zeni.RoleOrganizer) && !slices.Contains(callerRoles, zeni.RoleGatekeeper) {
+					continue
+				}
+				unlocked = true
+			}
+
 			organizers, err := tx.GetOrgUsersWithRoles(zeni.EntityTypeEvent, ewr.Event.ID, []string{zeni.RoleOrganizer})
 			if err != nil {
 				return err
@@ -99,7 +115,7 @@ func (s *ZenaoServer) ListEventsByUserRoles(ctx context.Context, req *connect.Re
 				CheckedIn:    checkedIn,
 				Discoverable: ewr.Event.Discoverable,
 			}
-			if err := applyEventPrivacy(eventInfo, ewr.Event.PasswordHash, isSelf); err != nil {
+			if err := applyEventPrivacy(eventInfo, ewr.Event.PasswordHash, unlocked); err != nil {
 				return err
 			}
 			eventUsers = append(eventUsers, &zenaov1.EventUser{

@@ -26,6 +26,9 @@ func (s *ZenaoServer) CreateCommunity(
 	if err := validateCommunity(req.Msg.DisplayName, req.Msg.Description, req.Msg.AvatarUri, req.Msg.BannerUri); err != nil {
 		return nil, fmt.Errorf("invalid input: %w", err)
 	}
+	if err := validateEmailSlice(req.Msg.Administrators, "administrators", 20); err != nil {
+		return nil, fmt.Errorf("invalid input: %w", err)
+	}
 
 	authAdmins, err := s.Auth.EnsureUsersExists(ctx, req.Msg.Administrators)
 	if err != nil {

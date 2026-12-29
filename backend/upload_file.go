@@ -1,9 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"net/http"
 	"strings"
@@ -188,25 +193,165 @@ func writeUploadJSON(w http.ResponseWriter, status int, body any) {
 	_ = json.NewEncoder(w).Encode(body)
 }
 
+const polyglotSniffLimit = 4096
+
+var markupPolyglotMarkers = [][]byte{
+	[]byte("<script"),
+	[]byte("<!doctype"),
+	[]byte("<html"),
+	[]byte("<head"),
+	[]byte("<body"),
+	[]byte("<svg"),
+	[]byte("<iframe"),
+	[]byte("<object"),
+	[]byte("<embed"),
+	[]byte("<math"),
+	[]byte("<?xml"),
+	[]byte("<meta"),
+	[]byte("<style"),
+	[]byte("<form"),
+	[]byte("javascript:"),
+}
+
+// containsMarkupPolyglot inspects leading bytes (stripping NUL bytes so UTF-16
+// or NUL-padded HTML/SVG/script polyglots cannot evade sniffing).
+func containsMarkupPolyglot(data []byte) bool {
+	window := data
+	if len(window) > polyglotSniffLimit {
+		window = window[:polyglotSniffLimit]
+	}
+	cleaned := make([]byte, 0, len(window))
+	for _, b := range window {
+		if b == 0 {
+			continue
+		}
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		cleaned = append(cleaned, b)
+	}
+	for _, marker := range markupPolyglotMarkers {
+		if bytes.Contains(cleaned, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func isValidWebPHeader(data []byte) bool {
+	if len(data) < 20 || string(data[:4]) != "RIFF" || string(data[8:12]) != "WEBP" {
+		return false
+	}
+	riffSize := binary.LittleEndian.Uint32(data[4:8])
+	if riffSize < 12 || uint64(riffSize)+8 > uint64(len(data)) {
+		return false
+	}
+	switch string(data[12:16]) {
+	case "VP8 ", "VP8L", "VP8X":
+	default:
+		return false
+	}
+	chunkSize := binary.LittleEndian.Uint32(data[16:20])
+	return uint64(chunkSize) <= uint64(len(data)-20)
+}
+
+func isValidMPEGFrameOrADTS(data []byte) bool {
+	if len(data) >= 4 && data[0] == 0xff && (data[1]&0xe0) == 0xe0 {
+		// MPEG Audio (MP3/MP2/MP1): reject reserved version (01), layer (00),
+		// invalid bitrate (1111), and invalid sample rate (11).
+		version := (data[1] >> 3) & 0x03
+		layer := (data[1] >> 1) & 0x03
+		bitrateIdx := (data[2] >> 4) & 0x0f
+		sampleRateIdx := (data[2] >> 2) & 0x03
+		if version != 0x01 && layer != 0x00 && bitrateIdx != 0x0f && sampleRateIdx != 0x03 {
+			return true
+		}
+		// AAC ADTS: 12-bit syncword (0xFFF), layer == 00, valid sampling_frequency_index (< 13).
+		if len(data) >= 7 && (data[1]&0xf6) == 0xf0 && ((data[2]>>2)&0x0f) < 13 {
+			return true
+		}
+	}
+	return false
+}
+
+func isValidGIFStructure(data []byte) bool {
+	if len(data) < 14 {
+		return false
+	}
+	if string(data[:6]) != "GIF87a" && string(data[:6]) != "GIF89a" {
+		return false
+	}
+	pos := 13
+	if data[10]&0x80 != 0 {
+		gctSize := 3 * (1 << ((data[10] & 0x07) + 1))
+		pos += gctSize
+	}
+	if len(data) <= pos {
+		return false
+	}
+	// Must begin a valid GIF image descriptor (0x2C) or extension block (0x21)
+	// and end with the GIF trailer byte (0x3B).
+	if data[pos] != 0x2c && data[pos] != 0x21 {
+		return false
+	}
+	return data[len(data)-1] == 0x3b
+}
+
 func isAllowedUploadContent(data []byte) bool {
+	if len(data) == 0 || containsMarkupPolyglot(data) {
+		return false
+	}
+
 	contentType := http.DetectContentType(data)
 	if strings.HasPrefix(contentType, "text/") || contentType == "application/pdf" {
 		return false
 	}
 
 	switch contentType {
-	case "image/jpeg", "image/png", "image/gif", "image/webp",
-		"audio/mpeg", "audio/wave", "audio/aiff", "audio/midi", "application/ogg":
+	case "image/jpeg", "image/png", "image/gif":
+		cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+		if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+			return false
+		}
+		if "image/"+format != contentType {
+			return false
+		}
+		if contentType == "image/gif" && !isValidGIFStructure(data) {
+			return false
+		}
 		return true
+	case "image/webp":
+		return isValidWebPHeader(data)
+	case "audio/mpeg":
+		if len(data) >= 10 && string(data[:3]) == "ID3" &&
+			data[3] <= 4 && data[4] == 0 &&
+			(data[6]|data[7]|data[8]|data[9])&0x80 == 0 {
+			return true
+		}
+		return isValidMPEGFrameOrADTS(data)
+	case "audio/wave":
+		if len(data) < 12 || string(data[:4]) != "RIFF" || string(data[8:12]) != "WAVE" {
+			return false
+		}
+		riffSize := binary.LittleEndian.Uint32(data[4:8])
+		return riffSize >= 4 && uint64(riffSize)+8 <= uint64(len(data))
+	case "audio/aiff":
+		return len(data) >= 12 && string(data[:4]) == "FORM" && (string(data[8:12]) == "AIFF" || string(data[8:12]) == "AIFC")
+	case "audio/midi":
+		return len(data) >= 14 && string(data[:4]) == "MThd" && binary.BigEndian.Uint32(data[4:8]) == 6
+	case "application/ogg":
+		return len(data) >= 27 && string(data[:4]) == "OggS" && data[4] == 0
 	}
 
-	// FLAC audio
-	if len(data) >= 4 && string(data[:4]) == "fLaC" {
+	// FLAC audio: signature + mandatory STREAMINFO metadata block header (type 0, length 34).
+	if len(data) >= 8 && string(data[:4]) == "fLaC" &&
+		(data[4]&0x7f) == 0 &&
+		data[5] == 0 && data[6] == 0 && data[7] == 0x22 {
 		return true
 	}
 
 	// Raw MP3 (MPEG audio frame sync) / AAC ADTS without an ID3 tag
-	if len(data) >= 2 && data[0] == 0xff && (data[1]&0xe0) == 0xe0 && (data[1]&0x06) != 0 {
+	if isValidMPEGFrameOrADTS(data) {
 		return true
 	}
 

@@ -32,7 +32,7 @@ func (s *ZenaoServer) EditTeam(
 		return nil, errors.New("user is banned")
 	}
 
-	if err := validateProfile(req.Msg.DisplayName); err != nil {
+	if err := validateProfileDetails(req.Msg.DisplayName, req.Msg.Bio, req.Msg.AvatarUri); err != nil {
 		return nil, err
 	}
 	if err := validateEmailSlice(req.Msg.Members, "members", 20); err != nil {

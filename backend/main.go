@@ -293,6 +293,7 @@ func execStart(ctx context.Context) (retErr error) {
 	defer rateLimiter.Close()
 
 	path, handler := zenaov1connect.NewZenaoServiceHandler(zenao,
+		connect.WithReadMaxBytes(maxRequestBodyBytes),
 		connect.WithInterceptors(
 			NewLoggingInterceptor(logger),
 			NewMaintenanceInterceptor(conf.maintenance),
