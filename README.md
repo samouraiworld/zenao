@@ -18,11 +18,12 @@ An event management and community platform featuring event creation, community m
 - [Troubleshooting](#troubleshooting)
 - [Make Commands](#make-commands)
 - [Project Structure](#project-structure)
+- [Roadmap](./ROADMAP.md)
 
 ## Tech Stack
 
-- **Frontend**: Next.js 15, React, TypeScript, TailwindCSS, Shadcn UI
-- **Backend**: Go 1.26.11, Connect-RPC (gRPC-web)
+- **Frontend**: Next.js 15, React 19, TypeScript, TailwindCSS, Shadcn UI
+- **Backend**: Go 1.26.12, Connect-RPC (gRPC-web)
 - **Database**: SQLite/LibSQL (Turso), GORM, Atlas migrations
 - **Auth**: Clerk
 - **Payments**: Stripe (checkout sessions, Connect, webhooks)
@@ -33,10 +34,10 @@ An event management and community platform featuring event creation, community m
 
 ## Prerequisites
 
-- **Node.js 20.13.1+** ([download](https://nodejs.org/))
-- **Go 1.26.11+** ([download](https://go.dev/doc/install))
+- **Node.js 20.13.1** (exact version pinned in `.nvmrc` and enforced by `make check-node`; [download](https://nodejs.org/))
+- **Go 1.26.12+** ([download](https://go.dev/doc/install))
 
-> **⚠️ Important:** This project uses **Node.js 20.13.1** (see `.nvmrc`), which is not the latest version. Using a different Node version may cause package-lock.json conflicts and CI failures. We strongly recommend using a Node version manager like [nvm](https://github.com/nvm-sh/nvm) or [fnm](https://github.com/Schniz/fnm) to switch to the correct version:
+> **⚠️ Important:** This project enforces **Node.js 20.13.1** (see `.nvmrc` and `Makefile`). Using a different Node version fails `make check-node` and may cause `package-lock.json` conflicts or CI failures. We strongly recommend using a Node version manager like [nvm](https://github.com/nvm-sh/nvm) or [fnm](https://github.com/Schniz/fnm) to switch to the exact version:
 > ```bash
 > nvm use  # or: fnm use
 > ```
@@ -168,13 +169,13 @@ NEXT_PUBLIC_ENABLE_DISCOVERY=true # Default: false in production (hides /discove
 
 ### Backend (Environment Variables)
 
-The backend reads these from the environment (prefixed with `ZENAO_`), not from the `.env.local`. **All have defaults**, so they're optional for local development:
+The backend reads these from the environment (prefixed with `ZENAO_`), not from `.env.local`. Most have safe local defaults, while credentials such as `ZENAO_CLERK_SECRET_KEY` default to empty (`""`, see `backend/main.go`) and must be exported in your shell for authenticated flows:
 
-> **⚠️ Important:** If you modify `CLERK_SECRET_KEY` in `.env.local`, you must also export `ZENAO_CLERK_SECRET_KEY` with the same value before starting the backend.
+> **⚠️ Important:** Export `ZENAO_CLERK_SECRET_KEY` with the same value as `CLERK_SECRET_KEY` in `.env.local` before starting the backend.
 
 ```bash
-# Optional overrides (backend has sensible defaults):
-ZENAO_CLERK_SECRET_KEY=sk_test_...                    # Default: sk_test_...
+# Backend configuration (see backend/main.go for flag/env defaults):
+ZENAO_CLERK_SECRET_KEY=                               # Default: empty (required for Clerk JWT verification; match CLERK_SECRET_KEY)
 ZENAO_CLERK_AUTHORIZED_PARTIES=                       # Default: empty (comma-separated allowed 'azp' origins; set in production)
 ZENAO_DB=dev.db                                       # Default: dev.db
 ZENAO_ALLOWED_ORIGINS=*                               # Default: * (all origins)
@@ -182,8 +183,10 @@ ZENAO_TRUSTED_PROXIES=                                # Default: empty (ignore f
 ZENAO_CLIENT_IP_HEADER=x-forwarded-for                # Default: x-forwarded-for (x-forwarded-for or x-real-ip; consulted only from ZENAO_TRUSTED_PROXIES)
 ZENAO_MAIL_SENDER=contact@mail.zenao.io               # Default: contact@mail.zenao.io
 ZENAO_RESEND_SECRET_KEY=                              # Default: empty (emails disabled)
-ZENAO_STRIPE_SECRET_KEY=sk_test_...                   # Default: empty (stripe disabled)
-ZENAO_STRIPE_WEBHOOK_SECRET=                          # Default: empty (signing secret for POST /webhooks/stripe)
+ZENAO_FREE_TEAMS_BROADCAST=true                       # Default: true (allow non-Pro organizers to create teams and send event broadcasts)
+ZENAO_STRIPE_SECRET_KEY=                              # Default: empty (Stripe disabled)
+ZENAO_STRIPE_WEBHOOK_SECRET=                          # Default: empty (signing secret for POST /webhooks/stripe; use `whsec_...` from `stripe listen` locally)
+ZENAO_PLATFORM_FEE_BPS=0                              # Default: 0 (platform fee in basis points, 0-1000; e.g. 350 = 3.5%)
 ZENAO_PAID_EVENTS_ENABLED=false                       # Default: false (paid events disabled)
 ZENAO_APP_BASE_URL=                                   # Default: https://zenao.io/
 DISCORD_TOKEN=                                        # Default: empty (Discord disabled)
@@ -253,11 +256,11 @@ npm run dev
 npm run cypress:e2e
 ```
 
-Select a test file (e.g., `cypress/main.cy.ts`) to run. Tests auto-rerun on file changes.
+Select a test file (e.g., `cypress/e2e/main.cy.ts`) to run. Tests auto-rerun on file changes.
 
 ## Clerk Authentication Setup
 
-The project includes default Clerk test keys that work out of the box. If you encounter authentication errors (e.g., "unauthorized"), the test keys may have expired.
+`.env.example` provides a publishable test key placeholder, while `CLERK_SECRET_KEY` and `ZENAO_CLERK_SECRET_KEY` default to empty (`""` in `backend/main.go`). Configure your own Clerk development keys to authenticate locally.
 
 ### Creating Your Own Clerk Keys
 
@@ -346,7 +349,7 @@ ZENAO_TEST_KUBO_API_URL=http://127.0.0.1:5001 ZENAO_TEST_KUBO_GATEWAY_URL=http:/
 
 ### Kura in production
 
-Production (`62.210.92.144`, `prod.backend.docker-compose.yml`) sets `ZENAO_FILE_STORE=kura` and
+Production (`prod.backend.docker-compose.yml`) sets `ZENAO_FILE_STORE=kura` and
 `ZENAO_IPFS_GATEWAY_URL=https://ipfs.samourai.live` in the compose file, and no longer runs kubo.
 
 - API key: the GitHub secret `KURA_API_KEY`. The "Deploy Prod" workflow checks it before
@@ -367,7 +370,7 @@ Production (`62.210.92.144`, `prod.backend.docker-compose.yml`) sets `ZENAO_FILE
   so the job fails, and the node receives no new file. The deploy does
   not use `--remove-orphans`: do not add it while this rollback is kept.
 
-**Moving back to kubo / legacy runbooks.** Kubo server setup, CAR backup/restore, and Pinata migration guides are archived in [docs/legacy-ipfs-migration.md](./docs/legacy-ipfs-migration.md). For more detail on overall system design and security disclosure policies, see [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) and [SECURITY.md](./SECURITY.md).
+**Moving back to kubo / legacy runbooks.** Kubo server setup, CAR backup/restore, and Pinata migration guides are archived in [docs/legacy-ipfs-migration.md](./docs/legacy-ipfs-migration.md). For more detail on overall system design, planned milestones, and security disclosure policies, see [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md), [ROADMAP.md](./ROADMAP.md), and [SECURITY.md](./SECURITY.md).
 
 ## Paid Events & Stripe
 
@@ -382,10 +385,12 @@ export ZENAO_PAID_EVENTS_ENABLED=true
 
 > **Note:** The frontend always renders price fields when price groups exist in event data. No frontend flag is needed.
 
-**2. Configure Stripe test keys:**
+**2. Configure Stripe test keys and fee policy:**
 ```bash
 # Backend — must be exported in your shell (not read from .env.local)
 export ZENAO_STRIPE_SECRET_KEY=sk_test_your_stripe_test_key
+# Optional platform commission in basis points (0-1000, default: 0)
+export ZENAO_PLATFORM_FEE_BPS=0
 # Local app base URL used to build the Stripe success/cancel redirect URLs.
 # Without it the backend falls back to the default (https://zenao.io/) and
 # Stripe sends you to production instead of localhost after payment.
@@ -399,13 +404,18 @@ NEXT_PUBLIC_STRIPE_DASHBOARD_URL=https://dashboard.stripe.com/test
 
 Get test keys from [Stripe Dashboard → Developers → API keys](https://dashboard.stripe.com/test/apikeys).
 
-**3. (For payment confirmation) Start the Stripe webhook listener:**
+**3. (For payment confirmation) Start the Stripe webhook listener and export the signing secret:**
 ```bash
 # Install the Stripe CLI: https://stripe.com/docs/stripe-cli
 stripe listen --forward-to localhost:4242/webhooks/stripe
 ```
 
-This forwards Stripe webhook events (e.g., `checkout.session.completed`) to your local backend for order confirmation and ticket issuance.
+Copy the webhook signing secret (`whsec_...`) printed by `stripe listen` and export it in the terminal running the Go backend:
+```bash
+export ZENAO_STRIPE_WEBHOOK_SECRET=whsec_...
+```
+
+This forwards and verifies signed Stripe webhook events (e.g., `checkout.session.completed`) against `POST /webhooks/stripe` on your local backend for order confirmation and ticket issuance.
 
 ### How It Works
 
@@ -598,6 +608,7 @@ The database is created at `dev.db` in the project root after running `make migr
 ├── lib/              # Shared utilities
 ├── packages/         # Internal packages (i18n-check)
 ├── public/           # Static assets
+├── ROADMAP.md        # Product & engineering roadmap (Now / Next / Later)
 ├── SECURITY.md       # Vulnerability disclosure policy
 ├── dev.db            # Local SQLite database (created after setup)
 └── .env.local        # Environment variables (create from .env.example)
