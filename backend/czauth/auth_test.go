@@ -7,14 +7,16 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/clerk/clerk-sdk-go/v2"
-	jose "github.com/go-jose/go-jose/v3"
-	josejwt "github.com/go-jose/go-jose/v3/jwt"
+	"github.com/clerk/clerk-sdk-go/v2/user"
+	jose "github.com/go-jose/go-jose/v4"
+	josejwt "github.com/go-jose/go-jose/v4/jwt"
 	"github.com/stretchr/testify/require"
 )
 
@@ -308,7 +310,7 @@ func signToken(t *testing.T, key *rsa.PrivateKey, kid string, claims map[string]
 		(&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", kid),
 	)
 	require.NoError(t, err)
-	tok, err := josejwt.Signed(signer).Claims(claims).CompactSerialize()
+	tok, err := josejwt.Signed(signer).Claims(claims).Serialize()
 	require.NoError(t, err)
 	return tok
 }
@@ -516,4 +518,69 @@ func TestToAuthUserEmailVerification(t *testing.T) {
 	}
 	au2 := toAuthUser(verifiedUser)
 	require.False(t, au2.EmailUnverified)
+}
+
+func TestListUsersByEmailBatchesOnlyMapsVerifiedEmails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/count") {
+			_, _ = w.Write([]byte(`{"object":"total_count","total_count":2}`))
+			return
+		}
+		_, _ = w.Write([]byte(`[
+			{
+				"id": "user_attacker",
+				"primary_email_address_id": "em_att_1",
+				"email_addresses": [
+					{
+						"id": "em_att_1",
+						"email_address": "attacker@example.com",
+						"verification": {"status": "verified"}
+					},
+					{
+						"id": "em_att_2",
+						"email_address": "victim@example.com",
+						"verification": {"status": "unverified"}
+					},
+					{
+						"id": "em_att_3",
+						"email_address": "noverif@example.com"
+					}
+				]
+			},
+			{
+				"id": "user_legit",
+				"primary_email_address_id": "em_legit_1",
+				"email_addresses": [
+					{
+						"id": "em_legit_1",
+						"email_address": "legit@example.com",
+						"verification": {"status": "verified"}
+					}
+				]
+			}
+		]`))
+	}))
+	defer srv.Close()
+
+	key := "sk_test_123"
+	cfg := &clerk.ClientConfig{}
+	cfg.Key = &key
+	cfg.URL = &srv.URL
+	cfg.HTTPClient = srv.Client()
+
+	auth := &clerkZenaoAuth{client: user.NewClient(cfg)}
+	got, err := auth.GetUsersFromEmails(context.Background(), []string{
+		"attacker@example.com",
+		"victim@example.com",
+		"noverif@example.com",
+		"legit@example.com",
+	})
+	require.NoError(t, err)
+	require.Contains(t, got, "attacker@example.com")
+	require.Equal(t, "user_attacker", got["attacker@example.com"].ID)
+	require.Contains(t, got, "legit@example.com")
+	require.Equal(t, "user_legit", got["legit@example.com"].ID)
+	require.NotContains(t, got, "victim@example.com", "unverified email must not map to attacker account")
+	require.NotContains(t, got, "noverif@example.com", "email without verification must not map")
 }

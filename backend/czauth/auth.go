@@ -239,6 +239,9 @@ func (c *clerkZenaoAuth) listUsersByEmailBatches(ctx context.Context, normalized
 		for _, u := range existing.Users {
 			authUser := toAuthUser(u)
 			for _, cm := range u.EmailAddresses {
+				if cm.Verification == nil || cm.Verification.Status != "verified" {
+					continue
+				}
 				found[strings.ToLower(cm.EmailAddress)] = authUser
 			}
 		}
