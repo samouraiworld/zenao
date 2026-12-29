@@ -19,7 +19,7 @@ func (s *ZenaoServer) GetFeedPosts(ctx context.Context, req *connect.Request[zen
 	// Public feeds remain readable if optional actor resolution fails (e.g. stale
 	// team cookie); guarded events require a valid authorized actor or password.
 	actor, _ := s.GetOptionalActor(ctx, req.Header())
-	if err := s.authorizeOrgFeedRead(ctx, actor, req.Msg.Org.EntityType, req.Msg.Org.EntityId, req.Msg.Password); err != nil {
+	if err := s.authorizeOrgFeedRead(ctx, req.Header(), req.Peer().Addr, actor, req.Msg.Org.EntityType, req.Msg.Org.EntityId, req.Msg.Password); err != nil {
 		return nil, err
 	}
 

@@ -6,10 +6,22 @@ import (
 	"net/mail"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/samouraiworld/zenao/backend/zeni"
 )
+
+func parsePositiveEventID(raw string) (uint64, error) {
+	if raw == "" || len(raw) > 20 {
+		return 0, errors.New("invalid event id")
+	}
+	id, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil || id == 0 {
+		return 0, errors.New("invalid event id")
+	}
+	return id, nil
+}
 
 func validatePasswordLength(password string) error {
 	if len(password) > zeni.MaxPasswordLen {

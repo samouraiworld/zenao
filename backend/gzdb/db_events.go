@@ -23,7 +23,7 @@ func (g *gormZenaoDB) CreateEvent(creatorID string, organizersIDs []string, gate
 		return nil, fmt.Errorf("parse creator id: %w", err)
 	}
 
-	passwordHash, err := newPasswordHash(req.Password)
+	passwordHash, err := newPasswordHashContext(g.db.Statement.Context, req.Password)
 	if err != nil {
 		return nil, errors.New("failed to hash password")
 	}
@@ -148,7 +148,7 @@ func (g *gormZenaoDB) EditEvent(eventID string, organizersIDs []string, gatekeep
 
 	passwordHash := ""
 	if req.UpdatePassword {
-		passwordHash, err = newPasswordHash(req.Password)
+		passwordHash, err = newPasswordHashContext(g.db.Statement.Context, req.Password)
 		if err != nil {
 			return nil, errors.New("failed to hash password")
 		}
@@ -392,13 +392,15 @@ func (g *gormZenaoDB) CountCheckedIn(eventID string) (uint32, error) {
 
 // GetEvent implements zeni.DB.
 func (g *gormZenaoDB) getDBEvent(id string) (*Event, error) {
+	if id == "" {
+		return nil, errors.New("event id is required")
+	}
 	evtIDInt, err := strconv.ParseUint(id, 10, 64)
-	if err != nil {
-		return nil, err
+	if err != nil || evtIDInt == 0 {
+		return nil, errors.New("invalid event id")
 	}
 	var evt Event
-	evt.ID = uint(evtIDInt)
-	if err := g.db.First(&evt).Error; err != nil {
+	if err := g.db.Where("id = ?", evtIDInt).First(&evt).Error; err != nil {
 		return nil, err
 	}
 	return &evt, nil

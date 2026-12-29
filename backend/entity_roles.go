@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 
 	"connectrpc.com/connect"
 	zenaov1 "github.com/samouraiworld/zenao/backend/zenao/v1"
@@ -40,12 +41,17 @@ func (s *ZenaoServer) EntityRoles(ctx context.Context, req *connect.Request[zena
 
 	switch req.Msg.Org.EntityType {
 	case zeni.EntityTypeEvent:
-		evt, err := s.DB.WithContext(ctx).GetEvent(req.Msg.Org.EntityId)
+		parsedID, err := parsePositiveEventID(req.Msg.Org.EntityId)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
+		canonicalID := strconv.FormatUint(parsedID, 10)
+		evt, err := s.DB.WithContext(ctx).GetEvent(canonicalID)
 		if err != nil {
 			return nil, err
 		}
 		if evt.PasswordHash != "" && !s.isActorSelfOrOwnedTeam(ctx, actor, req.Msg.Entity.EntityType, req.Msg.Entity.EntityId) {
-			if err := s.authorizeGuardedEvent(ctx, actor, req.Msg.Org.EntityId, evt.PasswordHash, req.Msg.Password); err != nil {
+			if err := s.authorizeGuardedEvent(ctx, req.Header(), req.Peer().Addr, actor, evt.ID, evt.PasswordHash, req.Msg.Password); err != nil {
 				return nil, err
 			}
 		}

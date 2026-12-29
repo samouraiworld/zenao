@@ -28,18 +28,27 @@ func (s *ZenaoServer) currentBroadcastTime() time.Time {
 }
 
 func (s *ZenaoServer) reserveBroadcastCooldown(eventID string) error {
+	parsedID, err := parsePositiveEventID(eventID)
+	if err != nil {
+		return connect.NewError(connect.CodeInvalidArgument, err)
+	}
 	now := s.currentBroadcastTime()
 
 	s.broadcastMu.Lock()
 	defer s.broadcastMu.Unlock()
 
 	if s.broadcastCooldown == nil {
-		s.broadcastCooldown = make(map[string]time.Time)
+		s.broadcastCooldown = make(map[uint64]time.Time)
 	}
-	if lastSent, ok := s.broadcastCooldown[eventID]; ok && now.Sub(lastSent) < broadcastCooldown {
+	for id, lastSent := range s.broadcastCooldown {
+		if now.Sub(lastSent) >= broadcastCooldown {
+			delete(s.broadcastCooldown, id)
+		}
+	}
+	if lastSent, ok := s.broadcastCooldown[parsedID]; ok && now.Sub(lastSent) < broadcastCooldown {
 		return errors.New("broadcast cooldown active for this event")
 	}
-	s.broadcastCooldown[eventID] = now
+	s.broadcastCooldown[parsedID] = now
 	return nil
 }
 

@@ -57,7 +57,7 @@ func (g *gormZenaoDB) participate(
 	}
 
 	if needPassword {
-		validPass, err := validatePassword(password, evt.PasswordHash)
+		validPass, err := validatePasswordContext(g.db.Statement.Context, password, evt.PasswordHash)
 		if err != nil {
 			return err
 		}

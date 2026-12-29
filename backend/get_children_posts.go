@@ -36,7 +36,7 @@ func (s *ZenaoServer) GetChildrenPosts(ctx context.Context, req *connect.Request
 	}); err != nil {
 		return nil, err
 	}
-	if err := s.authorizeOrgFeedRead(ctx, actor, parentFeed.OrgType, parentFeed.OrgID, req.Msg.Password); err != nil {
+	if err := s.authorizeOrgFeedRead(ctx, req.Header(), req.Peer().Addr, actor, parentFeed.OrgType, parentFeed.OrgID, req.Msg.Password); err != nil {
 		return nil, err
 	}
 

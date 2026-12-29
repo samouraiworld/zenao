@@ -41,7 +41,7 @@ func (s *ZenaoServer) EntitiesWithRoles(ctx context.Context, req *connect.Reques
 
 	switch req.Msg.Org.EntityType {
 	case zeni.EntityTypeEvent:
-		if err := s.authorizeOrgFeedRead(ctx, actor, req.Msg.Org.EntityType, req.Msg.Org.EntityId, req.Msg.Password); err != nil {
+		if err := s.authorizeOrgFeedRead(ctx, req.Header(), req.Peer().Addr, actor, req.Msg.Org.EntityType, req.Msg.Org.EntityId, req.Msg.Password); err != nil {
 			return nil, err
 		}
 	case zeni.EntityTypeTeam:

@@ -30,7 +30,7 @@ type ZenaoServer struct {
 	PaymentProviders        map[string]payment.Payment
 
 	broadcastMu            sync.Mutex
-	broadcastCooldown      map[string]time.Time
+	broadcastCooldown      map[uint64]time.Time
 	broadcastNow           func() time.Time
 	maxBroadcastRecipients int
 

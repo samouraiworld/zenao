@@ -46,7 +46,7 @@ func (s *ZenaoServer) GetPoll(ctx context.Context, req *connect.Request[zenaov1.
 		return nil, err
 	}
 
-	if err := s.authorizeOrgFeedRead(ctx, actor, feed.OrgType, feed.OrgID, req.Msg.Password); err != nil {
+	if err := s.authorizeOrgFeedRead(ctx, req.Header(), req.Peer().Addr, actor, feed.OrgType, feed.OrgID, req.Msg.Password); err != nil {
 		return nil, err
 	}
 
