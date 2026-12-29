@@ -316,12 +316,38 @@ func purchaseConfirmationMailContentWithLocale(locale string, event *zeni.Event,
 	return htmlContent, textContent, nil
 }
 
-// formatAmountMinor renders a Stripe-style minor-unit amount (e.g. cents) as a
-// human-readable string such as "12.00 EUR". Zero-decimal currencies (e.g. JPY)
-// are an unsupported edge case for now and would be over-divided.
+func currencyMinorDecimals(currencyCode string) int {
+	switch strings.ToUpper(strings.TrimSpace(currencyCode)) {
+	case "JPY":
+		return 0
+	default:
+		return 2
+	}
+}
+
+// formatAmountMinor renders a Stripe-style minor-unit amount as a
+// human-readable string using pure integer currency-aware minor-unit math
+// (e.g. "12.00 EUR", "1500 JPY").
 func formatAmountMinor(amountMinor int64, currencyCode string) string {
 	currencyCode = strings.ToUpper(strings.TrimSpace(currencyCode))
-	amount := fmt.Sprintf("%.2f", float64(amountMinor)/100)
+	sign := ""
+	var abs uint64
+	if amountMinor < 0 {
+		sign = "-"
+		abs = uint64(-(amountMinor + 1)) + 1
+	} else {
+		abs = uint64(amountMinor)
+	}
+
+	var amount string
+	if currencyMinorDecimals(currencyCode) == 0 {
+		amount = fmt.Sprintf("%s%d", sign, abs)
+	} else {
+		major := abs / 100
+		minor := abs % 100
+		amount = fmt.Sprintf("%s%d.%02d", sign, major, minor)
+	}
+
 	if currencyCode == "" {
 		return amount
 	}
@@ -387,9 +413,17 @@ type communityNewEvent struct {
 }
 
 func communityNewEventMailContent(event *zeni.Event, community *zeni.Community) (string, string, error) {
-	tz, err := event.Timezone()
-	if err != nil {
-		return "", "", err
+	var tz *time.Location
+	if event.PasswordHash != "" {
+		// Password-guarded events must not leak their hidden geo/custom timezone
+		// to community members who do not hold the event password.
+		tz = time.UTC
+	} else {
+		var err error
+		tz, err = event.Timezone()
+		if err != nil {
+			return "", "", err
+		}
 	}
 	data := communityNewEvent{
 		EventName:       event.Title,

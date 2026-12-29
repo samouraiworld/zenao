@@ -539,6 +539,33 @@ func (g *gormZenaoDB) EventHasActiveHoldsForUsers(eventID string, userIDs []stri
 	return exists, err
 }
 
+// EventHasPaidTicketsOrOrders reports whether an event has any live sold paid
+// tickets or any non-failed paid orders (pending or success).
+func (g *gormZenaoDB) EventHasPaidTicketsOrOrders(eventID string) (bool, error) {
+	eventIDInt, err := strconv.ParseUint(eventID, 10, 64)
+	if err != nil {
+		return false, fmt.Errorf("parse event id: %w", err)
+	}
+
+	var paidTicketCount int64
+	if err := g.db.Model(&SoldTicket{}).
+		Where("event_id = ? AND ((amount_minor IS NOT NULL AND amount_minor > 0) OR (order_id IS NOT NULL AND order_id != ''))", eventIDInt).
+		Count(&paidTicketCount).Error; err != nil {
+		return false, err
+	}
+	if paidTicketCount > 0 {
+		return true, nil
+	}
+
+	var nonFailedOrderCount int64
+	if err := g.db.Model(&Order{}).
+		Where("event_id = ? AND amount_minor > 0 AND status != ?", eventIDInt, zeni.OrderStatusFailed).
+		Count(&nonFailedOrderCount).Error; err != nil {
+		return false, err
+	}
+	return nonFailedOrderCount > 0, nil
+}
+
 // CountEventSoldTickets implements zeni.DB.
 func (g *gormZenaoDB) CountEventSoldTickets(eventID string, priceGroupID string) (uint32, error) {
 	query := g.db.Model(&SoldTicket{}).Where("event_id = ?", eventID)

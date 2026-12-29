@@ -143,6 +143,7 @@ func (s *ZenaoServer) GetOrderDetails(
 			AmountMinor:  order.AmountMinor,
 			CurrencyCode: order.CurrencyCode,
 			CreatedAt:    order.CreatedAt,
+			Status:       string(order.Status),
 		},
 		Tickets:   ticketInfos,
 		Attendees: attendeeInfos,

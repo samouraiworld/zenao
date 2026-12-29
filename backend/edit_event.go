@@ -15,6 +15,157 @@ import (
 	"go.uber.org/zap"
 )
 
+func existingPriceGroupsHavePaidPrices(groups []*zeni.PriceGroup) bool {
+	for _, group := range groups {
+		for _, price := range group.Prices {
+			if price.AmountMinor > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// paidPricesChanged reports whether requested price groups modify paid pricing
+// (adding/removing/changing paid tiers or converting between free and paid).
+func paidPricesChanged(existing []*zeni.PriceGroup, requested []*zenaov1.EventPriceGroup) bool {
+	if len(requested) == 0 {
+		return false
+	}
+	if !existingPriceGroupsHavePaidPrices(existing) && !hasPaidPrices(requested) {
+		return false
+	}
+	if len(existing) != len(requested) {
+		return true
+	}
+
+	existingByID := make(map[string]*zeni.PriceGroup, len(existing))
+	for _, g := range existing {
+		existingByID[g.ID] = g
+	}
+	seenGroups := make(map[string]struct{}, len(requested))
+
+	for idx, reqGroup := range requested {
+		var target *zeni.PriceGroup
+		groupID := strings.TrimSpace(reqGroup.Id)
+		if groupID != "" {
+			var ok bool
+			target, ok = existingByID[groupID]
+			if !ok {
+				return true
+			}
+		} else {
+			target = existing[idx]
+		}
+		if _, dup := seenGroups[target.ID]; dup {
+			return true
+		}
+		seenGroups[target.ID] = struct{}{}
+
+		if len(reqGroup.Prices) != len(target.Prices) {
+			return true
+		}
+
+		pricesByID := make(map[string]*zeni.Price, len(target.Prices))
+		for _, p := range target.Prices {
+			pricesByID[p.ID] = p
+		}
+		seenPrices := make(map[string]struct{}, len(reqGroup.Prices))
+
+		for pIdx, reqPrice := range reqGroup.Prices {
+			var existingPrice *zeni.Price
+			priceID := strings.TrimSpace(reqPrice.Id)
+			if priceID != "" {
+				var ok bool
+				existingPrice, ok = pricesByID[priceID]
+				if !ok {
+					return true
+				}
+			} else {
+				existingPrice = target.Prices[pIdx]
+			}
+			if _, dup := seenPrices[existingPrice.ID]; dup {
+				return true
+			}
+			seenPrices[existingPrice.ID] = struct{}{}
+
+			reqCurrency := strings.ToUpper(strings.TrimSpace(reqPrice.CurrencyCode))
+			if reqPrice.AmountMinor == 0 {
+				reqCurrency = ""
+			}
+			existingCurrency := strings.ToUpper(strings.TrimSpace(existingPrice.CurrencyCode))
+			if existingPrice.AmountMinor == 0 {
+				existingCurrency = ""
+			}
+			if reqPrice.AmountMinor != existingPrice.AmountMinor || reqCurrency != existingCurrency {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// authorizeEditEventCommunityAndPricing checks that the caller is authorized on
+// the current community before changing community_id or modifying paid prices
+// (preventing co-organizer revenue redirection), and is admin on any new target community.
+func authorizeEditEventCommunityAndPricing(
+	db zeni.DB,
+	actorID string,
+	req *zenaov1.EditEventRequest,
+) (*zeni.Community, []*zeni.PriceGroup, bool, bool, error) {
+	currentCmt, err := db.GetEventCommunity(req.EventId)
+	if err != nil {
+		return nil, nil, false, false, err
+	}
+	existingGroups, err := db.GetPriceGroupsByEvent(req.EventId)
+	if err != nil {
+		return nil, nil, false, false, err
+	}
+
+	communityChanging := (currentCmt != nil && req.CommunityId != currentCmt.ID) || (currentCmt == nil && req.CommunityId != "")
+	pricesModifyingPaid := paidPricesChanged(existingGroups, req.PricesGroups)
+
+	isCurrentCmtAdmin := false
+	if currentCmt != nil {
+		currentRoles, err := db.EntityRoles(zeni.EntityTypeUser, actorID, zeni.EntityTypeCommunity, currentCmt.ID)
+		if err != nil {
+			return nil, nil, false, false, err
+		}
+		isCurrentCmtAdmin = slices.Contains(currentRoles, zeni.RoleAdministrator)
+		if (communityChanging || pricesModifyingPaid) && !isCurrentCmtAdmin {
+			return nil, nil, false, false, connect.NewError(
+				connect.CodePermissionDenied,
+				errors.New("user is not administrator of the current community"),
+			)
+		}
+	}
+
+	if req.CommunityId != "" && (currentCmt == nil || req.CommunityId != currentCmt.ID) {
+		if _, err := db.GetCommunity(req.CommunityId); err != nil {
+			return nil, nil, false, false, err
+		}
+		cmtRoles, err := db.EntityRoles(zeni.EntityTypeUser, actorID, zeni.EntityTypeCommunity, req.CommunityId)
+		if err != nil {
+			return nil, nil, false, false, err
+		}
+		if !slices.Contains(cmtRoles, zeni.RoleAdministrator) {
+			return nil, nil, false, false, connect.NewError(
+				connect.CodePermissionDenied,
+				errors.New("user is not administrator of the community"),
+			)
+		}
+	}
+
+	// Detaching a paid event from its community without clearing prices would leave
+	// paid tiers pointing to an orphaned payment account.
+	if req.CommunityId == "" && len(req.PricesGroups) == 0 && existingPriceGroupsHavePaidPrices(existingGroups) {
+		return nil, nil, false, false, errors.New("community is required for paid events")
+	}
+
+	return currentCmt, existingGroups, isCurrentCmtAdmin, pricesModifyingPaid, nil
+}
+
 func (s *ZenaoServer) EditEvent(
 	ctx context.Context,
 	req *connect.Request[zenaov1.EditEventRequest],
@@ -49,7 +200,7 @@ func (s *ZenaoServer) EditEvent(
 		return nil, fmt.Errorf("invalid input: %w", err)
 	}
 
-	// Authorize target event (and any target community) before provisioning external Clerk/DB users.
+	// Authorize target event (and current/target communities) before provisioning external Clerk/DB users.
 	if err := s.DB.TxWithSpan(ctx, "db.CheckEditEventAuth", func(db zeni.DB) error {
 		roles, err := db.EntityRoles(zeni.EntityTypeUser, actor.ID(), zeni.EntityTypeEvent, req.Msg.EventId)
 		if err != nil {
@@ -58,23 +209,8 @@ func (s *ZenaoServer) EditEvent(
 		if !slices.Contains(roles, zeni.RoleOrganizer) {
 			return errors.New("user is not organizer of the event")
 		}
-		currentCmt, err := db.GetEventCommunity(req.Msg.EventId)
-		if err != nil {
-			return err
-		}
-		if req.Msg.CommunityId != "" && (currentCmt == nil || req.Msg.CommunityId != currentCmt.ID) {
-			if _, err := db.GetCommunity(req.Msg.CommunityId); err != nil {
-				return err
-			}
-			cmtRoles, err := db.EntityRoles(zeni.EntityTypeUser, actor.ID(), zeni.EntityTypeCommunity, req.Msg.CommunityId)
-			if err != nil {
-				return err
-			}
-			if !slices.Contains(cmtRoles, zeni.RoleAdministrator) {
-				return errors.New("user is not administrator of the community")
-			}
-		}
-		return nil
+		_, _, _, _, err = authorizeEditEventCommunityAndPricing(db, actor.ID(), req.Msg)
+		return err
 	}); err != nil {
 		return nil, err
 	}
@@ -138,8 +274,31 @@ func (s *ZenaoServer) EditEvent(
 			return errors.New("user is not organizer of the event")
 		}
 
-		if cmt, err = db.GetEventCommunity(req.Msg.EventId); err != nil {
+		var (
+			priceGroups         []*zeni.PriceGroup
+			isCurrentCmtAdmin   bool
+			pricesModifyingPaid bool
+		)
+		cmt, priceGroups, isCurrentCmtAdmin, pricesModifyingPaid, err = authorizeEditEventCommunityAndPricing(db, actor.ID(), req.Msg)
+		if err != nil {
 			return err
+		}
+
+		// Transactional event-level capacity floor: cannot drop below sold + active holds.
+		nowUnix := time.Now().Unix()
+		eventSold, err := db.CountEventSoldTickets(req.Msg.EventId, "")
+		if err != nil {
+			return err
+		}
+		eventHeld, err := db.CountActiveTicketHolds(req.Msg.EventId, "", nowUnix)
+		if err != nil {
+			return err
+		}
+		if uint64(req.Msg.Capacity) < uint64(eventSold)+uint64(eventHeld) {
+			return connect.NewError(
+				connect.CodeFailedPrecondition,
+				fmt.Errorf("capacity (%d) cannot be less than sold tickets plus active holds (%d)", req.Msg.Capacity, uint64(eventSold)+uint64(eventHeld)),
+			)
 		}
 
 		if cmt != nil && cmt.ID != req.Msg.CommunityId {
@@ -152,13 +311,6 @@ func (s *ZenaoServer) EditEvent(
 			newCmt, err = db.GetCommunity(req.Msg.CommunityId)
 			if err != nil {
 				return err
-			}
-			entityRoles, err := db.EntityRoles(zeni.EntityTypeUser, actor.ID(), zeni.EntityTypeCommunity, req.Msg.CommunityId)
-			if err != nil {
-				return err
-			}
-			if !slices.Contains(entityRoles, zeni.RoleAdministrator) {
-				return errors.New("user is not administrator of the community")
 			}
 			if err = db.AddEventToCommunity(req.Msg.EventId, req.Msg.CommunityId); err != nil {
 				return err
@@ -202,24 +354,15 @@ func (s *ZenaoServer) EditEvent(
 			return err
 		}
 
-		priceGroups, err := db.GetPriceGroupsByEvent(req.Msg.EventId)
-		if err != nil {
-			return err
-		}
-
 		priceGroupsByID := make(map[string]*zeni.PriceGroup, len(priceGroups))
 		for _, group := range priceGroups {
 			priceGroupsByID[group.ID] = group
 		}
 
-		for _, group := range priceGroups {
-			// FIXME: capacity should not be tied to the event capacity
-			if err := db.UpdatePriceGroupCapacity(group.ID, req.Msg.Capacity); err != nil {
-				return err
-			}
-		}
+		unchangedCoOrgPaidEdit := paid && cmt != nil && req.Msg.CommunityId == cmt.ID && !isCurrentCmtAdmin && !pricesModifyingPaid
+		shouldUpdatePrices := len(req.Msg.PricesGroups) > 0 && !unchangedCoOrgPaidEdit
 
-		if len(req.Msg.PricesGroups) > 0 {
+		if shouldUpdatePrices {
 			var (
 				paymentAccount   *zeni.PaymentAccount
 				paymentAccountID string
@@ -236,6 +379,7 @@ func (s *ZenaoServer) EditEvent(
 				paymentAccountID = paymentAccount.ID
 			}
 
+			keptGroupIDs := make(map[string]struct{}, len(req.Msg.PricesGroups))
 			for idx, group := range req.Msg.PricesGroups {
 				var targetGroup *zeni.PriceGroup
 				groupID := strings.TrimSpace(group.Id)
@@ -255,9 +399,11 @@ func (s *ZenaoServer) EditEvent(
 					priceGroups = append(priceGroups, targetGroup)
 					priceGroupsByID[targetGroup.ID] = targetGroup
 				}
+				keptGroupIDs[targetGroup.ID] = struct{}{}
 
-				if len(group.Prices) == 0 {
-					continue
+				// Enforce transactional per-group capacity floor on kept groups.
+				if err := db.UpdatePriceGroupCapacity(targetGroup.ID, req.Msg.Capacity); err != nil {
+					return connect.NewError(connect.CodeFailedPrecondition, err)
 				}
 
 				existingPrices := targetGroup.Prices
@@ -265,6 +411,7 @@ func (s *ZenaoServer) EditEvent(
 				for _, existingPrice := range existingPrices {
 					existingPricesByID[existingPrice.ID] = existingPrice
 				}
+				keptPriceIDs := make(map[string]struct{}, len(group.Prices))
 				for priceIdx, price := range group.Prices {
 					amountMinor := price.AmountMinor
 					currency := strings.ToUpper(strings.TrimSpace(price.CurrencyCode))
@@ -296,6 +443,7 @@ func (s *ZenaoServer) EditEvent(
 						}); err != nil {
 							return err
 						}
+						keptPriceIDs[existingPrice.ID] = struct{}{}
 					} else if priceIdx < len(existingPrices) {
 						if err := db.UpdatePrice(pricePaymentAccount, &zeni.Price{
 							ID:               existingPrices[priceIdx].ID,
@@ -306,20 +454,56 @@ func (s *ZenaoServer) EditEvent(
 						}); err != nil {
 							return err
 						}
+						keptPriceIDs[existingPrices[priceIdx].ID] = struct{}{}
 					} else {
-						if _, err := db.CreatePrice(pricePaymentAccount, &zeni.Price{
+						createdPrice, err := db.CreatePrice(pricePaymentAccount, &zeni.Price{
 							PriceGroupID:     targetGroup.ID,
 							AmountMinor:      amountMinor,
 							CurrencyCode:     currency,
 							PaymentAccountID: priceAccountID,
-						}); err != nil {
+						})
+						if err != nil {
+							return err
+						}
+						keptPriceIDs[createdPrice.ID] = struct{}{}
+					}
+				}
+
+				// Soft-delete omitted prices in this group so stale lower-price tiers cannot be purchased.
+				for _, existingPrice := range existingPrices {
+					if _, kept := keptPriceIDs[existingPrice.ID]; !kept {
+						if err := db.DeletePrice(existingPrice.ID); err != nil {
 							return err
 						}
 					}
-
-					// TODO: delete unused prices
 				}
-				// TODO: delete unused price groups
+			}
+
+			// Soft-delete omitted price groups (refusing while active holds exist so in-flight checkouts stay consistent).
+			for _, existingGroup := range priceGroups {
+				if _, kept := keptGroupIDs[existingGroup.ID]; kept {
+					continue
+				}
+				held, err := db.CountActiveTicketHolds(req.Msg.EventId, existingGroup.ID, nowUnix)
+				if err != nil {
+					return err
+				}
+				if held > 0 {
+					return connect.NewError(
+						connect.CodeFailedPrecondition,
+						errors.New("cannot remove price group with active checkout holds"),
+					)
+				}
+				if err := db.DeletePriceGroup(existingGroup.ID); err != nil {
+					return err
+				}
+			}
+		} else {
+			for _, group := range priceGroups {
+				// FIXME: capacity should not be tied to the event capacity
+				if err := db.UpdatePriceGroupCapacity(group.ID, req.Msg.Capacity); err != nil {
+					return connect.NewError(connect.CodeFailedPrecondition, err)
+				}
 			}
 		}
 

@@ -179,6 +179,7 @@ func (g *gormZenaoDB) GetPriceGroupsByEvent(eventID string) ([]*zeni.PriceGroup,
 }
 
 // UpdatePriceGroupCapacity implements zeni.DB.
+// Enforces the transactional capacity floor: newCapacity >= sold + activeHolds.
 func (g *gormZenaoDB) UpdatePriceGroupCapacity(priceGroupID string, capacity uint32) error {
 	g, span := g.trace("gzdb.UpdatePriceGroupCapacity")
 	defer span.End()
@@ -188,17 +189,77 @@ func (g *gormZenaoDB) UpdatePriceGroupCapacity(priceGroupID string, capacity uin
 		return fmt.Errorf("parse price group id: %w", err)
 	}
 
-	res := g.db.Model(&PriceGroup{}).Where("id = ?", priceGroupIDInt).Updates(map[string]any{
-		"capacity":   capacity,
-		"updated_at": time.Now().UTC(),
+	return g.db.Transaction(func(tx *gorm.DB) error {
+		var group PriceGroup
+		if err := tx.Where("id = ?", priceGroupIDInt).First(&group).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return errors.New("price group not found")
+			}
+			return err
+		}
+
+		var sold int64
+		if err := tx.Model(&SoldTicket{}).
+			Where("price_group_id = ?", priceGroupIDInt).
+			Count(&sold).Error; err != nil {
+			return err
+		}
+
+		var activeHolds int64
+		if err := tx.Model(&TicketHold{}).
+			Where("price_group_id = ? AND expires_at > ?", priceGroupIDInt, time.Now().Unix()).
+			Select("COALESCE(SUM(quantity), 0)").
+			Row().Scan(&activeHolds); err != nil {
+			return err
+		}
+
+		if int64(capacity) < sold+activeHolds {
+			return fmt.Errorf("price group capacity (%d) cannot be less than sold tickets plus active holds (%d)", capacity, sold+activeHolds)
+		}
+
+		res := tx.Model(&PriceGroup{}).Where("id = ?", priceGroupIDInt).Updates(map[string]any{
+			"capacity":   capacity,
+			"updated_at": time.Now().UTC(),
+		})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return errors.New("price group not found")
+		}
+		return nil
 	})
-	if res.Error != nil {
-		return res.Error
+}
+
+// DeletePriceGroup soft-deletes a price group and its prices so stale tiers cannot be purchased.
+func (g *gormZenaoDB) DeletePriceGroup(priceGroupID string) error {
+	g, span := g.trace("gzdb.DeletePriceGroup")
+	defer span.End()
+
+	priceGroupIDInt, err := strconv.ParseUint(priceGroupID, 10, 64)
+	if err != nil {
+		return fmt.Errorf("parse price group id: %w", err)
 	}
-	if res.RowsAffected == 0 {
-		return errors.New("price group not found")
+
+	return g.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("price_group_id = ?", priceGroupIDInt).Delete(&Price{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("id = ?", priceGroupIDInt).Delete(&PriceGroup{}).Error
+	})
+}
+
+// DeletePrice soft-deletes a single price tier so stale tiers cannot be purchased.
+func (g *gormZenaoDB) DeletePrice(priceID string) error {
+	g, span := g.trace("gzdb.DeletePrice")
+	defer span.End()
+
+	priceIDInt, err := strconv.ParseUint(priceID, 10, 64)
+	if err != nil {
+		return fmt.Errorf("parse price id: %w", err)
 	}
-	return nil
+
+	return g.db.Where("id = ?", priceIDInt).Delete(&Price{}).Error
 }
 
 // CreatePrice implements zeni.DB.

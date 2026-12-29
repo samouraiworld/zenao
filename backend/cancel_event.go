@@ -47,6 +47,16 @@ func (s *ZenaoServer) CancelEvent(
 		if !slices.Contains(roles, zeni.RoleOrganizer) {
 			return errors.New("only organizers can cancel an event")
 		}
+		hasPaid, err := db.EventHasPaidTicketsOrOrders(req.Msg.EventId)
+		if err != nil {
+			return err
+		}
+		if hasPaid {
+			return connect.NewError(
+				connect.CodeFailedPrecondition,
+				errors.New("cannot cancel an event with sold paid tickets or active paid orders"),
+			)
+		}
 		return db.CancelEvent(req.Msg.EventId)
 	}); err != nil {
 		return nil, err

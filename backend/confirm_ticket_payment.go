@@ -115,10 +115,11 @@ func (s *ZenaoServer) confirmAndIssueOrder(ctx context.Context, orderID, request
 		if err := tx.UpdateOrderTicketIssue(order.ID, zeni.TicketIssueStatusIssued, ""); err != nil {
 			return err
 		}
-		if confirmed {
-			if err := tx.EnqueueOrderEmail(order.ID, zeni.OrderEmailKindPurchaseConfirmation, nowUnix); err != nil {
-				return err
-			}
+		// Enqueue both emails idempotently (order_email_outbox enforces PK uniqueness
+		// on (order_id, email_kind)) so recovery after an earlier failed issuance still
+		// delivers the purchase confirmation receipt alongside the tickets.
+		if err := tx.EnqueueOrderEmail(order.ID, zeni.OrderEmailKindPurchaseConfirmation, nowUnix); err != nil {
+			return err
 		}
 		return tx.EnqueueOrderEmail(order.ID, zeni.OrderEmailKindOrderTickets, nowUnix)
 	})

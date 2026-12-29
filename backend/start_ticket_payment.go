@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -49,6 +50,11 @@ func (s *ZenaoServer) StartTicketPayment(
 	if err := validateStartTicketPaymentRequest(s, req); err != nil {
 		return nil, err
 	}
+	parsedEventID, err := parsePositiveEventID(req.Msg.EventId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	eventID := strconv.FormatUint(parsedEventID, 10)
 
 	emails := make([]string, len(req.Msg.LineItems))
 	for i, item := range req.Msg.LineItems {
@@ -62,9 +68,26 @@ func (s *ZenaoServer) StartTicketPayment(
 		emails[i] = email
 	}
 
-	// Verify event existence and guarded-event password before inserting DB guest users.
-	if _, err := loadEventForCheckout(s.DB.WithContext(ctx), req.Msg.EventId, req.Msg.Password); err != nil {
+	// Verify event existence and guarded-event password ONCE strictly outside
+	// any DB write transaction (and before inserting DB guest users).
+	initialEvt, err := s.DB.WithContext(ctx).GetEvent(eventID)
+	if err != nil {
 		return nil, err
+	}
+	if initialEvt == nil {
+		return nil, errors.New("event not found")
+	}
+	if initialEvt.PasswordHash != "" {
+		if req.Msg.Password == "" {
+			return nil, errors.New("invalid password")
+		}
+		valid, err := s.verifyEventPassword(ctx, req.Header(), req.Peer().Addr, initialEvt.ID, initialEvt.PasswordHash, req.Msg.Password)
+		if err != nil {
+			return nil, err
+		}
+		if !valid {
+			return nil, errors.New("invalid password")
+		}
 	}
 
 	attendeesUsers, err := s.EnsureUsersFromEmails(ctx, emails)
@@ -87,11 +110,11 @@ func (s *ZenaoServer) StartTicketPayment(
 
 	if err := s.DB.TxWithSpan(ctx, "db.StartTicketPayment", func(tx zeni.DB) error {
 		// Acquire the SQLite write lock before reading inventory.
-		if err := tx.DeleteExpiredTicketHolds(req.Msg.EventId, nowUnix); err != nil {
+		if err := tx.DeleteExpiredTicketHolds(eventID, nowUnix); err != nil {
 			return err
 		}
 
-		priceGroups, err := tx.GetPriceGroupsByEvent(req.Msg.EventId)
+		priceGroups, err := tx.GetPriceGroupsByEvent(eventID)
 		if err != nil {
 			return err
 		}
@@ -104,9 +127,23 @@ func (s *ZenaoServer) StartTicketPayment(
 			return err
 		}
 
-		evt, err = loadEventForCheckout(tx, req.Msg.EventId, req.Msg.Password)
+		evt, err = tx.GetEvent(eventID)
 		if err != nil {
 			return err
+		}
+		if evt == nil {
+			return errors.New("event not found")
+		}
+		if evt.PasswordHash != initialEvt.PasswordHash {
+			return errors.New("event password changed, please retry")
+		}
+
+		evtCommunity, err := tx.GetEventCommunity(evt.ID)
+		if err != nil {
+			return err
+		}
+		if evtCommunity == nil || cart.paymentAccount == nil || cart.paymentAccount.CommunityID != evtCommunity.ID {
+			return errors.New("payment account does not belong to the event community")
 		}
 
 		paymentProvider, ok = s.PaymentProviders[cart.paymentAccount.PlatformType]
@@ -279,7 +316,10 @@ func validateStartTicketPaymentRequest(
 		return errors.New("app base url is not configured")
 	}
 	if req.Msg.EventId == "" {
-		return errors.New("event id is required")
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("event id is required"))
+	}
+	if _, err := parsePositiveEventID(req.Msg.EventId); err != nil {
+		return connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	if len(req.Msg.LineItems) == 0 {
 		return errors.New("line items are required")
@@ -301,30 +341,6 @@ func validateStartTicketPaymentRequest(
 	}
 	_, err := buildCallbackURL(s.AppBaseURL, req.Msg.CancelPath)
 	return err
-}
-
-func loadEventForCheckout(tx zeni.DB, eventID string, password string) (*zeni.Event, error) {
-	evt, err := tx.GetEvent(eventID)
-	if err != nil {
-		return nil, err
-	}
-	if evt == nil {
-		return nil, errors.New("event not found")
-	}
-	if evt.PasswordHash == "" {
-		return evt, nil
-	}
-	valid, err := tx.ValidatePassword(&zenaov1.ValidatePasswordRequest{
-		EventId:  eventID,
-		Password: password,
-	})
-	if err != nil {
-		return nil, err
-	}
-	if !valid {
-		return nil, errors.New("invalid password")
-	}
-	return evt, nil
 }
 
 func buildCheckoutCart(items []*zenaov1.StartTicketPaymentLineItem, prices map[string]*zeni.Price, priceGroups map[string]*zeni.PriceGroup) (*checkoutCart, error) {

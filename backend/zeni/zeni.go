@@ -422,8 +422,10 @@ type DB interface {
 	CreatePriceGroup(eventID string, capacity uint32) (*PriceGroup, error)
 	GetPriceGroupsByEvent(eventID string) ([]*PriceGroup, error)
 	UpdatePriceGroupCapacity(priceGroupID string, capacity uint32) error
+	DeletePriceGroup(priceGroupID string) error
 	CreatePrice(paymentAccount *PaymentAccount, price *Price) (*Price, error)
 	UpdatePrice(paymentAccount *PaymentAccount, price *Price) error
+	DeletePrice(priceID string) error
 	CreateOrder(order *Order, attendees []*OrderAttendee) (*Order, error)
 	GetOrder(orderID string) (*Order, error)
 	ListOrdersByBuyer(buyerID string) ([]*Order, error)
@@ -447,6 +449,7 @@ type DB interface {
 	DeleteExpiredTicketHolds(eventID string, nowUnix int64) error
 	EventHasTicketsForUsers(eventID string, userIDs []string) (bool, error)
 	EventHasActiveHoldsForUsers(eventID string, userIDs []string, nowUnix int64) (bool, error)
+	EventHasPaidTicketsOrOrders(eventID string) (bool, error)
 	CountEventSoldTickets(eventID string, priceGroupID string) (uint32, error)
 	CountActiveTicketHolds(eventID string, priceGroupID string, nowUnix int64) (uint32, error)
 	ListOrderAttendeeTicketIDs(orderID string) ([]string, error)
