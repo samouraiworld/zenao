@@ -46,23 +46,25 @@ function CommunityEvents({ communityId, now: _now }: CommunityEventsProps) {
   });
 
   const sortDescendingEvents = useMemo(() => {
-    return events.sort((a, b) => {
+    return [...events].sort((a, b) => {
       return Number(b.startDate) - Number(a.startDate);
     });
   }, [events]);
 
   const upcomingEvents = useMemo(
     () =>
-      sortDescendingEvents.filter((evt) => {
-        return Number(evt.endDate) * 1000 >= BigInt(Date.now());
-      }),
+      [
+        ...sortDescendingEvents.filter((evt) => {
+          return Number(evt.endDate) * 1000 >= Date.now();
+        }),
+      ].reverse(),
     [sortDescendingEvents],
   );
 
   const pastEvents = useMemo(
     () =>
       sortDescendingEvents.filter((evt) => {
-        return Number(evt.endDate) * 1000 < BigInt(Date.now());
+        return Number(evt.endDate) * 1000 < Date.now();
       }),
     [sortDescendingEvents],
   );
@@ -79,7 +81,7 @@ function CommunityEvents({ communityId, now: _now }: CommunityEventsProps) {
           </TabsList>
           <TabsContent value="upcoming">
             <div className="flex flex-col gap-0">
-              {upcomingEvents.reverse().length === 0 && (
+              {upcomingEvents.length === 0 && (
                 <EmptyList
                   title={t("no-events-title")}
                   description={t("no-events-description")}

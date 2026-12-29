@@ -27,6 +27,8 @@ type EventTicketScannerProps = {
   eventData: SafeEventInfo;
 };
 
+const SCAN_DEDUP_COOLDOWN_MS = 3_000;
+
 const ticketSecretSchema = z
   .string()
   .refine((value) => Buffer.from(value, "base64").length === 32, {
@@ -62,6 +64,11 @@ export function EventTicketScanner({
   const [scannerError, setScannerError] = useState<string | null>(null);
   const [torch, setTorch] = useState(false);
   const cameraContainerRef = useRef<HTMLDivElement>(null);
+  const processingScanRef = useRef(false);
+  const lastScannedRef = useRef<{
+    value: string;
+    cooldownUntil: number;
+  } | null>(null);
 
   // React doesn't reliably set the `muted` *attribute* on <video> elements, so
   // Android Chrome blocks autoplay and the react-webcam preview stays black
@@ -92,7 +99,18 @@ export function EventTicketScanner({
     });
   };
 
+  const handleConfirmationDialogOpenChange = (open: boolean) => {
+    setConfirmationDialogOpen(open);
+    if (!open && lastScannedRef.current) {
+      lastScannedRef.current = {
+        ...lastScannedRef.current,
+        cooldownUntil: Date.now() + SCAN_DEDUP_COOLDOWN_MS,
+      };
+    }
+  };
+
   const handleQRCodeValue = async (value: string) => {
+    processingScanRef.current = true;
     setError(null);
     setIsLoading(true);
 
@@ -148,6 +166,7 @@ export function EventTicketScanner({
         setError(t("check-in-confirmation-dialog.description-error"));
       }
     } finally {
+      processingScanRef.current = false;
       setConfirmationDialogOpen(true);
       setIsLoading(false);
     }
@@ -166,7 +185,7 @@ export function EventTicketScanner({
       </div>
       <CheckinConfirmationDialog
         open={confirmDialogOpen}
-        onOpenChange={setConfirmationDialogOpen}
+        onOpenChange={handleConfirmationDialogOpenChange}
         error={error}
       />
 
@@ -185,11 +204,29 @@ export function EventTicketScanner({
               // loading/dialog state rather than stopping the stream, to avoid
               // re-initialising the camera (slow and flickery on mobile).
               onUpdate={(_err, result) => {
-                if (!result || isLoading || confirmDialogOpen) {
+                if (
+                  !result ||
+                  isLoading ||
+                  processingScanRef.current ||
+                  confirmDialogOpen
+                ) {
                   return;
                 }
+                const scannedValue = result.getText();
+                const now = Date.now();
+                if (
+                  lastScannedRef.current &&
+                  lastScannedRef.current.value === scannedValue &&
+                  now < lastScannedRef.current.cooldownUntil
+                ) {
+                  return;
+                }
+                lastScannedRef.current = {
+                  value: scannedValue,
+                  cooldownUntil: now + SCAN_DEDUP_COOLDOWN_MS,
+                };
                 setScannerError(null);
-                handleQRCodeValue(result.getText());
+                void handleQRCodeValue(scannedValue);
               }}
               onError={(err) => {
                 console.error("scanner camera error", err);

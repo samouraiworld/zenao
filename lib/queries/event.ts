@@ -35,10 +35,10 @@ export const fetchUnlockedEvent = async (
     let effectiveTeamId: string | null | undefined = opts?.teamId;
     if (opts?.token !== undefined) {
       token = opts.token;
-    } else if (stored?.getToken) {
+    } else if (typeof stored?.getToken === "function") {
       token = await stored.getToken();
       effectiveTeamId = stored.teamId;
-    } else if (opts?.getToken) {
+    } else if (typeof opts?.getToken === "function") {
       token = await opts.getToken();
     }
 
@@ -77,7 +77,8 @@ export const eventGatekeepersEmails = (
       return withSpan(
         `query:backend:event:${eventId}:gatekeepers`,
         async () => {
-          const token = await getToken();
+          const token =
+            typeof getToken === "function" ? await getToken() : null;
 
           if (!token) {
             throw new Error("not authenticated");

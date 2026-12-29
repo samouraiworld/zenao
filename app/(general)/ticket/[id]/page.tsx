@@ -1,4 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
+import { dehydrate, HydrationBoundary } from "@tanstack/react-query";
 import { notFound } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { TicketsInfo } from "./tickets-info";
@@ -57,17 +58,21 @@ export default async function TicketsPage({ params }: PageProps) {
     notFound();
   }
 
-  queryClient.prefetchQuery(eventTickets(id, getToken));
+  await queryClient.prefetchQuery(
+    eventTickets(id, undefined, { token, userId }),
+  );
 
   return (
-    <ScreenContainer
-      background={{
-        src: eventData.imageUri,
-        width: imageWidth,
-        height: imageHeight,
-      }}
-    >
-      <TicketsInfo id={id} />
-    </ScreenContainer>
+    <HydrationBoundary state={dehydrate(queryClient)}>
+      <ScreenContainer
+        background={{
+          src: eventData.imageUri,
+          width: imageWidth,
+          height: imageHeight,
+        }}
+      >
+        <TicketsInfo id={id} initialUserId={userId ?? undefined} />
+      </ScreenContainer>
+    </HydrationBoundary>
   );
 }

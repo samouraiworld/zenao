@@ -45,6 +45,29 @@ export function ExclusiveEventGuard({
   children,
   exclusive,
 }: ExclusiveEventGuardProps) {
+  // Fast path for public events: render children directly on SSR and client
+  // without waiting for Clerk `isLoaded`, preserving SSR HTML and JSON-LD.
+  if (!exclusive) {
+    return (
+      <EventPasswordProvider password="" eventId={eventId}>
+        {children}
+      </EventPasswordProvider>
+    );
+  }
+
+  return (
+    <GuardedEventGate eventId={eventId} title={title} imageUri={imageUri}>
+      {children}
+    </GuardedEventGate>
+  );
+}
+
+function GuardedEventGate({
+  eventId,
+  title,
+  imageUri,
+  children,
+}: Omit<ExclusiveEventGuardProps, "exclusive">) {
   const { getToken, userId, isLoaded } = useAuth();
   const { activeAccount } = useActiveAccount();
   const teamId = activeAccount?.type === "team" ? activeAccount.id : undefined;
@@ -93,7 +116,7 @@ export function ExclusiveEventGuard({
   }, [eventId]);
 
   useEffect(() => {
-    if (!exclusive || !isLoaded) {
+    if (!isLoaded) {
       return;
     }
     if (!isMember) {
@@ -130,7 +153,6 @@ export function ExclusiveEventGuard({
       cancelled = true;
     };
   }, [
-    exclusive,
     isLoaded,
     isMember,
     canAccess,
@@ -175,8 +197,7 @@ export function ExclusiveEventGuard({
     }
   };
 
-  const pass =
-    isLoaded && (!exclusive || (isMember && memberUnlocked) || canAccess);
+  const pass = isLoaded && ((isMember && memberUnlocked) || canAccess);
 
   if (pass) {
     return (
@@ -187,7 +208,7 @@ export function ExclusiveEventGuard({
   }
 
   const waitingForMemberUnlock = Boolean(
-    exclusive && isLoaded && isMember && !memberUnlocked,
+    isLoaded && isMember && !memberUnlocked,
   );
 
   return (
@@ -196,6 +217,8 @@ export function ExclusiveEventGuard({
         <div className="w-full max-w-[512px]">
           <EventImage
             src={imageUri}
+            seed={eventId}
+            posterLabel={title}
             sizes="(max-width: 768px) 100vw,
             (max-width: 1200px) 50vw,
             33vw"

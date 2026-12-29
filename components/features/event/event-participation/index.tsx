@@ -170,7 +170,7 @@ EventParticipation.Participant = function EventParticipationParticipant() {
   );
 
   const { data: ordersData } = useQuery({
-    ...userOrders(getToken),
+    ...userOrders(getToken, { userId }),
     enabled: !!userId && isParticipant && isPaidEvent,
   });
 

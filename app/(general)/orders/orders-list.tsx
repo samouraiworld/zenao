@@ -11,15 +11,24 @@ import { userOrders } from "@/lib/queries/order";
 import { eventOptions } from "@/lib/queries/event";
 import { formatPrice } from "@/lib/pricing";
 
-export function OrdersList() {
-  const { getToken } = useAuth();
+type OrdersListProps = {
+  initialUserId?: string;
+};
+
+export function OrdersList({ initialUserId }: OrdersListProps) {
+  const { getToken, userId, isLoaded } = useAuth();
+  const effectiveUserId = isLoaded
+    ? (userId ?? null)
+    : (userId ?? initialUserId ?? null);
   const t = useTranslations("orders");
   const tOrder = useTranslations("order");
-  const { data } = useSuspenseQuery(userOrders(getToken));
+  const { data } = useSuspenseQuery(
+    userOrders(getToken, { userId: effectiveUserId }),
+  );
   const orders = data.orders ?? [];
 
   const eventQueries = useQueries({
-    queries: orders.map((order) => eventOptions(order.eventId)),
+    queries: orders.map((order) => eventOptions(order.eventId, { getToken })),
   });
 
   return (

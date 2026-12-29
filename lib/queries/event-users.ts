@@ -27,9 +27,9 @@ async function resolveRoleAuth(
   let teamId: string | null | undefined = opts?.teamId;
   if (opts?.token !== undefined) {
     token = opts.token;
-  } else if (opts?.getToken) {
+  } else if (typeof opts?.getToken === "function") {
     token = await opts.getToken();
-  } else if (stored?.getToken) {
+  } else if (typeof stored?.getToken === "function") {
     token = await stored.getToken();
   }
   if (teamId === undefined && stored && "teamId" in stored) {

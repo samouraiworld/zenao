@@ -26,16 +26,29 @@ import { formatPrice } from "@/lib/pricing";
 
 type OrderDetailsProps = {
   orderId: string;
+  initialUserId?: string;
 };
 
-export function OrderDetails({ orderId }: OrderDetailsProps) {
-  const { getToken } = useAuth();
+export function OrderDetails({ orderId, initialUserId }: OrderDetailsProps) {
+  const { getToken, userId, isLoaded } = useAuth();
+  const effectiveUserId = isLoaded
+    ? (userId ?? null)
+    : (userId ?? initialUserId ?? null);
   const t = useTranslations("order");
 
-  const { data: orderData } = useSuspenseQuery(orderDetails(orderId, getToken));
+  const {
+    data: orderData,
+    refetch,
+    isFetching,
+  } = useSuspenseQuery(
+    orderDetails(orderId, getToken, { userId: effectiveUserId }),
+  );
   const order = orderData.order;
   const tickets = orderData.tickets ?? [];
-  const isPaid = tickets.length > 0;
+  const attendees = orderData.attendees ?? [];
+  const isPaid = order?.status === "success";
+  const hasTickets = tickets.length > 0;
+  const ticketQuantity = hasTickets ? tickets.length : attendees.length;
 
   const { data: event } = useSuspenseQuery(
     eventOptions(order?.eventId ?? "", { getToken }),
@@ -82,7 +95,7 @@ export function OrderDetails({ orderId }: OrderDetailsProps) {
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Text className="font-semibold">{t("quantity-label")}</Text>
-            <Text variant="secondary">{tickets.length}</Text>
+            <Text variant="secondary">{ticketQuantity}</Text>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Text className="font-semibold">{t("total-label")}</Text>
@@ -133,6 +146,32 @@ export function OrderDetails({ orderId }: OrderDetailsProps) {
             </div>
           </div>
         )
+      ) : !hasTickets ? (
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-6 dark:border-emerald-900/50 dark:bg-emerald-950/40">
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-1">
+              <Heading level={2} size="lg">
+                {t("payment-confirmed-tickets-pending-title")}
+              </Heading>
+              <Text variant="secondary">
+                {t("payment-confirmed-tickets-pending-description")}
+              </Text>
+            </div>
+            <div className="flex flex-wrap gap-3">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isFetching}
+                onClick={() => void refetch()}
+              >
+                {t("check-tickets-again")}
+              </Button>
+              <Link href={`/event/${order?.eventId ?? ""}`}>
+                <Button variant="outline">{t("view-event")}</Button>
+              </Link>
+            </div>
+          </div>
+        </div>
       ) : (
         <Carousel>
           <CarouselContent>

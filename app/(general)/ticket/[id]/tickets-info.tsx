@@ -21,12 +21,18 @@ import { resolveEventTimezone } from "@/lib/event-location";
 
 type TicketsInfoProps = {
   id: string;
+  initialUserId?: string;
 };
 
-export function TicketsInfo({ id }: TicketsInfoProps) {
-  const { getToken } = useAuth();
+export function TicketsInfo({ id, initialUserId }: TicketsInfoProps) {
+  const { getToken, userId, isLoaded } = useAuth();
+  const effectiveUserId = isLoaded
+    ? (userId ?? null)
+    : (userId ?? initialUserId ?? null);
   const { data: event } = useSuspenseQuery(eventOptions(id, { getToken }));
-  const { data: tickets } = useSuspenseQuery(eventTickets(id, getToken));
+  const { data: tickets } = useSuspenseQuery(
+    eventTickets(id, getToken, { userId: effectiveUserId }),
+  );
 
   const location = makeLocationFromEvent(event.location);
   const eventTimezone = resolveEventTimezone(location, event.timezone);

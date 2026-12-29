@@ -33,10 +33,10 @@ async function resolveSocialFeedAuth(
     auth?.teamId !== undefined ? auth.teamId : teamId;
   if (auth?.token !== undefined) {
     token = auth.token;
-  } else if (stored?.getToken) {
+  } else if (typeof stored?.getToken === "function") {
     token = await stored.getToken();
     effectiveTeamId = stored.teamId;
-  } else if (auth?.getToken) {
+  } else if (typeof auth?.getToken === "function") {
     token = await auth.getToken();
   }
 
@@ -179,9 +179,12 @@ export const pollInfo = (
   userId: string,
   teamId?: string | null,
   auth?: SocialFeedAuthOpts,
-) =>
-  queryOptions({
-    queryKey: ["poll", pollId],
+) => {
+  const effectiveTeamId =
+    auth?.teamId !== undefined ? auth.teamId : (teamId ?? null);
+
+  return queryOptions({
+    queryKey: ["poll", pollId, userId, effectiveTeamId],
     queryFn: async () => {
       return withSpan(`query:backend:poll:${pollId}:${userId}`, async () => {
         const { headers, password } = await resolveSocialFeedAuth(
@@ -204,3 +207,4 @@ export const pollInfo = (
       });
     },
   });
+};
