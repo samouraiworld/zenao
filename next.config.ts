@@ -18,7 +18,9 @@ const ipfsGateway = new URL(
 const nextConfig: NextConfig = {
   env: {
     NEXT_APP_VERSION: packageJson.version,
-    NEXT_PUBLIC_STRIPE_DASHBOARD_URL: "https://dashboard.stripe.com",
+    NEXT_PUBLIC_STRIPE_DASHBOARD_URL:
+      process.env.NEXT_PUBLIC_STRIPE_DASHBOARD_URL ||
+      "https://dashboard.stripe.com",
   },
   /* config options here */
   images: {
@@ -128,12 +130,12 @@ const nextConfig: NextConfig = {
 
     const cspDirectives = [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://js.stripe.com https://*.clerk.accounts.dev https://clerk.zenao.io https://challenges.cloudflare.com https://plausible.io",
+      `script-src 'self' 'unsafe-inline'${isDevelopment ? " 'unsafe-eval'" : ""} https://js.stripe.com https://*.clerk.accounts.dev https://clerk.zenao.io https://challenges.cloudflare.com https://plausible.io`,
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "img-src 'self' data: blob: https: http:",
       "font-src 'self' https://fonts.gstatic.com",
       `connect-src 'self'${backendCspOrigin ? ` ${backendCspOrigin}` : ""} https://*.clerk.accounts.dev https://clerk.zenao.io https://*.clerk.com https://*.sentry.io https://*.ingest.sentry.io https://sentry.samourai.pro ${ipfsGateway.origin} https://api.stripe.com https://plausible.io wss://*.clerk.accounts.dev wss://clerk.zenao.io https://tile.openstreetmap.org https://nominatim.openstreetmap.org`,
-      "frame-src 'self' https://js.stripe.com https://*.clerk.accounts.dev https://challenges.cloudflare.com",
+      "frame-src 'self' https://js.stripe.com https://*.clerk.accounts.dev https://challenges.cloudflare.com https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com",
       "worker-src 'self' blob:",
       `media-src 'self' blob: ${ipfsGateway.origin}`,
       "object-src 'none'",

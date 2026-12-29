@@ -63,10 +63,31 @@ func (s *ZenaoServer) EntitiesWithRoles(ctx context.Context, req *connect.Reques
 		if err != nil {
 			return err
 		}
+		if len(entities) == 0 {
+			return nil
+		}
+
+		keys := make([]zeni.EntityKey, len(entities))
+		for i, e := range entities {
+			keys[i] = zeni.EntityKey{
+				EntityType: e.EntityType,
+				EntityID:   e.EntityID,
+			}
+		}
+
+		rolesByEntity, err := tx.EntitiesRoles(keys, req.Msg.Org.EntityType, req.Msg.Org.EntityId)
+		if err != nil {
+			return err
+		}
+
+		res = make([]*zenaov1.EntityWithRoles, 0, len(entities))
 		for _, e := range entities {
-			roles, err := tx.EntityRoles(e.EntityType, e.EntityID, req.Msg.Org.EntityType, req.Msg.Org.EntityId)
-			if err != nil {
-				return err
+			roles := rolesByEntity[zeni.EntityKey{
+				EntityType: e.EntityType,
+				EntityID:   e.EntityID,
+			}]
+			if roles == nil {
+				roles = []string{}
 			}
 			res = append(res, &zenaov1.EntityWithRoles{
 				EntityType: e.EntityType,

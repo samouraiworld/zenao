@@ -271,6 +271,11 @@ type PaymentAccount struct {
 	Country         string
 }
 
+type EntityKey struct {
+	EntityType string
+	EntityID   string
+}
+
 type EntityRole struct {
 	CreatedAt  time.Time
 	DeletedAt  time.Time
@@ -403,6 +408,7 @@ type DB interface {
 	EditUser(userID string, req *zenaov1.EditUserRequest) error
 	PromoteUser(userID string, plan Plan) error
 	EntityRoles(entityType string, entityID string, orgType string, orgID string) ([]string, error)
+	EntitiesRoles(entities []EntityKey, orgType string, orgID string) (map[EntityKey][]string, error)
 	EntitiesWithRoles(orgType string, orgID string, roles []string) ([]*EntityRole, error)
 	CountEntities(orgType string, orgID string, entityType string, role string) (uint32, error)
 	GetAllUsers() ([]*User, error)
