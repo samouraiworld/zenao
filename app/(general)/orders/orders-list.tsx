@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useSuspenseQuery, useQueries } from "@tanstack/react-query";
 import { useAuth } from "@clerk/nextjs";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import Heading from "@/components/widgets/texts/heading";
 import Text from "@/components/widgets/texts/text";
 import { OrderStatusBadge } from "@/components/features/order/order-status-badge";
@@ -22,6 +22,7 @@ export function OrdersList({ initialUserId }: OrdersListProps) {
     : (userId ?? initialUserId ?? null);
   const t = useTranslations("orders");
   const tOrder = useTranslations("order");
+  const locale = useLocale();
   const { data } = useSuspenseQuery(
     userOrders(getToken, { userId: effectiveUserId }),
   );
@@ -50,7 +51,7 @@ export function OrdersList({ initialUserId }: OrdersListProps) {
             const totalLabel = formatPrice(
               order.amountMinor,
               order.currencyCode,
-              { freeLabel: tOrder("free") },
+              { freeLabel: tOrder("free"), locale },
             );
 
             const eventQuery = eventQueries[index];

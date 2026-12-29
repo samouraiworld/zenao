@@ -6,7 +6,8 @@
     "submit-post": "submit post",
     "pick-date": "Pick date",
     "pick-time": "Pick time",
-    "switch-language": "Switch language"
+    "switch-language": "Switch language",
+    "user-menu": "Open account menu"
   },
   "images": {
     "community-banner": "Community banner image",
@@ -50,9 +51,13 @@
     "create-event": "Create Event",
     "quick-menu-aria-label": "quick menu create",
     "go-back": "Go back",
+    "primary-nav-aria-label": "Main navigation",
     "footer": {
       "tagline": "Made with ❤️ by Samourai.world crew",
-      "report-bug": "Report a bug"
+      "report-bug": "Report a bug",
+      "x-aria-label": "Zenao on X (opens in a new tab)",
+      "github-aria-label": "Zenao on GitHub (opens in a new tab)",
+      "discord-aria-label": "Zenao on Discord (opens in a new tab)"
     }
   },
   "home": {
@@ -81,6 +86,7 @@
     "pricing-paid-rate": "{fee} per ticket",
     "pricing-paid-rate-disabled": "Fee-only on launch",
     "pricing-paid-desc-active": "Applied per paid ticket on top of standard Stripe processing fees. On a €25.00 ticket: {exampleFee} platform fee.",
+    "pricing-paid-desc-zero-fee": "Zero platform fee per paid ticket — only standard Stripe processing fees apply.",
     "pricing-paid-desc-inactive": "Only a small per-ticket platform fee when paid ticketing is active for your organization—never a monthly subscription.",
     "pricing-currencies-label": "SUPPORTED CURRENCIES",
     "manifesto-quote": "Quiet precision for hosts. Instant passes for guests."
@@ -165,6 +171,7 @@
     "checkout-total-label": "Total",
     "checkout-buyer-label": "Buyer and participant",
     "checkout-guest-label": "Guest",
+    "checkout-guest-email-aria-label": "Guest {index} email",
     "checkout-buyer-fallback": "Logged-in attendee",
     "checkout-quantity-decrease": "Decrease quantity",
     "checkout-quantity-increase": "Increase quantity",
@@ -508,11 +515,12 @@
   "event-card": {
     "exclusive-event": "Exclusive event",
     "discoverable-tooltip": "This event is discoverable by everyone.",
-    "hidden-tooltip": "This event is only visible for you.",
+    "hidden-tooltip": "Unlisted event: hidden from Discover, but accessible to anyone with the link. Enable password protection to keep it private.",
     "hosted-by": "Hosted by:"
   },
   "event-protection-guard": {
     "description": "This event is exclusive to certain participants. You need a password to access information.",
+    "password-label": "Event password",
     "password-placeholder": "Enter the password...",
     "access-button": "Access event",
     "toast-access-invalid-password": "Invalid password !",
@@ -568,7 +576,8 @@
         "form-field-image": {
           "error-filesize-exceeds-limit": "File size exceeds limit of {size} MB.",
           "error-no-file-selected": "No file selected.",
-          "error-uploading-file": "Trouble uploading file!"
+          "error-uploading-file": "Trouble uploading file!",
+          "upload-image-aria-label": "Upload image"
         },
         "form-field-date-picker": {
           "pick-date-aria-label": "Pick date"
@@ -1024,7 +1033,11 @@
     "data-table": {
       "pagination": {
         "rows-per-page": "Rows per page",
-        "page-of": "Page {page} of {pages}"
+        "page-of": "Page {page} of {pages}",
+        "first-page": "Go to first page",
+        "previous-page": "Go to previous page",
+        "next-page": "Go to next page",
+        "last-page": "Go to last page"
       }
     }
   }

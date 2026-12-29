@@ -135,7 +135,7 @@ export default function DashboardFormDescription() {
   };
 
   return (
-    <Card className="rounded px-3 border-custom-input-border">
+    <Card className="rounded px-3 border-custom-input-border focus-within:ring-2 focus-within:ring-ring">
       <div className="flex flex-col gap-4 relative">
         <Tabs defaultValue="write" className="w-full">
           <div className="flex flex-row items-center justify-between">
@@ -161,7 +161,7 @@ export default function DashboardFormDescription() {
                 placeholder={t("description-placeholder")}
                 className={cn(
                   "bg-transparent",
-                  "mt-6 focus-visible:ring-transparent w-full placeholder:text-secondary-color",
+                  "mt-6 rounded-sm focus-visible:ring-2 focus-visible:ring-ring w-full placeholder:text-secondary-color",
                 )}
                 maxLength={10000}
                 wordCounter

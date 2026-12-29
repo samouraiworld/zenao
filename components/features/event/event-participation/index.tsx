@@ -227,15 +227,16 @@ EventParticipation.Participant = function EventParticipationParticipant() {
           <SignedIn>
             <Link
               href={`/ticket/${eventId}`}
-              className="text-[var(--vermilion-text)] underline"
+              className="text-[var(--vermilion-text)] underline rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {t("see-ticket")}
             </Link>
           </SignedIn>
           <SignedOut>
             <SignInButton forceRedirectUrl={`/ticket/${eventId}`}>
-              <Text
-                className="text-main underline"
+              <Button
+                variant="link"
+                className="h-auto p-0 text-[var(--vermilion-text)] underline"
                 onClick={() => {
                   trackEvent("SignInClick", {
                     props: { context: "see-ticket" },
@@ -243,7 +244,7 @@ EventParticipation.Participant = function EventParticipationParticipant() {
                 }}
               >
                 {t("login-to-see-tickets")}
-              </Text>
+              </Button>
             </SignInButton>
           </SignedOut>
           {/* TODO: create a clean decount timer */}

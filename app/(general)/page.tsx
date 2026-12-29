@@ -230,16 +230,18 @@ export default async function Home() {
                   {t("pricing-paid-label")}
                 </span>
                 <p className="text-3xl sm:text-4xl font-semibold tracking-tight text-foreground">
-                  {policy.paidEventsEnabled && policy.platformFeeBps > 0
+                  {policy.paidEventsEnabled
                     ? t("pricing-paid-rate", { fee: paidRateFormatted })
                     : t("pricing-paid-rate-disabled")}
                 </p>
                 <Text variant="secondary" size="sm" className="leading-relaxed">
-                  {policy.paidEventsEnabled && policy.platformFeeBps > 0
-                    ? t("pricing-paid-desc-active", {
-                        exampleFee: exampleFeeFormatted,
-                      })
-                    : t("pricing-paid-desc-inactive")}
+                  {!policy.paidEventsEnabled
+                    ? t("pricing-paid-desc-inactive")
+                    : policy.platformFeeBps > 0
+                      ? t("pricing-paid-desc-active", {
+                          exampleFee: exampleFeeFormatted,
+                        })
+                      : t("pricing-paid-desc-zero-fee")}
                 </Text>
               </div>
               <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-border">

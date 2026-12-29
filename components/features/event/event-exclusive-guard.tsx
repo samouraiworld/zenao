@@ -247,6 +247,8 @@ function GuardedEventGate({
               <FormFieldInputString
                 control={form.control}
                 name="password"
+                label={t("password-label")}
+                labelClassName="sr-only"
                 placeholder={t("password-placeholder")}
                 inputType="password"
               />

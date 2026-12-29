@@ -6,7 +6,8 @@
     "submit-post": "enviar publicación",
     "pick-date": "Elegir fecha",
     "pick-time": "Elegir hora",
-    "switch-language": "Cambiar idioma"
+    "switch-language": "Cambiar idioma",
+    "user-menu": "Abrir el menú de la cuenta"
   },
   "images": {
     "community-banner": "Imagen de portada de la comunidad",
@@ -50,9 +51,13 @@
     "create-event": "Crear evento",
     "quick-menu-aria-label": "menú rápido crear",
     "go-back": "Volver",
+    "primary-nav-aria-label": "Navegación principal",
     "footer": {
       "tagline": "Hecho con ❤️ por el equipo de Samourai.world",
-      "report-bug": "Reportar un error"
+      "report-bug": "Reportar un error",
+      "x-aria-label": "Zenao en X (se abre en una nueva pestaña)",
+      "github-aria-label": "Zenao en GitHub (se abre en una nueva pestaña)",
+      "discord-aria-label": "Zenao en Discord (se abre en una nueva pestaña)"
     }
   },
   "home": {
@@ -81,6 +86,7 @@
     "pricing-paid-rate": "{fee} por entrada",
     "pricing-paid-rate-disabled": "Solo comisión por venta",
     "pricing-paid-desc-active": "Aplicado por entrada de pago además de las tarifas estándar de Stripe. En una entrada de 25,00 €: {exampleFee} de tarifa de plataforma.",
+    "pricing-paid-desc-zero-fee": "Sin comisión de plataforma por entrada de pago: solo se aplican las tarifas estándar de Stripe.",
     "pricing-paid-desc-inactive": "Solo una pequeña comisión por entrada vendida cuando las entradas de pago están activas: nunca una suscripción fija.",
     "pricing-currencies-label": "MONEDAS COMPATIBLES",
     "manifesto-quote": "Precisión sobria para organizar. Un pase nítido para entrar."
@@ -165,6 +171,7 @@
     "checkout-total-label": "Total",
     "checkout-buyer-label": "Comprador y participante",
     "checkout-guest-label": "Invitado",
+    "checkout-guest-email-aria-label": "Correo del invitado {index}",
     "checkout-buyer-fallback": "Asistente conectado",
     "checkout-quantity-decrease": "Disminuir cantidad",
     "checkout-quantity-increase": "Aumentar cantidad",
@@ -508,11 +515,12 @@
   "event-card": {
     "exclusive-event": "Evento exclusivo",
     "discoverable-tooltip": "Este evento es descubrible por todos.",
-    "hidden-tooltip": "Este evento solo es visible para ti.",
+    "hidden-tooltip": "Evento no listado: oculto en Descubrir, pero accesible para cualquier persona con el enlace. Activa la protección con contraseña para mantenerlo privado.",
     "hosted-by": "Organizado por:"
   },
   "event-protection-guard": {
     "description": "Este evento es exclusivo para ciertos participantes. Necesitas una contraseña para acceder a la información.",
+    "password-label": "Contraseña del evento",
     "password-placeholder": "Introduce la contraseña...",
     "access-button": "Acceder al evento",
     "toast-access-invalid-password": "¡Contraseña inválida!",
@@ -568,7 +576,8 @@
         "form-field-image": {
           "error-filesize-exceeds-limit": "El tamaño del archivo excede el límite de {size} MB.",
           "error-no-file-selected": "Ningún archivo seleccionado.",
-          "error-uploading-file": "¡Error al subir el archivo!"
+          "error-uploading-file": "¡Error al subir el archivo!",
+          "upload-image-aria-label": "Subir imagen"
         },
         "form-field-date-picker": {
           "pick-date-aria-label": "Elegir fecha"
@@ -1024,7 +1033,11 @@
     "data-table": {
       "pagination": {
         "rows-per-page": "Filas por página",
-        "page-of": "Página {page} de {pages}"
+        "page-of": "Página {page} de {pages}",
+        "first-page": "Ir a la primera página",
+        "previous-page": "Ir a la página anterior",
+        "next-page": "Ir a la página siguiente",
+        "last-page": "Ir a la última página"
       }
     }
   }

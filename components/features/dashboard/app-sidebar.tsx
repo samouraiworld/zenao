@@ -38,7 +38,8 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                 hover:bg-transparent
                 hover:text-inherit
                 active:bg-transparent
-                focus-visible:ring-0
+                focus-visible:ring-2
+                focus-visible:ring-ring
               "
               size="lg"
             >

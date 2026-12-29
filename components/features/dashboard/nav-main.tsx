@@ -170,7 +170,6 @@ const NavItemCollapsed = ({
               <SidebarMenuSubButton
                 key={subItem.title}
                 asChild
-                className="focus-visible:ring-0"
                 isActive={isActive(subItem.url)}
               >
                 <Link

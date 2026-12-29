@@ -255,7 +255,7 @@ export const EventForm: React.FC<EventFormProps> = ({
             name="title"
             className={cn(
               "font-semibold text-3xl overflow-hidden bg-transparent",
-              "border-0 focus-visible:ring-transparent p-0 w-full placeholder:text-secondary-color",
+              "border-0 rounded-sm focus-visible:ring-2 focus-visible:ring-ring p-0 w-full placeholder:text-secondary-color",
             )}
             placeholder={t("title-placeholder")}
             maxLength={140}
@@ -267,7 +267,7 @@ export const EventForm: React.FC<EventFormProps> = ({
             }}
             wordCounter
           />
-          <Card className="rounded px-3 border-custom-input-border">
+          <Card className="rounded px-3 border-custom-input-border focus-within:ring-2 focus-within:ring-ring">
             <div className="flex flex-col gap-4 relative">
               <div className="mb-2 flex items-center gap-2">
                 <Heading level={3}>{t("description-label")}</Heading>
@@ -291,7 +291,7 @@ export const EventForm: React.FC<EventFormProps> = ({
                       placeholder={t("description-placeholder")}
                       className={cn(
                         "bg-transparent",
-                        "border-0 focus-visible:ring-transparent p-0 w-full placeholder:text-secondary-color",
+                        "border-0 rounded-sm focus-visible:ring-2 focus-visible:ring-ring p-0 w-full placeholder:text-secondary-color",
                       )}
                       maxLength={10000}
                       wordCounter

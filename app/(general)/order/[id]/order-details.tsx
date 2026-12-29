@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useAuth } from "@clerk/nextjs";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import {
   Carousel,
   CarouselContent,
@@ -35,6 +35,7 @@ export function OrderDetails({ orderId, initialUserId }: OrderDetailsProps) {
     ? (userId ?? null)
     : (userId ?? initialUserId ?? null);
   const t = useTranslations("order");
+  const locale = useLocale();
 
   const {
     data: orderData,
@@ -63,6 +64,7 @@ export function OrderDetails({ orderId, initialUserId }: OrderDetailsProps) {
     order?.currencyCode ?? "",
     {
       freeLabel: t("free"),
+      locale,
     },
   );
 

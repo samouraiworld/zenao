@@ -50,7 +50,7 @@ export default function DashboardFormPrices() {
             {t("price-stripe-not-configured")}{" "}
             <Link
               href={`/dashboard/community/${communityID}/payouts`}
-              className="text-main hover:underline"
+              className="text-[var(--vermilion-text)] hover:underline"
             >
               {t("price-stripe-setup-link")}
             </Link>

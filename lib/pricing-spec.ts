@@ -13,6 +13,13 @@ import {
   resolveCommunityCurrencyOptions,
   shouldDisablePriceInputs,
 } from "./pricing-currency";
+import {
+  currencyFormStep,
+  currencyMinorUnit,
+  formatPrice,
+  fromMinorUnits,
+  toMinorUnits,
+} from "./pricing-format";
 
 // 1. Clamping & defaults
 assert.equal(clampFeeBps(-10), 0);
@@ -213,6 +220,63 @@ assert.equal(formatFeeBpsPercent(250, "fr"), "2,5%");
     currencyCode: "USD",
     amountMinor: BigInt(2500),
   });
+}
+
+// 8. formatPrice handles number 0, BigInt(0), deterministic default locale, and explicit locales
+{
+  assert.equal(formatPrice(0, "EUR", { freeLabel: "Free" }), "Free");
+  assert.equal(formatPrice(BigInt(0), "EUR", { freeLabel: "Free" }), "Free");
+  assert.equal(formatPrice(BigInt(0), "USD"), "");
+  assert.equal(formatPrice(2500, "", { freeLabel: "Free" }), "Free");
+  assert.equal(formatPrice(BigInt(2500), "   ", { freeLabel: "Free" }), "Free");
+
+  // Default locale is deterministically en-US (SSR/client hydration safe)
+  const expectedEnEur = new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "EUR",
+    minimumFractionDigits: 2,
+  }).format(25);
+  assert.equal(formatPrice(2500, "EUR"), expectedEnEur);
+  assert.equal(formatPrice(BigInt(2500), "eur"), expectedEnEur);
+
+  // Explicit locale override
+  const expectedFrEur = new Intl.NumberFormat("fr-FR", {
+    style: "currency",
+    currency: "EUR",
+    minimumFractionDigits: 2,
+  }).format(25.5);
+  assert.equal(
+    formatPrice(BigInt(2550), "EUR", { locale: "fr-FR" }),
+    expectedFrEur,
+  );
+
+  // 0-decimal (JPY) and 3-decimal (KWD) currencies
+  assert.equal(currencyMinorUnit("JPY"), 0);
+  assert.equal(currencyMinorUnit("KWD"), 3);
+  assert.equal(currencyMinorUnit("EUR"), 2);
+  assert.equal(currencyFormStep("JPY"), 1);
+  assert.equal(currencyFormStep("KWD"), 0.001);
+  assert.equal(currencyFormStep("EUR"), 0.01);
+  assert.equal(toMinorUnits(1500, "JPY"), BigInt(1500));
+  assert.equal(fromMinorUnits(BigInt(1500), "JPY"), 1500);
+  assert.equal(toMinorUnits(12.5, "KWD"), BigInt(12500));
+  assert.equal(fromMinorUnits(BigInt(12500), "KWD"), 12.5);
+  assert.equal(
+    formatPrice(BigInt(1500), "JPY"),
+    new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: "JPY",
+      minimumFractionDigits: 0,
+    }).format(1500),
+  );
+  assert.equal(
+    formatPrice(BigInt(12500), "KWD"),
+    new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: "KWD",
+      minimumFractionDigits: 3,
+    }).format(12.5),
+  );
 }
 
 console.log("pricing-spec: all assertions passed");
