@@ -100,6 +100,7 @@
     "log-in": "Inicia sesión para crear un evento",
     "preview-tab": "Vista previa",
     "change-image": "Cambiar imagen",
+    "remove-cover": "Eliminar portada",
     "description-placeholder": "Descripción...",
     "preview-empty": "Nada que previsualizar",
     "location-placeholder": "Añadir una dirección...",
@@ -466,7 +467,8 @@
     "scan-hint": "PRESENTAR EN LA ENTRADA",
     "holder-label": "TITULAR",
     "venue-label": "LUGAR",
-    "online-venue": "En línea / Híbrido"
+    "online-venue": "En línea / Híbrido",
+    "qr-code-aria-label": "Código QR de la entrada para {title}"
   },
   "order": {
     "title": "Tu pedido",
@@ -485,6 +487,9 @@
     "payment-incomplete-title": "Pago no completado",
     "payment-incomplete-description": "Iniciaste el pago pero no lo completaste. Vuelve a la página del evento para reiniciar el pago.",
     "continue-payment": "Reiniciar pago",
+    "payment-confirmed-tickets-pending-title": "Pago confirmado — emitiendo tus entradas",
+    "payment-confirmed-tickets-pending-description": "Hemos recibido tu pago y tus entradas se están emitiendo. Actualiza esta página en unos momentos o revisa tu correo electrónico. Si tus entradas no aparecen pronto, contacta con soporte indicando tu ID de pedido.",
+    "check-tickets-again": "Comprobar de nuevo",
     "event-started-title": "El evento ha comenzado",
     "event-started-description": "Este evento ya ha comenzado. Este pedido ya no puede completarse.",
     "view-event": "Ver evento"
@@ -1001,7 +1006,8 @@
         "confirm-remove-participant-description": "Esta acción eliminará al participante del evento. Esta acción no se puede deshacer.",
         "confirm-remove-participant-confirm": "Eliminar",
         "toast-remove-participant-success": "Participante eliminado correctamente.",
-        "toast-remove-participant-error": "Error al eliminar el participante."
+        "toast-remove-participant-error": "Error al eliminar el participante.",
+        "toast-export-participants-error": "Error al exportar la lista de participantes."
       },
       "gatekeepers": {
         "no-gatekeepers": "Aún no hay controladores asignados.",

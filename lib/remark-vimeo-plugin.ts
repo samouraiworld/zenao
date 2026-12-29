@@ -22,23 +22,46 @@ function defaultOptions(): Required<RemarkVimeoEmbedOptions> {
   };
 }
 
-function extractVimeoId(url: string): string | null {
+export function extractVimeoId(url: string): string | null {
   try {
-    url = url.trim();
+    const trimmed = url.trim();
+    if (!trimmed) return null;
 
-    // Capture Vimeo ID from common URL forms:
-    // - https://vimeo.com/12345678
-    // - https://vimeo.com/channels/staffpicks/12345678
-    // - https://vimeo.com/album/3953262/video/12345678
+    const normalized = /^(?:www\.|player\.)?vimeo\.com\//i.test(trimmed)
+      ? `https://${trimmed}`
+      : trimmed;
+
+    const parsed = new URL(normalized);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+
+    const host = parsed.hostname.toLowerCase();
+    const path = parsed.pathname;
+
+    // Capture explicit Vimeo URL forms only:
     // - https://player.vimeo.com/video/12345678
-    const vimeoRegex =
-      /(?:https?:\/\/)?(?:www\.)?(?:player\.)?vimeo\.com(?:\/(?:.*?\/)?)?(?:video\/)?(\d+)(?:[^\d]|$)/i;
-    const m = url.match(vimeoRegex);
-    if (m && m[1]) return m[1];
+    if (host === "player.vimeo.com") {
+      const m = path.match(/^\/video\/(\d+)(?:\/|$)/);
+      return m ? m[1] : null;
+    }
 
-    // Fallback: any reasonably long digit sequence
-    const fallback = url.match(/(\d{6,})/);
-    return fallback ? fallback[1] : null;
+    // - https://vimeo.com/12345678
+    // - https://vimeo.com/12345678/abcdef1234
+    // - https://vimeo.com/channels/staffpicks/12345678
+    // - https://vimeo.com/groups/shortfilms/videos/12345678
+    // - https://vimeo.com/album/3953262/video/12345678
+    // - https://vimeo.com/showcase/3953262/video/12345678
+    // - https://vimeo.com/manage/videos/12345678
+    // - https://vimeo.com/ondemand/name/12345678
+    if (host === "vimeo.com" || host === "www.vimeo.com") {
+      const m = path.match(
+        /^\/(?:(?:channels\/[^/]+|groups\/[^/]+\/videos|album\/\d+\/video|showcase\/\d+\/video|manage\/videos|ondemand\/[^/]+)\/)?(\d+)(?:\/[a-f0-9]+)?\/?$/i,
+      );
+      return m ? m[1] : null;
+    }
+
+    return null;
   } catch {
     return null;
   }

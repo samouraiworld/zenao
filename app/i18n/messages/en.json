@@ -100,6 +100,7 @@
     "log-in": "Log in to create an event",
     "preview-tab": "Preview",
     "change-image": "Change image",
+    "remove-cover": "Remove cover",
     "description-placeholder": "Description...",
     "preview-empty": "Nothing to preview",
     "location-placeholder": "Add an address...",
@@ -466,7 +467,8 @@
     "scan-hint": "PRESENT AT ENTRY",
     "holder-label": "HOLDER",
     "venue-label": "LOCATION",
-    "online-venue": "Online / Hybrid"
+    "online-venue": "Online / Hybrid",
+    "qr-code-aria-label": "Ticket QR code for {title}"
   },
   "order": {
     "title": "Your order",
@@ -485,6 +487,9 @@
     "payment-incomplete-title": "Payment not completed",
     "payment-incomplete-description": "You started the checkout but did not complete it. Return to the event page to continue the payment.",
     "continue-payment": "Continue payment",
+    "payment-confirmed-tickets-pending-title": "Payment confirmed — issuing your tickets",
+    "payment-confirmed-tickets-pending-description": "Your payment was received and your tickets are being finalized. Refresh this page in a moment or check your email. If your tickets do not appear shortly, please contact support with your order ID.",
+    "check-tickets-again": "Check again",
     "event-started-title": "Event has started",
     "event-started-description": "This event has already started. This order can no longer be completed.",
     "view-event": "View event"
@@ -1001,7 +1006,8 @@
         "confirm-remove-participant-description": "This will remove the participant from the event. This action cannot be undone.",
         "confirm-remove-participant-confirm": "Remove",
         "toast-remove-participant-success": "Participant removed successfully.",
-        "toast-remove-participant-error": "Error while removing participant."
+        "toast-remove-participant-error": "Error while removing participant.",
+        "toast-export-participants-error": "Error while exporting participants list."
       },
       "gatekeepers": {
         "no-gatekeepers": "No gatekeepers assigned yet.",

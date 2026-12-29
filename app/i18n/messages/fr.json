@@ -100,6 +100,7 @@
     "log-in": "Connectez-vous pour créer un événement",
     "preview-tab": "Aperçu",
     "change-image": "Changer l'image",
+    "remove-cover": "Supprimer la couverture",
     "description-placeholder": "Description...",
     "preview-empty": "Rien à afficher",
     "location-placeholder": "Ajouter une adresse...",
@@ -466,7 +467,8 @@
     "scan-hint": "PRÉSENTER À L'ENTRÉE",
     "holder-label": "TITULAIRE",
     "venue-label": "LIEU",
-    "online-venue": "En ligne / Hybride"
+    "online-venue": "En ligne / Hybride",
+    "qr-code-aria-label": "QR code du billet pour {title}"
   },
   "order": {
     "title": "Votre commande",
@@ -487,7 +489,10 @@
     "continue-payment": "Continuer le paiement",
     "event-started-title": "L'événement a commencé",
     "event-started-description": "Cet événement a déjà commencé. Cette commande ne peut plus être complétée.",
-    "view-event": "Voir l'événement"
+    "view-event": "Voir l'événement",
+    "payment-confirmed-tickets-pending-title": "Paiement confirmé — émission de vos billets en cours",
+    "payment-confirmed-tickets-pending-description": "Votre paiement a bien été reçu et vos billets sont en cours d'émission. Actualisez cette page dans quelques instants ou vérifiez vos e-mails. Si vos billets n'apparaissent pas rapidement, contactez le support avec votre identifiant de commande.",
+    "check-tickets-again": "Vérifier à nouveau"
   },
   "orders": {
     "title": "Vos commandes",
@@ -1001,7 +1006,8 @@
         "confirm-remove-participant-description": "Cette action retirera le participant de l'événement. Cette action est irréversible.",
         "confirm-remove-participant-confirm": "Retirer",
         "toast-remove-participant-success": "Participant retiré avec succès.",
-        "toast-remove-participant-error": "Erreur lors de la suppression du participant."
+        "toast-remove-participant-error": "Erreur lors de la suppression du participant.",
+        "toast-export-participants-error": "Erreur lors de l'exportation de la liste des participants."
       },
       "gatekeepers": {
         "no-gatekeepers": "Aucun portier assigné pour le moment.",

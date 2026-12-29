@@ -39,6 +39,7 @@ body {
 
     /* Kodera architectural palette tokens */
     --vermilion: #E8451C;
+    --vermilion-hsl: 12 82% 51%;
     --vermilion-text: #C5320E;
     --cobalt: #2B4BDB;
     --cobalt-text: #223EC4;
@@ -90,6 +91,7 @@ body {
     --chart-5: 215 13% 18%;
 
     --vermilion: #E8451C;
+    --vermilion-hsl: 12 82% 58%;
     --vermilion-text: #FF7B57;
     --cobalt: #2B4BDB;
     --cobalt-text: #7D9BFF;

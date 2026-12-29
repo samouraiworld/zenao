@@ -20,12 +20,8 @@ const EmptyEventsList: React.FC = () => {
           {t("no-events-desc")}
         </Text>
       </div>
-      <Button variant="secondary">
-        <Link href="/event/create">
-          <Text size="sm" variant="secondary">
-            {t("create-event")}
-          </Text>
-        </Link>
+      <Button variant="secondary" asChild>
+        <Link href="/dashboard/event/create">{t("create-event")}</Link>
       </Button>
     </div>
   );
