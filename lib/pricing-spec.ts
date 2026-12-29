@@ -6,6 +6,13 @@ import {
   clampFeeBps,
   formatFeeBpsPercent,
 } from "./pricing-policy";
+import {
+  VerificationState,
+  applyExplicitCurrencySelection,
+  preserveExistingCurrencyOption,
+  resolveCommunityCurrencyOptions,
+  shouldDisablePriceInputs,
+} from "./pricing-currency";
 
 // 1. Clamping & defaults
 assert.equal(clampFeeBps(-10), 0);
@@ -28,5 +35,184 @@ assert.equal(formatFeeBpsPercent(0, "en"), "0%");
 assert.equal(formatFeeBpsPercent(350, "en"), "3.5%");
 assert.equal(formatFeeBpsPercent(300, "fr"), "3%");
 assert.equal(formatFeeBpsPercent(250, "fr"), "2,5%");
+
+// 4. Payout status loading -> verified transition preserves stored paid price & currency
+{
+  const loadingState = resolveCommunityCurrencyOptions({
+    communityId: "42",
+    payoutStatus: undefined,
+    isLoading: true,
+    isError: false,
+    freeLabel: "Free",
+  });
+  assert.equal(loadingState.isLoading, true);
+  assert.equal(loadingState.isError, false);
+  assert.equal(loadingState.isStripeUnconfigured, false);
+  assert.equal(loadingState.canEditPaidPrices, false);
+  assert.deepEqual(loadingState.options, [{ value: "", label: "Free" }]);
+
+  // Stored currency stays renderable in Select during loading (never wiped to "")
+  const loadingOptionsWithStored = preserveExistingCurrencyOption(
+    loadingState.options,
+    "EUR",
+  );
+  assert.deepEqual(loadingOptionsWithStored, [
+    { value: "", label: "Free" },
+    { value: "EUR", label: "EUR" },
+  ]);
+  assert.deepEqual(
+    shouldDisablePriceInputs({
+      parentDisabled: false,
+      isLoading: loadingState.isLoading,
+      isError: loadingState.isError,
+      canEditPaidPrices: loadingState.canEditPaidPrices,
+      currentAmountMinor: BigInt(2500),
+      currentCurrencyCode: "EUR",
+    }),
+    { amountDisabled: true, currencyDisabled: true },
+  );
+
+  // Resolves to verified Stripe currencies
+  const verifiedState = resolveCommunityCurrencyOptions({
+    communityId: "42",
+    payoutStatus: {
+      verificationState: VerificationState.verified,
+      currencies: ["eur", "usd"],
+    },
+    isLoading: false,
+    isError: false,
+    freeLabel: "Free",
+  });
+  assert.equal(verifiedState.isLoading, false);
+  assert.equal(verifiedState.isError, false);
+  assert.equal(verifiedState.isStripeUnconfigured, false);
+  assert.equal(verifiedState.canEditPaidPrices, true);
+  assert.deepEqual(verifiedState.options, [
+    { value: "", label: "Free" },
+    { value: "EUR", label: "EUR" },
+    { value: "USD", label: "USD" },
+  ]);
+  // No duplicate EUR when already in verified options
+  assert.deepEqual(
+    preserveExistingCurrencyOption(verifiedState.options, "eur"),
+    verifiedState.options,
+  );
+  assert.deepEqual(
+    shouldDisablePriceInputs({
+      parentDisabled: false,
+      isLoading: verifiedState.isLoading,
+      isError: verifiedState.isError,
+      canEditPaidPrices: verifiedState.canEditPaidPrices,
+      currentAmountMinor: BigInt(2500),
+      currentCurrencyCode: "EUR",
+    }),
+    { amountDisabled: false, currencyDisabled: false },
+  );
+}
+
+// 5. Payout status error (network failure / co-organizer without payout read rights)
+//    preserves existing paid prices and does not falsely claim Stripe is unconfigured
+{
+  const errorState = resolveCommunityCurrencyOptions({
+    communityId: "42",
+    payoutStatus: undefined,
+    isLoading: false,
+    isError: true,
+    freeLabel: "Free",
+  });
+  assert.equal(errorState.isLoading, false);
+  assert.equal(errorState.isError, true);
+  assert.equal(errorState.isStripeUnconfigured, false);
+  assert.equal(errorState.canEditPaidPrices, false);
+  assert.deepEqual(preserveExistingCurrencyOption(errorState.options, "JPY"), [
+    { value: "", label: "Free" },
+    { value: "JPY", label: "JPY" },
+  ]);
+  assert.deepEqual(
+    shouldDisablePriceInputs({
+      parentDisabled: false,
+      isLoading: errorState.isLoading,
+      isError: errorState.isError,
+      canEditPaidPrices: errorState.canEditPaidPrices,
+      currentAmountMinor: BigInt(1500),
+      currentCurrencyCode: "JPY",
+    }),
+    { amountDisabled: true, currencyDisabled: true },
+  );
+}
+
+// 6. Cached verified payout status survives a background refetch error
+{
+  const cachedRefetchError = resolveCommunityCurrencyOptions({
+    communityId: "42",
+    payoutStatus: {
+      verificationState: VerificationState.verified,
+      currencies: ["eur"],
+    },
+    isLoading: false,
+    isError: true,
+    freeLabel: "Free",
+  });
+  assert.equal(cachedRefetchError.isError, false);
+  assert.equal(cachedRefetchError.isStripeUnconfigured, false);
+  assert.equal(cachedRefetchError.canEditPaidPrices, true);
+  assert.deepEqual(cachedRefetchError.options, [
+    { value: "", label: "Free" },
+    { value: "EUR", label: "EUR" },
+  ]);
+}
+
+// 7. Definitively unverified payout status does not auto-wipe paid prices,
+//    requiring an explicit user choice to switch paid tickets to free
+{
+  const unverifiedState = resolveCommunityCurrencyOptions({
+    communityId: "42",
+    payoutStatus: {
+      verificationState: VerificationState.pending,
+      currencies: [],
+    },
+    isLoading: false,
+    isError: false,
+    freeLabel: "Free",
+  });
+  assert.equal(unverifiedState.isStripeUnconfigured, true);
+  assert.equal(unverifiedState.canEditPaidPrices, false);
+
+  // Free event cannot set paid price when Stripe is unconfigured
+  assert.deepEqual(
+    shouldDisablePriceInputs({
+      parentDisabled: false,
+      isLoading: unverifiedState.isLoading,
+      isError: unverifiedState.isError,
+      canEditPaidPrices: unverifiedState.canEditPaidPrices,
+      currentAmountMinor: BigInt(0),
+      currentCurrencyCode: "",
+    }),
+    { amountDisabled: true, currencyDisabled: true },
+  );
+
+  // Existing paid event keeps stored price and lets user explicitly switch to Free
+  assert.deepEqual(
+    shouldDisablePriceInputs({
+      parentDisabled: false,
+      isLoading: unverifiedState.isLoading,
+      isError: unverifiedState.isError,
+      canEditPaidPrices: unverifiedState.canEditPaidPrices,
+      currentAmountMinor: BigInt(2500),
+      currentCurrencyCode: "EUR",
+    }),
+    { amountDisabled: true, currencyDisabled: false },
+  );
+
+  // Explicit user selection resets amount only when Free ("") is chosen
+  assert.deepEqual(applyExplicitCurrencySelection("", BigInt(2500)), {
+    currencyCode: "",
+    amountMinor: BigInt(0),
+  });
+  assert.deepEqual(applyExplicitCurrencySelection("usd", BigInt(2500)), {
+    currencyCode: "USD",
+    amountMinor: BigInt(2500),
+  });
+}
 
 console.log("pricing-spec: all assertions passed");

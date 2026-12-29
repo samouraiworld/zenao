@@ -2,21 +2,34 @@ import { useMemo } from "react";
 import { useTranslations } from "next-intl";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@clerk/nextjs";
+import {
+  applyExplicitCurrencySelection,
+  type CurrencyOption,
+  type CurrencyOptionsInput,
+  PayoutState,
+  type PayoutStatusSnapshot,
+  preserveExistingCurrencyOption,
+  resolveCommunityCurrencyOptions,
+  type ResolvedCurrencyOptions,
+  shouldDisablePriceInputs,
+  VerificationState,
+} from "./pricing-currency";
 import { communityPayoutStatus } from "@/lib/queries/community";
 
-export enum VerificationState {
-  unknown = "unknown",
-  verified = "verified",
-  failed = "failed",
-  pending = "pending",
-}
-
-export enum PayoutState {
-  started = "started",
-  completed = "completed",
-  missingAccount = "missing_account",
-  unknown = "unknown",
-}
+export {
+  applyExplicitCurrencySelection,
+  PayoutState,
+  preserveExistingCurrencyOption,
+  resolveCommunityCurrencyOptions,
+  shouldDisablePriceInputs,
+  VerificationState,
+};
+export type {
+  CurrencyOption,
+  CurrencyOptionsInput,
+  PayoutStatusSnapshot,
+  ResolvedCurrencyOptions,
+};
 
 const currenciesDecimalMapping: Record<string, 0 | 3> = {
   BIF: 0,
@@ -97,26 +110,32 @@ export const formatPrice = (
   }
 };
 
-export const useCurrencyOptionsForCommunity = (communityId: string | null) => {
+export const useCurrencyOptionsForCommunity = (
+  communityId: string | null,
+  preservedCurrencies?: readonly string[],
+): ResolvedCurrencyOptions => {
   const { getToken } = useAuth();
-  const { data: payoutStatus, isLoading } = useQuery({
+  const {
+    data: payoutStatus,
+    isLoading,
+    isError,
+  } = useQuery({
     ...communityPayoutStatus(communityId ?? "", getToken),
     enabled: !!communityId,
   });
 
   const t = useTranslations("eventForm");
 
-  const options = useMemo(() => {
-    const currencies =
-      payoutStatus?.verificationState == VerificationState.verified
-        ? payoutStatus?.currencies
-        : [];
-    const mapped = currencies.map((currency) => ({
-      value: currency.toUpperCase(),
-      label: currency.toUpperCase(),
-    }));
-    return [{ value: "", label: t("currency-free-option") }, ...mapped];
-  }, [payoutStatus?.currencies, payoutStatus?.verificationState, t]);
-
-  return { options, isLoading: !!communityId && isLoading };
+  return useMemo(
+    () =>
+      resolveCommunityCurrencyOptions({
+        communityId,
+        payoutStatus,
+        isLoading: !!communityId && isLoading,
+        isError: !!communityId && isError,
+        freeLabel: t("currency-free-option"),
+        preservedCurrencies,
+      }),
+    [communityId, payoutStatus, isLoading, isError, t, preservedCurrencies],
+  );
 };

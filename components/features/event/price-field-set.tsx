@@ -1,19 +1,22 @@
 "use client";
 
-import { UseFormReturn } from "react-hook-form";
+import { useMemo } from "react";
+import { UseFormReturn, useWatch } from "react-hook-form";
 import { useTranslations } from "next-intl";
-import { useEffect } from "react";
 import { FormField } from "@/components/shadcn/form";
 import { Input } from "@/components/shadcn/input";
 import { FormFieldInputCurrency } from "@/components/widgets/form/form-field-input-currency";
 import { FormFieldInputPriceNumber } from "@/components/widgets/form/form-field-input-price-number";
+import {
+  applyExplicitCurrencySelection,
+  type CurrencyOption,
+  preserveExistingCurrencyOption,
+  shouldDisablePriceInputs,
+} from "@/lib/pricing";
 import { cn } from "@/lib/tailwind";
 import { EventFormSchemaType } from "@/types/schemas";
 
-export type CurrencyOption = {
-  value: string;
-  label: string;
-};
+export type { CurrencyOption };
 
 type PriceFieldSetProps = {
   form: UseFormReturn<EventFormSchemaType>;
@@ -21,6 +24,9 @@ type PriceFieldSetProps = {
   priceIndex: number;
   currencyOptions: CurrencyOption[];
   disabled?: boolean;
+  isPayoutLoading?: boolean;
+  isPayoutError?: boolean;
+  canEditPaidPrices?: boolean;
   className?: string;
 };
 
@@ -30,6 +36,9 @@ export const PriceFieldSet = ({
   priceIndex,
   currencyOptions,
   disabled = false,
+  isPayoutLoading = false,
+  isPayoutError = false,
+  canEditPaidPrices,
   className,
 }: PriceFieldSetProps) => {
   const t = useTranslations("eventForm");
@@ -44,12 +53,34 @@ export const PriceFieldSet = ({
   const paymentAccountIdName =
     `pricesGroups.${groupIndex}.prices.${priceIndex}.paymentAccountId` as const;
 
-  useEffect(() => {
-    if (currencyOptions.length < 2) {
-      form.setValue(currencyName, "");
-      form.setValue(amountName, BigInt(0));
+  const currentCurrencyCode =
+    useWatch({ control: form.control, name: currencyName }) ?? "";
+  const rawAmountMinor = useWatch({ control: form.control, name: amountName });
+  const currentAmountMinor = useMemo(() => {
+    if (typeof rawAmountMinor === "bigint") return rawAmountMinor;
+    if (typeof rawAmountMinor === "number")
+      return BigInt(Math.trunc(rawAmountMinor));
+    if (typeof rawAmountMinor === "string" && rawAmountMinor !== "") {
+      return BigInt(rawAmountMinor);
     }
-  }, [amountName, currencyName, currencyOptions.length, form]);
+    return BigInt(0);
+  }, [rawAmountMinor]);
+
+  const effectiveCurrencyOptions = useMemo(
+    () => preserveExistingCurrencyOption(currencyOptions, currentCurrencyCode),
+    [currencyOptions, currentCurrencyCode],
+  );
+
+  const resolvedCanEditPaidPrices =
+    canEditPaidPrices ?? currencyOptions.length >= 2;
+  const { amountDisabled, currencyDisabled } = shouldDisablePriceInputs({
+    parentDisabled: disabled,
+    isLoading: isPayoutLoading,
+    isError: isPayoutError,
+    canEditPaidPrices: resolvedCanEditPaidPrices,
+    currentAmountMinor,
+    currentCurrencyCode,
+  });
 
   return (
     <div className={cn("grid gap-4 md:grid-cols-2", className)}>
@@ -60,15 +91,27 @@ export const PriceFieldSet = ({
         className="w-full"
         label={t("price-label")}
         placeholder={t("price-placeholder")}
-        disabled={disabled}
+        disabled={amountDisabled}
       />
       <FormFieldInputCurrency
         control={form.control}
         name={currencyName}
         label={t("currency-label")}
         emptyValue={emptyOptionValue}
-        currencyOptions={currencyOptions}
-        disabled={disabled}
+        currencyOptions={effectiveCurrencyOptions}
+        disabled={currencyDisabled}
+        onValueChange={(nextCurrency) => {
+          const updated = applyExplicitCurrencySelection(
+            nextCurrency,
+            currentAmountMinor,
+          );
+          if (updated.amountMinor !== currentAmountMinor) {
+            form.setValue(amountName, updated.amountMinor, {
+              shouldDirty: true,
+              shouldValidate: true,
+            });
+          }
+        }}
       />
 
       <FormField
