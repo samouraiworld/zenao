@@ -89,8 +89,13 @@ export const EventForm: React.FC<EventFormProps> = ({
   const isCustom = useMemo(() => !isVirtual && !marker, [isVirtual, marker]);
   const eventTimezone = locationTimezone(location);
   const timeZone = useLayoutTimezone(eventTimezone);
-  const { options: currencyOptions, isLoading: payoutLoading } =
-    useCurrencyOptionsForCommunity(communityId);
+  const {
+    options: currencyOptions,
+    isLoading: payoutLoading,
+    isError: payoutError,
+    isStripeUnconfigured,
+    canEditPaidPrices,
+  } = useCurrencyOptionsForCommunity(communityId);
 
   // Upload
   const descriptionRef = useRef<HTMLTextAreaElement>(null);
@@ -231,10 +236,11 @@ export const EventForm: React.FC<EventFormProps> = ({
             aspectRatio={eventImageAspectRatio}
             fileSizeLimitMb={IMAGE_FILE_SIZE_LIMIT}
             tooltip={imageUri ? <Text>{t("change-image")}</Text> : null}
+            removeLabel={t("remove-cover")}
             emptyFallback={
               <GenerativeEventPoster
                 seed={title || "zenao-event-draft"}
-                label={t("image-uri-placeholder")}
+                label={title || undefined}
                 className="border-0 rounded-none"
               />
             }
@@ -424,13 +430,16 @@ export const EventForm: React.FC<EventFormProps> = ({
               groupIndex={index}
               currencyOptions={currencyOptions}
               disabled={!communityId}
+              isPayoutLoading={payoutLoading}
+              isPayoutError={payoutError}
+              canEditPaidPrices={canEditPaidPrices}
             />
           ))}
           <FormDescription>
             {t("price-helper")}
             {!communityId ? (
               ` ${t("price-community-required")}`
-            ) : !payoutLoading && currencyOptions.length < 2 ? (
+            ) : isStripeUnconfigured ? (
               <>
                 {" "}
                 {t("price-stripe-not-configured")}{" "}

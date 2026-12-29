@@ -2,9 +2,10 @@
 
 import { FieldValues, useController, useWatch } from "react-hook-form";
 import { useRef, useState } from "react";
-import { Image as ImageIcon, Loader2 } from "lucide-react";
+import { Image as ImageIcon, Loader2, Trash2 } from "lucide-react";
 import { cva } from "class-variance-authority";
 import { useTranslations } from "next-intl";
+import { Button } from "@/components/shadcn/button";
 import { useToast } from "@/hooks/use-toast";
 import { useUploadFile } from "@/lib/files";
 import { isValidURL, web2URL } from "@/lib/uris";
@@ -35,6 +36,7 @@ const imageVariants = cva("", {
 
 export const FormFieldImage = <T extends FieldValues>({
   hint = true,
+  removeLabel,
   ...props
 }: FormFieldProps<T, string> & {
   aspectRatio: readonly [number, number];
@@ -43,6 +45,7 @@ export const FormFieldImage = <T extends FieldValues>({
   fileSizeLimitMb?: number;
   fit?: "cover" | "pad";
   emptyFallback?: React.ReactNode;
+  removeLabel?: string;
 }) => {
   const { toast } = useToast();
   const uploadFile = useUploadFile();
@@ -189,15 +192,34 @@ export const FormFieldImage = <T extends FieldValues>({
               </TooltipContent>
             )}
           </Tooltip>
-          {hint && (
-            <Text size="xs" className="text-right">
-              Optimal aspect ratio: {getAspectRatioHint(props.aspectRatio)}
-              <br />
-              <span className="inline-block text-gray-500 whitespace-nowrap">
-                e.g. {100 * props.aspectRatio[0]}x{100 * props.aspectRatio[1]}
-                px
-              </span>
-            </Text>
+          {(hint || (removeLabel && imageUri)) && (
+            <div className="flex items-start justify-between gap-2">
+              {removeLabel && imageUri ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={uploading}
+                  onClick={() => field.onChange("")}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  {removeLabel}
+                </Button>
+              ) : (
+                <span />
+              )}
+              {hint && (
+                <Text size="xs" className="text-right">
+                  Optimal aspect ratio: {getAspectRatioHint(props.aspectRatio)}
+                  <br />
+                  <span className="inline-block text-gray-500 whitespace-nowrap">
+                    e.g. {100 * props.aspectRatio[0]}x
+                    {100 * props.aspectRatio[1]}
+                    px
+                  </span>
+                </Text>
+              )}
+            </div>
           )}
           <div className="bottom-8 right-2">
             <input

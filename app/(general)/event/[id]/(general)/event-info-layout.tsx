@@ -114,6 +114,7 @@ export function EventInfoLayout({
             <EventImage
               src={data.imageUri}
               seed={data.id}
+              posterLabel={data.title}
               sizes="(max-width: 768px) 100vw,
                 (max-width: 1200px) 50vw,
                 33vw"

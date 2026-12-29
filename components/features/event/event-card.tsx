@@ -69,6 +69,7 @@ export function EventCard({
           <EventImage
             src={evt.imageUri}
             seed={evt.id}
+            posterLabel={evt.title}
             sizes="(max-width: 768px) 100vw,
                 (max-width: 1200px) 50vw,
                 33vw"

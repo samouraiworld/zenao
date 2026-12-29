@@ -84,3 +84,67 @@ func TestCreateEventOptionalImageURIAndFallbacks(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, len(pdfBytes) > 100)
 }
+
+func TestEditEventClearsOptionalImageURI(t *testing.T) {
+	db, _ := ztesting.SetupTestDB(t)
+	auth := &ticketPaymentStubAuth{}
+	orgAuth := auth.ensureAuthUser("cover-clear@example.com")
+	auth.user = orgAuth
+	_, err := db.CreateUser(orgAuth.ID)
+	require.NoError(t, err)
+
+	server := &ZenaoServer{
+		Logger: zap.NewNop(),
+		Auth:   auth,
+		DB:     db,
+	}
+
+	startUTC := uint64(time.Date(2026, 9, 10, 18, 0, 0, 0, time.UTC).Unix())
+	endUTC := uint64(time.Date(2026, 9, 10, 21, 0, 0, 0, time.UTC).Unix())
+
+	createResp, err := server.CreateEvent(context.Background(), connect.NewRequest(&zenaov1.CreateEventRequest{
+		Title:       "Event With Cover",
+		Description: "An event that initially has a cover image and later clears it.",
+		ImageUri:    "https://zenao.io/zenao-logo.png",
+		StartDate:   startUTC,
+		EndDate:     endUTC,
+		Capacity:    25,
+		Location: &zenaov1.EventLocation{
+			Address: &zenaov1.EventLocation_Virtual{
+				Virtual: &zenaov1.AddressVirtual{Uri: "https://zenao.io"},
+			},
+		},
+	}))
+	require.NoError(t, err)
+
+	created, err := db.GetEvent(createResp.Msg.Id)
+	require.NoError(t, err)
+	require.Equal(t, "https://zenao.io/zenao-logo.png", created.ImageURI)
+
+	_, err = server.EditEvent(context.Background(), connect.NewRequest(&zenaov1.EditEventRequest{
+		EventId:      createResp.Msg.Id,
+		Title:        "Event With Cover",
+		Description:  "An event that cleared its cover image back to the generative poster.",
+		ImageUri:     "",
+		StartDate:    startUTC,
+		EndDate:      endUTC,
+		Capacity:     25,
+		Discoverable: true,
+		Location: &zenaov1.EventLocation{
+			Address: &zenaov1.EventLocation_Virtual{
+				Virtual: &zenaov1.AddressVirtual{Uri: "https://zenao.io"},
+			},
+		},
+	}))
+	require.NoError(t, err)
+
+	cleared, err := db.GetEvent(createResp.Msg.Id)
+	require.NoError(t, err)
+	require.Equal(t, "", cleared.ImageURI)
+
+	getResp, err := server.GetEvent(context.Background(), connect.NewRequest(&zenaov1.GetEventRequest{
+		EventId: createResp.Msg.Id,
+	}))
+	require.NoError(t, err)
+	require.Equal(t, "", getResp.Msg.Event.ImageUri)
+}

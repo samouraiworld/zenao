@@ -47,6 +47,8 @@ export default function CheckoutConfirmationPage() {
             <div className="flex flex-col gap-3">
               <EventImage
                 src={eventQuery.data.imageUri}
+                seed={eventQuery.data.id}
+                posterLabel={eventQuery.data.title}
                 sizes="(max-width: 768px) 100vw, 600px"
                 fill
                 alt={eventQuery.data.title}

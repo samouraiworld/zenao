@@ -1,7 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { getQueryClient } from "../get-query-client";
 import { eventGatekeepersEmails, eventOptions } from "../queries/event";
-import { locationTimezone } from "../event-location";
+import { resolveDraftEventTimezone } from "../event-location";
 import { GetToken } from "../utils";
 import { EventFormSchemaType } from "@/types/schemas";
 import { zenaoClient } from "@/lib/zenao-client";
@@ -59,7 +59,7 @@ export const useCreateEvent = () => {
       }
 
       const sanitizedPriceGroups = sanitizePriceGroupsForCommunity(data);
-      const timezone = locationTimezone(data.location) || undefined;
+      const timezone = resolveDraftEventTimezone(data.location);
       const event = await zenaoClient.createEvent(
         {
           ...data,
@@ -97,9 +97,10 @@ export const useEditEvent = (getToken: GetToken) => {
     mutationFn: async (
       data: EventFormSchemaType & {
         eventId: string;
+        fallbackTimezone?: string;
       },
     ) => {
-      const { eventId, password, exclusive } = data;
+      const { eventId, password, exclusive, fallbackTimezone } = data;
       const token = await getToken();
 
       if (!token) {
@@ -131,7 +132,10 @@ export const useEditEvent = (getToken: GetToken) => {
       }
 
       const sanitizedPriceGroups = sanitizePriceGroupsForCommunity(data);
-      const timezone = locationTimezone(data.location) || undefined;
+      const timezone = resolveDraftEventTimezone(
+        data.location,
+        fallbackTimezone,
+      );
       await zenaoClient.editEvent(
         {
           ...data,

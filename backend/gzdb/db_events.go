@@ -178,33 +178,33 @@ func (g *gormZenaoDB) EditEvent(eventID string, organizersIDs []string, gatekeep
 		return nil, err
 	}
 
-	if err := g.db.Model(&Event{}).Where("id = ?", evtIDInt).Updates(evt).Error; err != nil {
+	updates := map[string]any{
+		"title":               evt.Title,
+		"description":         evt.Description,
+		"image_uri":           evt.ImageURI,
+		"start_date":          evt.StartDate,
+		"end_date":            evt.EndDate,
+		"ticket_price":        evt.TicketPrice,
+		"capacity":            evt.Capacity,
+		"discoverable":        evt.Discoverable,
+		"loc_venue_name":      evt.LocVenueName,
+		"loc_kind":            evt.LocKind,
+		"loc_address":         evt.LocAddress,
+		"loc_instructions":    evt.LocInstructions,
+		"loc_timezone":        evt.LocTimezone,
+		"loc_lat":             evt.LocLat,
+		"loc_lng":             evt.LocLng,
+		"ics_sequence_number": gorm.Expr("ics_sequence_number + ?", 1),
+	}
+	if req.UpdatePassword {
+		updates["password_hash"] = passwordHash
+	}
+	if req.Timezone != nil {
+		updates["timezone"] = *req.Timezone
+	}
+
+	if err := g.db.Model(&Event{}).Where("id = ?", evtIDInt).Updates(updates).Error; err != nil {
 		return nil, err
-	}
-
-	if err := g.db.Model(&Event{}).Where("id = ?", evtIDInt).Update("ics_sequence_number", gorm.Expr("ics_sequence_number + ?", 1)).Error; err != nil {
-		return nil, err
-	}
-
-	// Update db with Discoverable value if changed to false
-	if !req.Discoverable {
-		if err := g.db.Model(&Event{}).Where("id = ?", evtIDInt).Update("discoverable", false).Error; err != nil {
-			return nil, err
-		}
-	}
-
-	// XXX: this is a hack to allow to disable the guard, since empty values are ignored by db.Updates on structs
-	// we should rewrite this if db become bottleneck
-	if req.UpdatePassword && req.Password == "" {
-		if err := g.db.Model(&Event{}).Where("id = ?", evtIDInt).Update("password_hash", "").Error; err != nil {
-			return nil, err
-		}
-	}
-
-	if req.Timezone != nil && *req.Timezone == "" {
-		if err := g.db.Model(&Event{}).Where("id = ?", evtIDInt).Update("timezone", "").Error; err != nil {
-			return nil, err
-		}
 	}
 
 	dbevt, err := g.getDBEvent(eventID)

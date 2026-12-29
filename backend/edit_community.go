@@ -69,7 +69,19 @@ func (s *ZenaoServer) EditCommunity(ctx context.Context, req *connect.Request[ze
 		if !slices.Contains(roles, zeni.RoleAdministrator) {
 			return errors.New("you must be an administrator of the community to edit it")
 		}
-		_, err = tx.EditCommunity(req.Msg.CommunityId, adminIDs, req.Msg)
+		existingAdmins, err := tx.GetOrgUsersWithRoles(zeni.EntityTypeCommunity, req.Msg.CommunityId, []string{zeni.RoleAdministrator})
+		if err != nil {
+			return err
+		}
+		// Preserve existing team administrators because GetCommunityAdministrators
+		// only exposes human admin emails and cannot round-trip team accounts.
+		finalAdminIDs := slices.Clone(adminIDs)
+		for _, existingAdmin := range existingAdmins {
+			if existingAdmin.IsTeam && !slices.Contains(finalAdminIDs, existingAdmin.ID) {
+				finalAdminIDs = append(finalAdminIDs, existingAdmin.ID)
+			}
+		}
+		_, err = tx.EditCommunity(req.Msg.CommunityId, finalAdminIDs, req.Msg)
 		if err != nil {
 			return err
 		}

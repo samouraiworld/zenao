@@ -9,9 +9,12 @@ import { Skeleton } from "@/components/shadcn/skeleton";
 
 export const eventImageAspectRatio = [16, 9] as const;
 
-export function EventImage(props: ImageProps & { seed?: string }) {
-  const { className, src, alt, seed, ...imageProps } = props;
+export function EventImage(
+  props: ImageProps & { seed?: string; posterLabel?: string },
+) {
+  const { className, src, alt, seed, posterLabel, ...imageProps } = props;
   const srcStr = typeof src === "string" ? src.trim() : "";
+  const resolvedPosterLabel = posterLabel ?? alt;
 
   return (
     <AspectRatio
@@ -35,8 +38,8 @@ export function EventImage(props: ImageProps & { seed?: string }) {
         </>
       ) : (
         <GenerativeEventPoster
-          seed={String(seed || alt || "zenao")}
-          label={alt}
+          seed={String(seed || posterLabel || alt || "zenao")}
+          label={resolvedPosterLabel}
         />
       )}
     </AspectRatio>

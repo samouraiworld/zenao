@@ -23,6 +23,7 @@ import { useDashboardEventContext } from "@/components/providers/dashboard-event
 import { useActiveAccount } from "@/components/providers/active-account-provider";
 import { useRemoveParticipant } from "@/lib/mutations/event-remove-participant";
 import { useToast } from "@/hooks/use-toast";
+import { useHeaderBuilder } from "@/hooks/use-header-builder";
 import { captureException } from "@/lib/report";
 import ConfirmationDialog from "@/components/dialogs/confirmation-dialog";
 
@@ -35,6 +36,7 @@ export default function ParticipantsTable({ eventId }: ParticipantsTableProps) {
   const router = useRouter();
   const { getToken } = useAuth();
   const { toast } = useToast();
+  const { buildHeaders } = useHeaderBuilder();
 
   const { roles, eventInfo } = useDashboardEventContext();
   const { activeAccount } = useActiveAccount();
@@ -117,20 +119,31 @@ export default function ParticipantsTable({ eventId }: ParticipantsTableProps) {
   const [isPending, startTransition] = useTransition();
   const onDownloadParticipantList = () => {
     startTransition(async () => {
-      const token = await getToken();
-      const response = await zenaoClient.exportParticipants(
-        { eventId: eventId },
-        { headers: { Authorization: `Bearer ${token}` } },
-      );
-      const blob = new Blob([response.content], { type: response.mimeType });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = response.filename;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      try {
+        const token = await getToken();
+        if (!token) {
+          throw new Error("not authenticated");
+        }
+        const response = await zenaoClient.exportParticipants(
+          { eventId },
+          { headers: buildHeaders(token) },
+        );
+        const blob = new Blob([response.content], { type: response.mimeType });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = response.filename;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+      } catch (err) {
+        captureException(err);
+        toast({
+          variant: "destructive",
+          title: t("toast-export-participants-error"),
+        });
+      }
     });
   };
 

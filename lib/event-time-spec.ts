@@ -11,6 +11,10 @@ import {
   resolveWallDateTimeToUnix,
   unixToZonedCalendarDate,
 } from "./event-time";
+import {
+  resolveDraftEventTimezone,
+  resolveEventTimezone,
+} from "./event-location";
 
 // 1. Cross-timezone formatting & instant preservation (UTC/Paris/LA viewers reading NY event)
 const nyEveningUtc = Math.floor(Date.UTC(2027, 6, 15, 22, 30, 45) / 1000); // 18:30:45 EDT (UTC-4)
@@ -135,5 +139,67 @@ assert.equal(formatEventDayKey("2027-07-15", "yyyy-MM-dd", "en"), "2027-07-15");
 const pickerDate = unixToZonedCalendarDate(nyEveningUtc, "America/New_York");
 assert.equal(pickerDate.getDate(), 15);
 assert.equal(pickerDate.getHours(), 18);
+
+// 10. Venue timezone change during edit uses draft venue timezone for both picker and persistence
+{
+  const persistedParisTz = "Europe/Paris";
+  const nyGeoLocation = {
+    kind: "geo" as const,
+    address: "SoHo, New York, NY",
+    lat: 40.7233,
+    lng: -74.003,
+    size: 1,
+  };
+  const nyCustomLocation = {
+    kind: "custom" as const,
+    address: "SoHo Loft",
+    timeZone: "America/New_York",
+  };
+  const virtualLocation = {
+    kind: "virtual" as const,
+    location: "https://zenao.io/live",
+  };
+
+  // Display helper keeps persisted explicit timezone, whereas draft helper switches to new venue timezone
+  assert.equal(
+    resolveEventTimezone(nyGeoLocation, persistedParisTz),
+    "Europe/Paris",
+  );
+  const draftGeoTz = resolveDraftEventTimezone(nyGeoLocation, persistedParisTz);
+  assert.equal(draftGeoTz, "America/New_York");
+
+  // Picking 18:00 after switching Paris -> New York must persist 18:00 America/New_York (not 12:00!)
+  const picked = resolveWallDateTimeToUnix(
+    { year: 2027, month: 7, day: 15, hour: 18, minute: 0 },
+    draftGeoTz!,
+  );
+  assert.equal(picked.ok, true);
+  if (picked.ok) {
+    assert.equal(
+      formatEventDateInTimeZone(picked.unixSec, draftGeoTz!, "HH:mm"),
+      "18:00",
+    );
+    assert.equal(
+      formatEventDateInTimeZone(picked.unixSec, "UTC", "HH:mm"),
+      "22:00",
+    );
+  }
+
+  // Custom location with explicit timezone also overrides stale persisted timezone
+  assert.equal(
+    resolveDraftEventTimezone(nyCustomLocation, persistedParisTz),
+    "America/New_York",
+  );
+
+  // Switching to virtual keeps persisted timezone consistently between picker and save
+  assert.equal(
+    resolveDraftEventTimezone(virtualLocation, persistedParisTz),
+    "Europe/Paris",
+  );
+  assert.equal(
+    resolveDraftEventTimezone(virtualLocation, undefined),
+    undefined,
+  );
+}
 
 console.log("All Lot 0A event-time assertions passed.");
