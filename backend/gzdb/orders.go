@@ -543,7 +543,7 @@ func eventHasActiveHoldsForUsersTx(tx *gorm.DB, eventID uint, userIDs []uint, no
 	}
 	query := tx.Model(&OrderAttendee{}).
 		Select("1").
-		Joins("JOIN ticket_holds ON ticket_holds.order_id = order_attendees.order_id").
+		Joins("JOIN ticket_holds ON ticket_holds.order_id = order_attendees.order_id AND ticket_holds.price_group_id = order_attendees.price_group_id").
 		Where("ticket_holds.event_id = ? AND ticket_holds.expires_at > ? AND order_attendees.user_id IN ?", eventID, nowUnix, userIDs)
 	excludeOrderID = strings.TrimSpace(excludeOrderID)
 	if excludeOrderID != "" {

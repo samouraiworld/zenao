@@ -35,7 +35,7 @@ git checkout -b feat/my-feature
 
 ### 2. Develop & Test Locally
 
-Requires Node.js `20.13.1` (`.nvmrc`) and Go `1.26.11+`:
+Requires Node.js `20.13.1` (`.nvmrc`) and Go `1.26.12+`:
 
 ```bash
 make dev             # Start backend + frontend

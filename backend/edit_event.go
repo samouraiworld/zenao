@@ -432,25 +432,48 @@ func (s *ZenaoServer) EditEvent(
 				paymentAccountID = paymentAccount.ID
 			}
 
+			// Pass 1: resolve explicit price-group IDs first (enforcing one-to-one mapping)
+			// so ID-less positional fallbacks can never overwrite an explicitly retained group.
+			matchedGroups := make([]*zeni.PriceGroup, len(req.Msg.PricesGroups))
+			claimedGroupIDs := make(map[string]struct{}, len(req.Msg.PricesGroups))
+			for idx, group := range req.Msg.PricesGroups {
+				groupID := strings.TrimSpace(group.Id)
+				if groupID == "" {
+					continue
+				}
+				if _, dup := claimedGroupIDs[groupID]; dup {
+					return connect.NewError(connect.CodeInvalidArgument, errors.New("duplicate price group id"))
+				}
+				existingGroup, ok := priceGroupsByID[groupID]
+				if !ok {
+					return errors.New("price group not found")
+				}
+				matchedGroups[idx] = existingGroup
+				claimedGroupIDs[existingGroup.ID] = struct{}{}
+			}
+			unclaimedGroups := make([]*zeni.PriceGroup, 0, len(priceGroups))
+			for _, existingGroup := range priceGroups {
+				if _, claimed := claimedGroupIDs[existingGroup.ID]; !claimed {
+					unclaimedGroups = append(unclaimedGroups, existingGroup)
+				}
+			}
+			nextUnclaimedGroup := 0
+
 			keptGroupIDs := make(map[string]struct{}, len(req.Msg.PricesGroups))
 			for idx, group := range req.Msg.PricesGroups {
-				var targetGroup *zeni.PriceGroup
-				groupID := strings.TrimSpace(group.Id)
-				if groupID != "" {
-					var ok bool
-					targetGroup, ok = priceGroupsByID[groupID]
-					if !ok {
-						return errors.New("price group not found")
+				targetGroup := matchedGroups[idx]
+				if targetGroup == nil {
+					if nextUnclaimedGroup < len(unclaimedGroups) {
+						targetGroup = unclaimedGroups[nextUnclaimedGroup]
+						nextUnclaimedGroup++
+					} else {
+						targetGroup, err = db.CreatePriceGroup(req.Msg.EventId, req.Msg.Capacity)
+						if err != nil {
+							return err
+						}
+						priceGroups = append(priceGroups, targetGroup)
+						priceGroupsByID[targetGroup.ID] = targetGroup
 					}
-				} else if idx < len(priceGroups) {
-					targetGroup = priceGroups[idx]
-				} else {
-					targetGroup, err = db.CreatePriceGroup(req.Msg.EventId, req.Msg.Capacity)
-					if err != nil {
-						return err
-					}
-					priceGroups = append(priceGroups, targetGroup)
-					priceGroupsByID[targetGroup.ID] = targetGroup
 				}
 				keptGroupIDs[targetGroup.ID] = struct{}{}
 
@@ -479,6 +502,34 @@ func (s *ZenaoServer) EditEvent(
 				for _, existingPrice := range existingPrices {
 					existingPricesByID[existingPrice.ID] = existingPrice
 				}
+
+				// Pass 1 for prices: resolve explicit price IDs first (one-to-one) so an
+				// ID-less price at another index can never overwrite an explicitly retained tier.
+				matchedPrices := make([]*zeni.Price, len(group.Prices))
+				claimedPriceIDs := make(map[string]struct{}, len(group.Prices))
+				for priceIdx, price := range group.Prices {
+					priceID := strings.TrimSpace(price.Id)
+					if priceID == "" {
+						continue
+					}
+					if _, dup := claimedPriceIDs[priceID]; dup {
+						return connect.NewError(connect.CodeInvalidArgument, errors.New("duplicate price id"))
+					}
+					existingPrice, ok := existingPricesByID[priceID]
+					if !ok {
+						return errors.New("price not found")
+					}
+					matchedPrices[priceIdx] = existingPrice
+					claimedPriceIDs[existingPrice.ID] = struct{}{}
+				}
+				unclaimedPrices := make([]*zeni.Price, 0, len(existingPrices))
+				for _, existingPrice := range existingPrices {
+					if _, claimed := claimedPriceIDs[existingPrice.ID]; !claimed {
+						unclaimedPrices = append(unclaimedPrices, existingPrice)
+					}
+				}
+				nextUnclaimedPrice := 0
+
 				keptPriceIDs := make(map[string]struct{}, len(group.Prices))
 				for priceIdx, price := range group.Prices {
 					amountMinor := price.AmountMinor
@@ -496,14 +547,14 @@ func (s *ZenaoServer) EditEvent(
 						pricePaymentAccount = paymentAccount
 					}
 
-					priceID := strings.TrimSpace(price.Id)
-					if priceID != "" {
-						existingPrice, ok := existingPricesByID[priceID]
-						if !ok {
-							return errors.New("price not found")
-						}
+					targetPrice := matchedPrices[priceIdx]
+					if targetPrice == nil && nextUnclaimedPrice < len(unclaimedPrices) {
+						targetPrice = unclaimedPrices[nextUnclaimedPrice]
+						nextUnclaimedPrice++
+					}
+					if targetPrice != nil {
 						if err := db.UpdatePrice(pricePaymentAccount, &zeni.Price{
-							ID:               existingPrice.ID,
+							ID:               targetPrice.ID,
 							PriceGroupID:     targetGroup.ID,
 							AmountMinor:      amountMinor,
 							CurrencyCode:     currency,
@@ -511,18 +562,7 @@ func (s *ZenaoServer) EditEvent(
 						}); err != nil {
 							return err
 						}
-						keptPriceIDs[existingPrice.ID] = struct{}{}
-					} else if priceIdx < len(existingPrices) {
-						if err := db.UpdatePrice(pricePaymentAccount, &zeni.Price{
-							ID:               existingPrices[priceIdx].ID,
-							PriceGroupID:     targetGroup.ID,
-							AmountMinor:      amountMinor,
-							CurrencyCode:     currency,
-							PaymentAccountID: priceAccountID,
-						}); err != nil {
-							return err
-						}
-						keptPriceIDs[existingPrices[priceIdx].ID] = struct{}{}
+						keptPriceIDs[targetPrice.ID] = struct{}{}
 					} else {
 						createdPrice, err := db.CreatePrice(pricePaymentAccount, &zeni.Price{
 							PriceGroupID:     targetGroup.ID,

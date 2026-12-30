@@ -129,7 +129,13 @@ func (s *ZenaoServer) confirmAndIssueOrder(ctx context.Context, orderID, request
 			if issueErr != nil {
 				errToRecord = issueErr
 			}
-			recordErr := db.TxWithSpan(ctx, "db.RecordPaidOrderIssueFailure", func(tx zeni.DB) error {
+			// Use a bounded, cancellation-independent context so a client disconnect
+			// or request timeout after Stripe payment verification never drops the
+			// durable paid status record and leaves the order stuck in pending.
+			recordCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancelRecord()
+			recordDB := s.DB.WithContext(recordCtx)
+			recordErr := recordDB.TxWithSpan(recordCtx, "db.RecordPaidOrderIssueFailure", func(tx zeni.DB) error {
 				if _, err := tx.UpdateOrderConfirmationOnce(order.ID, zeni.OrderStatusSuccess, session.PaymentIntentID, s.outboxNow().Unix()); err != nil {
 					return err
 				}

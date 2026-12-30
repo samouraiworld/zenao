@@ -1500,3 +1500,174 @@ func TestConfirmOrderPreservesPaidStateOnOutboxFailure(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 2, outboxCount)
 }
+
+type cancelOnEnqueueDB struct {
+	zeni.DB
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnEnqueueDB) WithContext(ctx context.Context) zeni.DB {
+	return &cancelOnEnqueueDB{DB: c.DB.WithContext(ctx), cancel: c.cancel}
+}
+
+func (c *cancelOnEnqueueDB) TxWithSpan(ctx context.Context, label string, cb func(db zeni.DB) error) error {
+	return c.DB.TxWithSpan(ctx, label, func(tx zeni.DB) error {
+		return cb(&cancelOnEnqueueDB{DB: tx, cancel: c.cancel})
+	})
+}
+
+func (c *cancelOnEnqueueDB) EnqueueOrderEmail(orderID string, kind zeni.OrderEmailKind, nowUnix int64) error {
+	if c.cancel != nil {
+		c.cancel()
+	}
+	return context.Canceled
+}
+
+func TestConfirmOrderPreservesPaidStateOnRequestCancel(t *testing.T) {
+	db, sqlDB, orderID, sessionID, auth := setupPaymentConfirmationFixture(t)
+
+	originalStripeGet := zpstripe.CheckoutSessionGet
+	zpstripe.CheckoutSessionGet = func(id string, _ *stripe.CheckoutSessionParams) (*stripe.CheckoutSession, error) {
+		return &stripe.CheckoutSession{
+			ID:                id,
+			Metadata:          map[string]string{"order_id": orderID},
+			ClientReferenceID: orderID,
+			AmountTotal:       2500,
+			Currency:          stripe.CurrencyEUR,
+			PaymentStatus:     stripe.CheckoutSessionPaymentStatusPaid,
+			PaymentIntent:     &stripe.PaymentIntent{ID: "pi_cancel_after_verify"},
+		}, nil
+	}
+	t.Cleanup(func() { zpstripe.CheckoutSessionGet = originalStripeGet })
+
+	reqCtx, cancelReq := context.WithCancel(context.Background())
+	defer cancelReq()
+
+	cancellingSrv := &ZenaoServer{
+		Logger:           zap.NewNop(),
+		Auth:             auth,
+		DB:               &cancelOnEnqueueDB{DB: db, cancel: cancelReq},
+		StripeSecretKey:  "sk_test_123",
+		PaymentProviders: testPaymentProviders("sk_test_123"),
+	}
+
+	_, err := cancellingSrv.ConfirmTicketPayment(reqCtx, connect.NewRequest(&zenaov1.ConfirmTicketPaymentRequest{
+		OrderId:           orderID,
+		CheckoutSessionId: sessionID,
+	}))
+	require.ErrorIs(t, err, context.Canceled)
+
+	// Despite reqCtx being cancelled mid-confirmation, the cancellation-independent
+	// fallback transaction MUST have durably persisted status='success' and issue='failed'.
+	saved, err := db.GetOrder(orderID)
+	require.NoError(t, err)
+	require.Equal(t, zeni.OrderStatusSuccess, saved.Status)
+	require.Equal(t, zeni.TicketIssueStatusFailed, saved.TicketIssueStatus)
+
+	// Subsequent idempotent retry with a healthy DB completes ticket issuance and emails.
+	healthySrv := &ZenaoServer{
+		Logger:           zap.NewNop(),
+		Auth:             auth,
+		DB:               db,
+		StripeSecretKey:  "sk_test_123",
+		PaymentProviders: testPaymentProviders("sk_test_123"),
+	}
+	resp, err := healthySrv.ConfirmTicketPayment(context.Background(), connect.NewRequest(&zenaov1.ConfirmTicketPaymentRequest{
+		OrderId:           orderID,
+		CheckoutSessionId: sessionID,
+	}))
+	require.NoError(t, err)
+	require.Equal(t, string(zeni.OrderStatusSuccess), resp.Msg.Status)
+
+	tickets, err := db.GetOrderTickets(orderID)
+	require.NoError(t, err)
+	require.Len(t, tickets, 1)
+
+	var outboxCount int
+	err = sqlDB.QueryRow("SELECT COUNT(*) FROM order_email_outbox WHERE order_id = ?", orderID).Scan(&outboxCount)
+	require.NoError(t, err)
+	require.Equal(t, 2, outboxCount)
+}
+
+func TestEditEventReconcilesMixedExplicitAndNewPricesOneToOne(t *testing.T) {
+	db, sqlDB, orderID, _, checkoutAuth := setupPaymentConfirmationFixture(t)
+	eventID := fetchEventIDForOrder(t, sqlDB, orderID)
+
+	// Clean out the fixture's pending hold/order so we can freely edit prices.
+	require.NoError(t, db.DeleteTicketHoldsByOrderID(orderID))
+	require.NoError(t, db.UpdateOrderSetStatus(orderID, zeni.OrderStatusFailed))
+
+	groups, err := db.GetPriceGroupsByEvent(eventID)
+	require.NoError(t, err)
+	require.Len(t, groups, 1)
+	groupID := groups[0].ID
+	require.Len(t, groups[0].Prices, 1)
+	p1 := groups[0].Prices[0]
+
+	cmt, err := db.GetEventCommunity(eventID)
+	require.NoError(t, err)
+	pa, err := db.GetPaymentAccountByCommunityPlatform(cmt.ID, zeni.PaymentPlatformStripeConnect)
+	require.NoError(t, err)
+
+	// Create a second paid price tier p2 so existing prices are [p1, p2].
+	p2, err := db.CreatePrice(pa, &zeni.Price{
+		PriceGroupID:     groupID,
+		AmountMinor:      5000,
+		CurrencyCode:     "EUR",
+		PaymentAccountID: pa.ID,
+	})
+	require.NoError(t, err)
+
+	orgs, err := db.GetOrgUsersWithRoles(zeni.EntityTypeEvent, eventID, []string{zeni.RoleOrganizer})
+	require.NoError(t, err)
+	orgSrv := &ZenaoServer{
+		PaidEventsEnabled: true,
+		Logger:            zap.NewNop(),
+		Auth:              &ticketPaymentStubAuth{user: &zeni.AuthUser{ID: orgs[0].AuthID, Email: "org@example.com"}, knownAuth: checkoutAuth.knownAuth},
+		DB:                db,
+	}
+
+	futureStart := uint64(time.Now().Add(72 * time.Hour).Unix())
+	// Submit explicit p2 at index 0 (5000 EUR) and an ID-less free tier at index 1 (0).
+	// Before the 1-to-1 fix, index 1 overwrote existingPrices[1] (p2!) with 0 and deleted p1.
+	_, err = orgSrv.EditEvent(context.Background(), connect.NewRequest(&zenaov1.EditEventRequest{
+		EventId:     eventID,
+		Title:       "Two-tier Event",
+		Description: "Testing explicit + ID-less price reconciliation.",
+		ImageUri:    "ipfs://image",
+		StartDate:   futureStart,
+		EndDate:     futureStart + 3600,
+		Capacity:    20,
+		CommunityId: cmt.ID,
+		Location: &zenaov1.EventLocation{
+			Address: &zenaov1.EventLocation_Virtual{
+				Virtual: &zenaov1.AddressVirtual{Uri: "https://zenao.io"},
+			},
+		},
+		PricesGroups: []*zenaov1.EventPriceGroup{
+			{
+				Id: groupID,
+				Prices: []*zenaov1.EventPrice{
+					{Id: p2.ID, AmountMinor: 5000, CurrencyCode: "EUR"},
+					{Id: "", AmountMinor: 0, CurrencyCode: ""},
+				},
+			},
+		},
+	}))
+	require.NoError(t, err)
+
+	updatedGroups, err := db.GetPriceGroupsByEvent(eventID)
+	require.NoError(t, err)
+	require.Len(t, updatedGroups, 1)
+	require.Len(t, updatedGroups[0].Prices, 2)
+
+	byID := map[string]*zeni.Price{}
+	for _, pr := range updatedGroups[0].Prices {
+		byID[pr.ID] = pr
+	}
+	require.Contains(t, byID, p2.ID)
+	require.Equal(t, int64(5000), byID[p2.ID].AmountMinor)
+	require.Equal(t, "EUR", byID[p2.ID].CurrencyCode)
+	require.Contains(t, byID, p1.ID)
+	require.Equal(t, int64(0), byID[p1.ID].AmountMinor)
+}
