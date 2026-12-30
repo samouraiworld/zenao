@@ -230,7 +230,7 @@ func (c *clerkZenaoAuth) listUsersByEmailBatches(ctx context.Context, normalized
 		end := min(start+batchSize, len(unique))
 		chunk := unique[start:end]
 		params := &user.ListParams{EmailAddresses: chunk}
-		params.Limit = clerk.Int64(int64(len(chunk)))
+		params.Limit = clerk.Int64(int64(min(max(len(chunk)*2, 100), 500)))
 
 		existing, err := c.client.List(ctx, params)
 		if err != nil {

@@ -206,8 +206,15 @@ func TestWave1AppSecInputAndPrivacyHardening(t *testing.T) {
 			require.Error(t, err, "EditTeam should reject avatar URI %q", badURI[:min(30, len(badURI))])
 		}
 
-		// Reject > 10000 byte bio
-		longBio := strings.Repeat("x", 10001)
+		// Rich serialized profiles up to 50000 bytes succeed; > 50000 bytes are rejected.
+		richBio := strings.Repeat("r", 20000)
+		_, err = orgServer.EditUser(context.Background(), connect.NewRequest(&zenaov1.EditUserRequest{
+			DisplayName: "Valid Name",
+			Bio:         richBio,
+		}))
+		require.NoError(t, err)
+
+		longBio := strings.Repeat("x", 50001)
 		_, err = orgServer.EditUser(context.Background(), connect.NewRequest(&zenaov1.EditUserRequest{
 			DisplayName: "Valid Name",
 			Bio:         longBio,

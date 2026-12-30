@@ -50,7 +50,7 @@ func (s *ZenaoServer) EditUser(
 }
 
 const (
-	maxProfileBioLen       = 10000
+	maxProfileBioLen       = 50000
 	maxProfileAvatarURILen = 400
 )
 
@@ -66,7 +66,7 @@ func validateProfileDetails(displayName, bio, avatarURI string) error {
 		return err
 	}
 	if len(bio) > maxProfileBioLen {
-		return errors.New("bio must be at most 10000 characters")
+		return errors.New("bio must be at most 50000 characters")
 	}
 	if len(avatarURI) > maxProfileAvatarURILen {
 		return errors.New("avatar URI must be at most 400 characters")

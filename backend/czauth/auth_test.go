@@ -521,12 +521,14 @@ func TestToAuthUserEmailVerification(t *testing.T) {
 }
 
 func TestListUsersByEmailBatchesOnlyMapsVerifiedEmails(t *testing.T) {
+	var seenLimits []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if strings.HasSuffix(r.URL.Path, "/count") {
 			_, _ = w.Write([]byte(`{"object":"total_count","total_count":2}`))
 			return
 		}
+		seenLimits = append(seenLimits, r.URL.Query().Get("limit"))
 		_, _ = w.Write([]byte(`[
 			{
 				"id": "user_attacker",
@@ -577,6 +579,7 @@ func TestListUsersByEmailBatchesOnlyMapsVerifiedEmails(t *testing.T) {
 		"legit@example.com",
 	})
 	require.NoError(t, err)
+	require.Equal(t, []string{"100"}, seenLimits, "small batches must request at least 100 users so unverified duplicates cannot crowd out verified owners")
 	require.Contains(t, got, "attacker@example.com")
 	require.Equal(t, "user_attacker", got["attacker@example.com"].ID)
 	require.Contains(t, got, "legit@example.com")
