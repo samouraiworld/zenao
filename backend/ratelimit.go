@@ -112,6 +112,27 @@ func (rl *RateLimiter) getLimiter(key string) *rate.Limiter {
 	return entry.limiter
 }
 
+// HasTokens reports whether key currently has at least one token available
+// without consuming a token or allocating a bucket for unseen keys.
+func (rl *RateLimiter) HasTokens(key string) bool {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+
+	elem, exists := rl.entries[key]
+	if !exists {
+		return true
+	}
+	entry := elem.Value.(*rateLimitEntry)
+	entry.lastSeen = time.Now()
+	rl.lru.MoveToBack(elem)
+	return entry.limiter.Tokens() >= 1.0
+}
+
+// Allow consumes one token for key and reports whether the action was allowed.
+func (rl *RateLimiter) Allow(key string) bool {
+	return rl.getLimiter(key).Allow()
+}
+
 // cleanup removes entries that haven't been seen in cleanTTL.
 func (rl *RateLimiter) cleanup() {
 	rl.mu.Lock()

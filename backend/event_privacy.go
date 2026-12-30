@@ -37,7 +37,7 @@ func optionalEventTimezone(tz string) *string {
 
 // authorizeGuardedEvent enforces that password-protected events can only be accessed
 // by an authenticated event role holder or a caller presenting the valid password.
-// Rate-limited Argon2id verification runs outside any database transaction.
+// Failure-rate-limited Argon2id verification runs outside any database transaction.
 func (s *ZenaoServer) authorizeGuardedEvent(
 	ctx context.Context,
 	headers http.Header,
