@@ -7,6 +7,7 @@ import { z } from "zod";
 import { useEditUserProfile } from "@/lib/mutations/profile";
 import { profileOptions } from "@/lib/queries/profile";
 import { userInfoOptions } from "@/lib/queries/user";
+import { zenaoClient } from "@/lib/zenao-client";
 import {
   serializeWithFrontMatter,
   tryDeserializeWithFrontMatter,
@@ -99,21 +100,28 @@ export default function ProfilePortfolio({ userId }: ProfilePortfolioProps) {
     const token = await getToken();
     if (!token) throw new Error("invalid clerk token");
 
+    const freshProfileRes = await zenaoClient.getUsersProfile({
+      ids: [userId],
+    });
+    const liveServerProfile =
+      freshProfileRes?.profiles?.find((p) => p.userId === userId) ??
+      freshProfileRes?.profiles?.[0];
     const cachedProfile = queryClient.getQueryData(
       profileOptions(userId).queryKey,
     );
-    const liveDecodedOk = cachedProfile
+    const liveProfile = liveServerProfile ?? cachedProfile;
+    const liveDecodedOk = liveProfile
       ? tryDeserializeWithFrontMatter({
-          serialized: cachedProfile.bio ?? "",
+          serialized: liveProfile.bio ?? "",
           schema: profileDetailsSchema,
           contentFieldName: "bio",
         }).ok
       : latestRecordStateRef.current.decodedOk;
-    const liveRevision = cachedProfile
+    const liveRevision = liveProfile
       ? buildProfileRevision({
-          displayName: cachedProfile.displayName,
-          avatarUri: cachedProfile.avatarUri,
-          serializedBio: cachedProfile.bio ?? "",
+          displayName: liveProfile.displayName,
+          avatarUri: liveProfile.avatarUri,
+          serializedBio: liveProfile.bio ?? "",
         })
       : latestRecordStateRef.current.recordRevision;
 

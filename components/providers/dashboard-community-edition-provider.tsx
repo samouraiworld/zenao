@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
 import { useAuth } from "@clerk/nextjs";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
@@ -36,6 +37,16 @@ import { useEditCommunity } from "@/lib/mutations/community-edit";
 import { useHeaderBuilder } from "@/hooks/use-header-builder";
 import { captureException } from "@/lib/report";
 import { zenaoClient } from "@/lib/zenao-client";
+
+// Team-only communities have zero human admin emails; the dashboard Info form
+// does not edit administrators and preserves team admins server-side.
+const dashboardCommunityFormSchema = communityFormSchema.extend({
+  administrators: z.array(
+    z.object({
+      email: z.string().email("Administrator must be a valid email address"),
+    }),
+  ),
+});
 
 export interface DashboardCommunityEditionProps {
   communityId: string;
@@ -122,7 +133,7 @@ export default function DashboardCommunityEditionProvider({
 
   const form = useForm<CommunityFormSchemaType>({
     mode: "all",
-    resolver: zodResolver(communityFormSchema),
+    resolver: zodResolver(dashboardCommunityFormSchema),
     defaultValues,
   });
 
@@ -205,38 +216,48 @@ export default function DashboardCommunityEditionProvider({
         const token = await getToken();
         if (!token) throw new Error("invalid clerk token");
 
-        // Fetch fresh administrator emails directly with team actor headers
-        // so team-run communities succeed and stale cached emails cannot overwrite newer admins.
+        // Fetch fresh administrator emails and live community metadata directly
+        // so team-run communities succeed and remote server edits are never overwritten.
         const teamHeaderId =
-          isTeamContext && activeAccount?.id ? activeAccount.id : undefined;
-        const freshAdminsRes = await zenaoClient.getCommunityAdministrators(
-          { communityId },
-          { headers: buildQueryHeaders(token, teamHeaderId) },
-        );
+          isTeamContext && activeAccount?.id
+            ? activeAccount.id
+            : activeAccount
+              ? null
+              : undefined;
+        const [freshAdminsRes, freshCommunityRes] = await Promise.all([
+          zenaoClient.getCommunityAdministrators(
+            { communityId },
+            { headers: buildQueryHeaders(token, teamHeaderId) },
+          ),
+          zenaoClient.getCommunity({ communityId }),
+        ]);
         const freshAdministrators = freshAdminsRes.administrators;
 
         const cachedCommunity = queryClient.getQueryData<SafeCommunityInfo>(
           communityInfoQuery(communityId).queryKey,
         );
-        const liveCommunity = cachedCommunity ?? communityInfo;
-        const liveDecodedOk = cachedCommunity
+        const liveServerCommunity = freshCommunityRes?.community;
+        const liveCommunity =
+          liveServerCommunity ?? cachedCommunity ?? communityInfo;
+        const hasLiveCommunity =
+          liveServerCommunity !== undefined || cachedCommunity !== undefined;
+        const liveDecodedOk = hasLiveCommunity
           ? tryDeserializeWithFrontMatter({
-              serialized: cachedCommunity.description || "",
+              serialized: liveCommunity.description || "",
               schema: communityDetailsSchema,
               contentFieldName: "description",
             }).ok
           : latestRecordStateRef.current.decodedOk;
-        const liveRevision =
-          cachedCommunity !== undefined
-            ? buildCommunityRevision({
-                displayName: liveCommunity.displayName,
-                avatarUri: liveCommunity.avatarUri,
-                bannerUri: liveCommunity.bannerUri,
-                administrators: adminEmails,
-                administratorIds: liveCommunity.administrators,
-                serializedDescription: liveCommunity.description || "",
-              })
-            : latestRecordStateRef.current.recordRevision;
+        const liveRevision = hasLiveCommunity
+          ? buildCommunityRevision({
+              displayName: liveCommunity.displayName,
+              avatarUri: liveCommunity.avatarUri,
+              bannerUri: liveCommunity.bannerUri,
+              administrators: adminEmails,
+              administratorIds: liveCommunity.administrators,
+              serializedDescription: liveCommunity.description || "",
+            })
+          : latestRecordStateRef.current.recordRevision;
 
         if (
           !canCommitEditorSave({

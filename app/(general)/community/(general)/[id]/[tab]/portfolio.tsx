@@ -52,8 +52,10 @@ export default function CommunityPortfolio({
   const { data: userInfo } = useSuspenseQuery(
     userInfoOptions(getToken, userId),
   );
+  const actingActorId =
+    isTeamContext && activeAccount?.id ? activeAccount.id : userInfo?.userId;
   const { data: userRoles = [] } = useSuspenseQuery(
-    communityUserRoles(communityId, userInfo?.userId),
+    communityUserRoles(communityId, actingActorId),
   );
 
   const { data: communityInfo } = useSuspenseQuery(
@@ -124,33 +126,41 @@ export default function CommunityPortfolio({
     const token = await getToken();
     if (!token) throw new Error("invalid clerk token");
 
-    // Fetch fresh administrator emails directly with team actor headers
-    // so team-run communities succeed and stale cached emails cannot overwrite newer admins.
+    // Fetch fresh administrator emails and live community metadata directly
+    // so team-run communities succeed and remote server edits are never overwritten.
     const teamHeaderId =
-      isTeamContext && activeAccount?.id ? activeAccount.id : undefined;
-    const adminsRes = await zenaoClient.getCommunityAdministrators(
-      { communityId },
-      { headers: buildQueryHeaders(token, teamHeaderId) },
-    );
+      isTeamContext && activeAccount?.id
+        ? activeAccount.id
+        : activeAccount
+          ? null
+          : undefined;
+    const [adminsRes, freshCommunityRes] = await Promise.all([
+      zenaoClient.getCommunityAdministrators(
+        { communityId },
+        { headers: buildQueryHeaders(token, teamHeaderId) },
+      ),
+      zenaoClient.getCommunity({ communityId }),
+    ]);
     const freshAdministrators = adminsRes.administrators;
 
     const cachedCommunity = queryClient.getQueryData<SafeCommunityInfo>(
       communityInfoQuery(communityId).queryKey,
     );
-    const liveDecodedOk = cachedCommunity
+    const liveCommunity = freshCommunityRes?.community ?? cachedCommunity;
+    const liveDecodedOk = liveCommunity
       ? tryDeserializeWithFrontMatter({
-          serialized: cachedCommunity.description ?? "",
+          serialized: liveCommunity.description ?? "",
           schema: communityDetailsSchema,
           contentFieldName: "description",
         }).ok
       : latestRecordStateRef.current.decodedOk;
-    const liveRevision = cachedCommunity
+    const liveRevision = liveCommunity
       ? buildCommunityRevision({
-          displayName: cachedCommunity.displayName,
-          avatarUri: cachedCommunity.avatarUri,
-          bannerUri: cachedCommunity.bannerUri,
-          administratorIds: cachedCommunity.administrators,
-          serializedDescription: cachedCommunity.description ?? "",
+          displayName: liveCommunity.displayName,
+          avatarUri: liveCommunity.avatarUri,
+          bannerUri: liveCommunity.bannerUri,
+          administratorIds: liveCommunity.administrators,
+          serializedDescription: liveCommunity.description ?? "",
         })
       : latestRecordStateRef.current.recordRevision;
 

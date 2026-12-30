@@ -114,12 +114,20 @@ export function CommunityAdministratorsEditionContextProvider({
   }, [communityId, communityInfo, queryClient]);
 
   const flushPendingDeletes = useCallback(() => {
+    // Capture immutable intent snapshot at enqueue time so an earlier queued
+    // flush cannot consume a newer delete scheduled after an intervening add.
+    const snapshot = Array.from(pendingDeletesRef.current.entries());
+    if (snapshot.length === 0) {
+      return Promise.resolve();
+    }
     return enqueueMutation(async () => {
-      const snapshot = Array.from(pendingDeletesRef.current.entries());
-      if (snapshot.length === 0) {
+      const activeSnapshot = snapshot.filter(
+        ([key, seq]) => pendingDeletesRef.current.get(key) === seq,
+      );
+      if (activeSnapshot.length === 0) {
         return;
       }
-      const deleteKeys = new Set(snapshot.map(([key]) => key));
+      const deleteKeys = new Set(activeSnapshot.map(([key]) => key));
       try {
         const token = await getToken();
         if (!token) {
@@ -127,7 +135,11 @@ export function CommunityAdministratorsEditionContextProvider({
         }
 
         const teamHeaderId =
-          isTeamContext && activeAccount?.id ? activeAccount.id : undefined;
+          isTeamContext && activeAccount?.id
+            ? activeAccount.id
+            : activeAccount
+              ? null
+              : undefined;
         const [adminsRes, liveCommunity] = await Promise.all([
           zenaoClient.getCommunityAdministrators(
             { communityId },
@@ -150,16 +162,19 @@ export function CommunityAdministratorsEditionContextProvider({
           administrators: nextAdministrators,
         });
 
-        for (const [key, seq] of snapshot) {
+        for (const [key, seq] of activeSnapshot) {
           if (pendingDeletesRef.current.get(key) === seq) {
             pendingDeletesRef.current.delete(key);
           }
         }
+        const adminsQueryState = queryClient.getQueryState<string[]>([
+          "communityAdmins",
+          communityId,
+        ]);
         const canonicalAdmins =
-          queryClient.getQueryData<string[]>([
-            "communityAdmins",
-            communityId,
-          ]) ?? nextAdministrators;
+          adminsQueryState?.status === "success" && adminsQueryState.data
+            ? adminsQueryState.data
+            : nextAdministrators;
         setAdministrators(applyPendingChanges(canonicalAdmins));
         trackEvent("CommunityEdited", {
           props: {
@@ -170,7 +185,7 @@ export function CommunityAdministratorsEditionContextProvider({
           title: t("toast-administrator-management-success"),
         });
       } catch (err) {
-        for (const [key, seq] of snapshot) {
+        for (const [key, seq] of activeSnapshot) {
           if (pendingDeletesRef.current.get(key) === seq) {
             pendingDeletesRef.current.delete(key);
           }
@@ -189,7 +204,7 @@ export function CommunityAdministratorsEditionContextProvider({
       }
     });
   }, [
-    activeAccount?.id,
+    activeAccount,
     administrators,
     applyPendingChanges,
     communityId,
@@ -244,6 +259,9 @@ export function CommunityAdministratorsEditionContextProvider({
           : [...localAdministrators, email],
       );
       await enqueueMutation(async () => {
+        if (pendingAddsRef.current.get(key)?.seq !== seq) {
+          return;
+        }
         try {
           const token = await getToken();
           if (!token) {
@@ -251,7 +269,11 @@ export function CommunityAdministratorsEditionContextProvider({
           }
 
           const teamHeaderId =
-            isTeamContext && activeAccount?.id ? activeAccount.id : undefined;
+            isTeamContext && activeAccount?.id
+              ? activeAccount.id
+              : activeAccount
+                ? null
+                : undefined;
           const [adminsRes, liveCommunity] = await Promise.all([
             zenaoClient.getCommunityAdministrators(
               { communityId },
@@ -279,11 +301,14 @@ export function CommunityAdministratorsEditionContextProvider({
           if (pendingAddsRef.current.get(key)?.seq === seq) {
             pendingAddsRef.current.delete(key);
           }
+          const adminsQueryState = queryClient.getQueryState<string[]>([
+            "communityAdmins",
+            communityId,
+          ]);
           const canonicalAdmins =
-            queryClient.getQueryData<string[]>([
-              "communityAdmins",
-              communityId,
-            ]) ?? nextAdministrators;
+            adminsQueryState?.status === "success" && adminsQueryState.data
+              ? adminsQueryState.data
+              : nextAdministrators;
           setAdministrators(applyPendingChanges(canonicalAdmins));
           trackEvent("CommunityEdited", {
             props: {

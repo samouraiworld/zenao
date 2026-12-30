@@ -15,6 +15,7 @@ import { profileOptions } from "@/lib/queries/profile";
 import Text from "@/components/widgets/texts/text";
 import { useEditUserProfile } from "@/lib/mutations/profile";
 import { captureException } from "@/lib/report";
+import { zenaoClient } from "@/lib/zenao-client";
 import { ButtonWithChildren } from "@/components/widgets/buttons/button-with-children";
 import { FormFieldImage } from "@/components/widgets/form/form-field-image";
 import { FormFieldInputString } from "@/components/widgets/form/form-field-input-string";
@@ -196,21 +197,28 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
         throw new Error("no user profile id");
       }
 
+      const freshProfileRes = await zenaoClient.getUsersProfile({
+        ids: [userProfileId],
+      });
+      const liveServerProfile =
+        freshProfileRes?.profiles?.find((p) => p.userId === userProfileId) ??
+        freshProfileRes?.profiles?.[0];
       const cachedProfile = queryClient.getQueryData(
         profileOptions(userProfileId).queryKey,
       );
-      const liveDecodedOk = cachedProfile
+      const liveProfile = liveServerProfile ?? cachedProfile;
+      const liveDecodedOk = liveProfile
         ? tryDeserializeWithFrontMatter({
-            serialized: cachedProfile.bio ?? "",
+            serialized: liveProfile.bio ?? "",
             schema: profileDetailsSchema,
             contentFieldName: "bio",
           }).ok
         : latestRecordStateRef.current.decodedOk;
-      const liveRevision = cachedProfile
+      const liveRevision = liveProfile
         ? buildProfileRevision({
-            displayName: cachedProfile.displayName,
-            avatarUri: cachedProfile.avatarUri,
-            serializedBio: cachedProfile.bio ?? "",
+            displayName: liveProfile.displayName,
+            avatarUri: liveProfile.avatarUri,
+            serializedBio: liveProfile.bio ?? "",
           })
         : latestRecordStateRef.current.recordRevision;
 
