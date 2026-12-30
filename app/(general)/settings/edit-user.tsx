@@ -37,6 +37,7 @@ import {
   buildProfileRevision,
   canCommitEditorSave,
   getRevisionSyncAction,
+  runSingleFlight,
 } from "@/lib/editor-revision";
 import { Card } from "@/components/widgets/cards/card";
 import { Tabs, TabsContent } from "@/components/shadcn/tabs";
@@ -127,6 +128,7 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
   );
   const expectedPostSaveRevisionRef = useRef<string | null>(null);
   const isSavingRef = useRef(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [saveCycle, setSaveCycle] = useState(0);
 
   useEffect(() => {
@@ -168,157 +170,159 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
   const bio = form.watch("bio");
 
   const onSubmit = async (values: UserFormSchemaType) => {
-    const submittedRawValues = structuredClone(form.getValues());
-    isSavingRef.current = true;
-    try {
-      const expectedRevision = recordRevision;
-      if (
-        !canCommitEditorSave({
-          decodedOk,
-          syncedRevision,
-          syncedRevisionRef: syncedRevisionRef.current,
-          expectedRevision,
-          latestDecodedOk: latestRecordStateRef.current.decodedOk,
-          latestRevision: latestRecordStateRef.current.recordRevision,
-        })
-      ) {
-        throw new Error(
-          "Refusing to overwrite profile bio because editor state is out of sync with the decoded record.",
-        );
-      }
-      if (!user) {
-        throw new Error("no user");
-      }
-      const token = await getToken();
-      if (!token) {
-        throw new Error("invalid clerk token");
-      }
-      if (!userProfileId) {
-        throw new Error("no user profile id");
-      }
-
-      const freshProfileRes = await zenaoClient.getUsersProfile({
-        ids: [userProfileId],
-      });
-      const liveServerProfile =
-        freshProfileRes?.profiles?.find((p) => p.userId === userProfileId) ??
-        freshProfileRes?.profiles?.[0];
-      const cachedProfile = queryClient.getQueryData(
-        profileOptions(userProfileId).queryKey,
-      );
-      const liveProfile = liveServerProfile ?? cachedProfile;
-      const liveDecodedOk = liveProfile
-        ? tryDeserializeWithFrontMatter({
-            serialized: liveProfile.bio ?? "",
-            schema: profileDetailsSchema,
-            contentFieldName: "bio",
-          }).ok
-        : latestRecordStateRef.current.decodedOk;
-      const liveRevision = liveProfile
-        ? buildProfileRevision({
-            displayName: liveProfile.displayName,
-            avatarUri: liveProfile.avatarUri,
-            serializedBio: liveProfile.bio ?? "",
-          })
-        : latestRecordStateRef.current.recordRevision;
-
-      if (
-        !canCommitEditorSave({
-          decodedOk,
-          syncedRevision,
-          syncedRevisionRef: syncedRevisionRef.current,
-          expectedRevision,
-          latestDecodedOk:
-            latestRecordStateRef.current.decodedOk && liveDecodedOk,
-          latestRevision:
-            latestRecordStateRef.current.recordRevision === expectedRevision
-              ? liveRevision
-              : latestRecordStateRef.current.recordRevision,
-        })
-      ) {
-        throw new Error(
-          "Refusing to overwrite profile bio because a newer record revision arrived while saving.",
-        );
-      }
-
-      const bio = serializeWithFrontMatter<Omit<ProfileDetails, "bio">>(
-        values.bio,
-        {
-          socialMediaLinks: values.socialMediaLinks,
-          location: values.location,
-          shortBio: values.shortBio,
-          bannerUri: values.bannerUri,
-          experiences: values.experiences,
-          skills: values.skills,
-          portfolio: values.portfolio,
-        },
-      );
-
-      await editUser({
-        userId: userProfileId,
-        token,
-        avatarUri: values.avatarUri,
-        displayName: values.displayName,
-        bio,
-      });
-
-      trackEvent("UserProfileEdited");
-
-      const ownSavedRevision = buildProfileRevision({
-        displayName: values.displayName,
-        avatarUri: values.avatarUri,
-        serializedBio: bio,
-      });
-      const currentRawValues = form.getValues();
-      const hasInFlightEdits = !areFormValuesEqual(
-        currentRawValues,
-        submittedRawValues,
-      );
-      if (hasInFlightEdits) {
+    await runSingleFlight(isSavingRef, async () => {
+      const submittedRawValues = structuredClone(form.getValues());
+      setIsSaving(true);
+      try {
+        const expectedRevision = recordRevision;
         if (
-          latestRecordStateRef.current.decodedOk &&
-          latestRecordStateRef.current.recordRevision === ownSavedRevision
+          !canCommitEditorSave({
+            decodedOk,
+            syncedRevision,
+            syncedRevisionRef: syncedRevisionRef.current,
+            expectedRevision,
+            latestDecodedOk: latestRecordStateRef.current.decodedOk,
+            latestRevision: latestRecordStateRef.current.recordRevision,
+          })
         ) {
-          syncedRevisionRef.current = ownSavedRevision;
-          setSyncedRevision(ownSavedRevision);
+          throw new Error(
+            "Refusing to overwrite profile bio because editor state is out of sync with the decoded record.",
+          );
+        }
+        if (!user) {
+          throw new Error("no user");
+        }
+        const token = await getToken();
+        if (!token) {
+          throw new Error("invalid clerk token");
+        }
+        if (!userProfileId) {
+          throw new Error("no user profile id");
+        }
+
+        const freshProfileRes = await zenaoClient.getUsersProfile({
+          ids: [userProfileId],
+        });
+        const liveServerProfile =
+          freshProfileRes?.profiles?.find((p) => p.userId === userProfileId) ??
+          freshProfileRes?.profiles?.[0];
+        const cachedProfile = queryClient.getQueryData(
+          profileOptions(userProfileId).queryKey,
+        );
+        const liveProfile = liveServerProfile ?? cachedProfile;
+        const liveDecodedOk = liveProfile
+          ? tryDeserializeWithFrontMatter({
+              serialized: liveProfile.bio ?? "",
+              schema: profileDetailsSchema,
+              contentFieldName: "bio",
+            }).ok
+          : latestRecordStateRef.current.decodedOk;
+        const liveRevision = liveProfile
+          ? buildProfileRevision({
+              displayName: liveProfile.displayName,
+              avatarUri: liveProfile.avatarUri,
+              serializedBio: liveProfile.bio ?? "",
+            })
+          : latestRecordStateRef.current.recordRevision;
+
+        if (
+          !canCommitEditorSave({
+            decodedOk,
+            syncedRevision,
+            syncedRevisionRef: syncedRevisionRef.current,
+            expectedRevision,
+            latestDecodedOk:
+              latestRecordStateRef.current.decodedOk && liveDecodedOk,
+            latestRevision:
+              latestRecordStateRef.current.recordRevision === expectedRevision
+                ? liveRevision
+                : latestRecordStateRef.current.recordRevision,
+          })
+        ) {
+          throw new Error(
+            "Refusing to overwrite profile bio because a newer record revision arrived while saving.",
+          );
+        }
+
+        const bio = serializeWithFrontMatter<Omit<ProfileDetails, "bio">>(
+          values.bio,
+          {
+            socialMediaLinks: values.socialMediaLinks,
+            location: values.location,
+            shortBio: values.shortBio,
+            bannerUri: values.bannerUri,
+            experiences: values.experiences,
+            skills: values.skills,
+            portfolio: values.portfolio,
+          },
+        );
+
+        await editUser({
+          userId: userProfileId,
+          token,
+          avatarUri: values.avatarUri,
+          displayName: values.displayName,
+          bio,
+        });
+
+        trackEvent("UserProfileEdited");
+
+        const ownSavedRevision = buildProfileRevision({
+          displayName: values.displayName,
+          avatarUri: values.avatarUri,
+          serializedBio: bio,
+        });
+        const currentRawValues = form.getValues();
+        const hasInFlightEdits = !areFormValuesEqual(
+          currentRawValues,
+          submittedRawValues,
+        );
+        if (hasInFlightEdits) {
+          if (
+            latestRecordStateRef.current.decodedOk &&
+            latestRecordStateRef.current.recordRevision === ownSavedRevision
+          ) {
+            syncedRevisionRef.current = ownSavedRevision;
+            setSyncedRevision(ownSavedRevision);
+          } else {
+            expectedPostSaveRevisionRef.current = ownSavedRevision;
+          }
+          const draftSnapshot = structuredClone(currentRawValues);
+          form.reset(values, { keepValues: true, keepIsValid: true });
+          for (const key of Object.keys(
+            draftSnapshot,
+          ) as (keyof UserFormSchemaType)[]) {
+            const changed = !areFormValuesEqual(
+              draftSnapshot[key],
+              submittedRawValues[key],
+            );
+            form.setValue(
+              key,
+              (changed ? draftSnapshot[key] : values[key]) as never,
+              {
+                shouldDirty: true,
+                shouldValidate: true,
+              },
+            );
+          }
         } else {
-          expectedPostSaveRevisionRef.current = ownSavedRevision;
+          expectedPostSaveRevisionRef.current = null;
+          router.push(`/profile/${userProfileId}`);
         }
-        const draftSnapshot = structuredClone(currentRawValues);
-        form.reset(values, { keepValues: true, keepIsValid: true });
-        for (const key of Object.keys(
-          draftSnapshot,
-        ) as (keyof UserFormSchemaType)[]) {
-          const changed = !areFormValuesEqual(
-            draftSnapshot[key],
-            submittedRawValues[key],
-          );
-          form.setValue(
-            key,
-            (changed ? draftSnapshot[key] : values[key]) as never,
-            {
-              shouldDirty: true,
-              shouldValidate: true,
-            },
-          );
-        }
-      } else {
-        expectedPostSaveRevisionRef.current = null;
-        router.push(`/profile/${userProfileId}`);
+        toast({
+          title: t("toast-success"),
+        });
+      } catch (err) {
+        captureException(err);
+        toast({
+          variant: "destructive",
+          title: t("toast-error"),
+        });
+      } finally {
+        setIsSaving(false);
+        setSaveCycle((c) => c + 1);
       }
-      toast({
-        title: t("toast-success"),
-      });
-    } catch (err) {
-      captureException(err);
-      toast({
-        variant: "destructive",
-        title: t("toast-error"),
-      });
-    } finally {
-      isSavingRef.current = false;
-      setSaveCycle((c) => c + 1);
-    }
+    });
   };
 
   return (
@@ -417,9 +421,12 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
           </div>
 
           <ButtonWithChildren
-            loading={isPending}
+            loading={isPending || isSaving}
             disabled={
-              isPending || !decodedOk || syncedRevision !== recordRevision
+              isPending ||
+              isSaving ||
+              !decodedOk ||
+              syncedRevision !== recordRevision
             }
             type="submit"
             className="w-full"

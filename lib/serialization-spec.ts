@@ -15,6 +15,7 @@ import {
   buildProfileRevision,
   canCommitEditorSave,
   getRevisionSyncAction,
+  runSingleFlight,
   shouldApplyPortfolioSaveResult,
 } from "./editor-revision";
 import {
@@ -1080,4 +1081,55 @@ assert.deepEqual(xssParsed, xssDefault);
   assert.notEqual(revWithTwoIds, revWithThreeIds);
 }
 
-console.log("serialization-spec: all assertions passed");
+// 18. Single-flight save guard prevents concurrent submissions from racing and
+//     completing out of order (reversed completion order regression).
+async function runSingleFlightAssertions() {
+  const lock = { current: false };
+  const writes: string[] = [];
+  let releaseEarlier!: () => void;
+  const earlierGate = new Promise<void>((resolve) => {
+    releaseEarlier = resolve;
+  });
+
+  const earlierPromise = runSingleFlight(lock, async () => {
+    await earlierGate;
+    writes.push("Earlier");
+  });
+  assert.equal(lock.current, true);
+
+  // Overlapping submission during the first save's pre-mutation await is refused synchronously.
+  const overlappingRan = await runSingleFlight(lock, async () => {
+    writes.push("Newest");
+  });
+  assert.equal(overlappingRan, false);
+  assert.equal(writes.length, 0);
+
+  releaseEarlier();
+  assert.equal(await earlierPromise, true);
+  assert.equal(lock.current, false);
+  assert.deepEqual(writes, ["Earlier"]);
+
+  // Lock releases cleanly after a rejected save so subsequent saves succeed.
+  await assert.rejects(
+    runSingleFlight(lock, async () => {
+      throw new Error("transient network error");
+    }),
+    /transient network error/,
+  );
+  assert.equal(lock.current, false);
+
+  const followUpRan = await runSingleFlight(lock, async () => {
+    writes.push("Newest");
+  });
+  assert.equal(followUpRan, true);
+  assert.deepEqual(writes, ["Earlier", "Newest"]);
+}
+
+runSingleFlightAssertions()
+  .then(() => {
+    console.log("serialization-spec: all assertions passed");
+  })
+  .catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });

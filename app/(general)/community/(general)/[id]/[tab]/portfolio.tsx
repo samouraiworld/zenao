@@ -52,8 +52,11 @@ export default function CommunityPortfolio({
   const { data: userInfo } = useSuspenseQuery(
     userInfoOptions(getToken, userId),
   );
-  const actingActorId =
-    isTeamContext && activeAccount?.id ? activeAccount.id : userInfo?.userId;
+  const actingActorId = userId
+    ? isTeamContext && activeAccount?.id
+      ? activeAccount.id
+      : userInfo?.userId
+    : undefined;
   const { data: userRoles = [] } = useSuspenseQuery(
     communityUserRoles(communityId, actingActorId),
   );

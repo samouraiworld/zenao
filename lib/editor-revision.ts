@@ -126,3 +126,21 @@ function stableStringify(value: unknown): string {
 export function areFormValuesEqual(a: unknown, b: unknown): boolean {
   return stableStringify(a) === stableStringify(b);
 }
+
+// Synchronous single-flight guard ensuring overlapping save submissions cannot
+// race across pre-mutation awaits and complete out of order.
+export async function runSingleFlight(
+  inFlightRef: { current: boolean },
+  task: () => Promise<void>,
+): Promise<boolean> {
+  if (inFlightRef.current) {
+    return false;
+  }
+  inFlightRef.current = true;
+  try {
+    await task();
+    return true;
+  } finally {
+    inFlightRef.current = false;
+  }
+}

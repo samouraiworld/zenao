@@ -63,6 +63,7 @@ export function CommunityAdministratorsEditionContextProvider({
   );
 
   const intentSeqRef = useRef(0);
+  const lastConfirmedAdminsRef = useRef<string[]>(administrators);
   const pendingDeletesRef = useRef<Map<string, number>>(new Map());
   const pendingAddsRef = useRef<Map<string, { email: string; seq: number }>>(
     new Map(),
@@ -175,6 +176,7 @@ export function CommunityAdministratorsEditionContextProvider({
           adminsQueryState?.status === "success" && adminsQueryState.data
             ? adminsQueryState.data
             : nextAdministrators;
+        lastConfirmedAdminsRef.current = canonicalAdmins;
         setAdministrators(applyPendingChanges(canonicalAdmins));
         trackEvent("CommunityEdited", {
           props: {
@@ -190,11 +192,14 @@ export function CommunityAdministratorsEditionContextProvider({
             pendingDeletesRef.current.delete(key);
           }
         }
+        const adminsQueryState = queryClient.getQueryState<string[]>([
+          "communityAdmins",
+          communityId,
+        ]);
         const fallback =
-          queryClient.getQueryData<string[]>([
-            "communityAdmins",
-            communityId,
-          ]) ?? administrators;
+          adminsQueryState?.status === "success" && adminsQueryState.data
+            ? adminsQueryState.data
+            : lastConfirmedAdminsRef.current;
         setAdministrators(applyPendingChanges(fallback));
         captureException(err);
         toast({
@@ -205,7 +210,6 @@ export function CommunityAdministratorsEditionContextProvider({
     });
   }, [
     activeAccount,
-    administrators,
     applyPendingChanges,
     communityId,
     editCommunity,
@@ -224,6 +228,7 @@ export function CommunityAdministratorsEditionContextProvider({
   }, 600);
 
   useEffect(() => {
+    lastConfirmedAdminsRef.current = administrators;
     setAdministrators(applyPendingChanges(administrators));
   }, [administrators, applyPendingChanges]);
 
@@ -309,6 +314,7 @@ export function CommunityAdministratorsEditionContextProvider({
             adminsQueryState?.status === "success" && adminsQueryState.data
               ? adminsQueryState.data
               : nextAdministrators;
+          lastConfirmedAdminsRef.current = canonicalAdmins;
           setAdministrators(applyPendingChanges(canonicalAdmins));
           trackEvent("CommunityEdited", {
             props: {
@@ -322,11 +328,14 @@ export function CommunityAdministratorsEditionContextProvider({
           if (pendingAddsRef.current.get(key)?.seq === seq) {
             pendingAddsRef.current.delete(key);
           }
+          const adminsQueryState = queryClient.getQueryState<string[]>([
+            "communityAdmins",
+            communityId,
+          ]);
           const fallback =
-            queryClient.getQueryData<string[]>([
-              "communityAdmins",
-              communityId,
-            ]) ?? administrators;
+            adminsQueryState?.status === "success" && adminsQueryState.data
+              ? adminsQueryState.data
+              : lastConfirmedAdminsRef.current;
           setAdministrators(applyPendingChanges(fallback));
           captureException(err);
           toast({

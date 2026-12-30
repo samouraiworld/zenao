@@ -149,6 +149,7 @@ export default function DashboardCommunityEditionProvider({
   );
   const expectedPostSaveRevisionRef = useRef<string | null>(null);
   const isSavingRef = useRef(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [saveCycle, setSaveCycle] = useState(0);
 
   useEffect(() => {
@@ -185,8 +186,13 @@ export default function DashboardCommunityEditionProvider({
   }, [decodedOk, recordRevision, defaultValues, form, isDirty, saveCycle]);
 
   const isSubmittable = useMemo(
-    () => decodedOk && syncedRevision === recordRevision && isValid && isDirty,
-    [decodedOk, syncedRevision, recordRevision, isValid, isDirty],
+    () =>
+      !isSaving &&
+      decodedOk &&
+      syncedRevision === recordRevision &&
+      isValid &&
+      isDirty,
+    [isSaving, decodedOk, syncedRevision, recordRevision, isValid, isDirty],
   );
 
   const [isUpdating, startTransition] = useTransition();
@@ -194,8 +200,12 @@ export default function DashboardCommunityEditionProvider({
   const t = useTranslations("community-edit-form");
 
   const save = (values: CommunityFormSchemaType) => {
+    if (isSavingRef.current) {
+      return;
+    }
     const submittedRawValues = structuredClone(form.getValues());
     isSavingRef.current = true;
+    setIsSaving(true);
     startTransition(async () => {
       try {
         const expectedRevision = recordRevision;
@@ -363,6 +373,7 @@ export default function DashboardCommunityEditionProvider({
         });
       } finally {
         isSavingRef.current = false;
+        setIsSaving(false);
         setSaveCycle((c) => c + 1);
       }
     });
@@ -370,7 +381,13 @@ export default function DashboardCommunityEditionProvider({
 
   return (
     <Form {...form}>
-      {children({ communityId, isUpdating, isSubmittable, formRef, save })}
+      {children({
+        communityId,
+        isUpdating: isUpdating || isSaving,
+        isSubmittable,
+        formRef,
+        save,
+      })}
     </Form>
   );
 }
