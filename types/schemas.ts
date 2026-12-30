@@ -134,6 +134,15 @@ export const socialLinkSchema = z.object({
 
 export type socialLinkSchemaType = z.infer<typeof socialLinkSchema>;
 
+// Stored-record read schema: drops legacy non-HTTP or malformed links (such as
+// mailto:, tel:, or javascript:) without discarding the rest of the stored profile.
+export const storedSocialLinksSchema = z.preprocess((val) => {
+  if (!Array.isArray(val)) {
+    return [];
+  }
+  return val.filter((entry) => socialLinkSchema.safeParse(entry).success);
+}, z.array(socialLinkSchema).default([]));
+
 export const userExperienceSchema = z
   .object({
     title: z
@@ -236,7 +245,7 @@ export const communityDetailsSchema = z.object({
   shortDescription: z.string().max(200).optional().default(""),
   description: z.string().trim().max(1000).optional().default(""),
   portfolio: z.array(portfolioItemSchema).default([]),
-  socialMediaLinks: z.array(socialLinkSchema).default([]),
+  socialMediaLinks: storedSocialLinksSchema,
 });
 
 export type CommunityDetails = z.infer<typeof communityDetailsSchema>;
@@ -265,7 +274,7 @@ export type UserFormSchemaType = z.infer<typeof userFormSchema>;
 
 export const profileDetailsSchema = z.object({
   bio: z.string().trim().max(1000).optional().default(""),
-  socialMediaLinks: z.array(socialLinkSchema).default([]),
+  socialMediaLinks: storedSocialLinksSchema,
   location: z.string().trim().max(100).optional().default(""),
   shortBio: z.string().max(200).optional().default(""),
   bannerUri: z.string().optional().default(""),

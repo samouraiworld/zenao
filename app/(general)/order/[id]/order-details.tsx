@@ -47,8 +47,8 @@ export function OrderDetails({ orderId, initialUserId }: OrderDetailsProps) {
   const order = orderData.order;
   const tickets = orderData.tickets ?? [];
   const attendees = orderData.attendees ?? [];
-  const isPaid = order?.status === "success";
   const hasTickets = tickets.length > 0;
+  const isPaid = order?.status === "success" || hasTickets;
   const ticketQuantity = hasTickets ? tickets.length : attendees.length;
 
   const { data: event } = useSuspenseQuery(

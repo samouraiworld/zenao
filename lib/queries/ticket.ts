@@ -14,9 +14,11 @@ export const eventTickets = (
   eventId: string,
   getToken?: GetToken,
   opts?: TicketQueryAuthOpts,
-) =>
-  queryOptions({
-    queryKey: ["tickets", eventId, opts?.userId ?? null, opts?.teamId ?? null],
+) => {
+  const teamId = opts?.teamId ?? null;
+
+  return queryOptions({
+    queryKey: ["tickets", eventId, opts?.userId ?? null, teamId],
     queryFn: async () => {
       const token =
         opts?.token !== undefined
@@ -34,10 +36,11 @@ export const eventTickets = (
           {
             eventId,
           },
-          { headers: buildQueryHeaders(token, opts?.teamId) },
+          { headers: buildQueryHeaders(token, teamId) },
         );
 
         return data;
       });
     },
   });
+};

@@ -15,6 +15,7 @@ import Heading from "@/components/widgets/texts/heading";
 import { makeLocationFromEvent } from "@/lib/location";
 import { eventOptions } from "@/lib/queries/event";
 import { eventTickets } from "@/lib/queries/ticket";
+import { useActiveAccount } from "@/components/providers/active-account-provider";
 import { TicketCard } from "@/components/features/ticket/ticket-card";
 import { useLayoutTimezone } from "@/hooks/use-layout-timezone";
 import { resolveEventTimezone } from "@/lib/event-location";
@@ -22,16 +23,32 @@ import { resolveEventTimezone } from "@/lib/event-location";
 type TicketsInfoProps = {
   id: string;
   initialUserId?: string;
+  initialTeamId?: string | null;
 };
 
-export function TicketsInfo({ id, initialUserId }: TicketsInfoProps) {
+export function TicketsInfo({
+  id,
+  initialUserId,
+  initialTeamId = null,
+}: TicketsInfoProps) {
   const { getToken, userId, isLoaded } = useAuth();
+  const { activeAccount } = useActiveAccount();
   const effectiveUserId = isLoaded
     ? (userId ?? null)
     : (userId ?? initialUserId ?? null);
-  const { data: event } = useSuspenseQuery(eventOptions(id, { getToken }));
+  const effectiveTeamId = activeAccount
+    ? activeAccount.type === "team"
+      ? activeAccount.id
+      : null
+    : initialTeamId;
+  const { data: event } = useSuspenseQuery(
+    eventOptions(id, { getToken, teamId: effectiveTeamId }),
+  );
   const { data: tickets } = useSuspenseQuery(
-    eventTickets(id, getToken, { userId: effectiveUserId }),
+    eventTickets(id, getToken, {
+      userId: effectiveUserId,
+      teamId: effectiveTeamId,
+    }),
   );
 
   const location = makeLocationFromEvent(event.location);

@@ -4,6 +4,12 @@ import {
   deserializeWithFrontMatter,
   serializeWithFrontMatter,
 } from "./serialization";
+import {
+  communityDetailsSchema,
+  communityFormSchema,
+  profileDetailsSchema,
+  userFormSchema,
+} from "../types/schemas";
 import { isSafeHttpUrl } from "./uris";
 
 const testProfileSchema = z.object({
@@ -192,5 +198,132 @@ const xssParsed = deserializeWithFrontMatter({
   contentFieldName: "bio",
 });
 assert.deepEqual(xssParsed, xssDefault);
+
+// 9. Stored profile & community read schemas preserve all fields and valid https links
+//    while safely stripping legacy non-HTTP (mailto:, tel:) and unsafe (javascript:) links.
+{
+  const portfolioItem = {
+    id: "11111111-1111-4111-8111-111111111111",
+    type: "image" as const,
+    uploadedAt: "2026-01-15T00:00:00.000Z",
+    uri: "https://zenao.io/work.png",
+    name: "Showcase",
+  };
+  const experience = {
+    title: "Staff Engineer",
+    description: "Built resilient event platforms",
+    start: { month: 1, year: 2024 },
+    current: true,
+    organization: "Zenao",
+  };
+
+  const legacyProfileSerialized = serializeWithFrontMatter(
+    "Full markdown bio",
+    {
+      shortBio: "Event builder",
+      location: "Paris",
+      bannerUri: "https://zenao.io/banner.png",
+      skills: [{ name: "Go" }, { name: "Security" }],
+      experiences: [experience],
+      portfolio: [portfolioItem],
+      socialMediaLinks: [
+        { url: "mailto:hello@zenao.io" },
+        { url: "tel:+33123456789" },
+        { url: "javascript:alert(1)" },
+        { url: "https://zenao.io" },
+      ],
+    },
+  );
+
+  const legacyProfileParsed = deserializeWithFrontMatter({
+    serialized: legacyProfileSerialized,
+    schema: profileDetailsSchema,
+    defaultValue: {
+      bio: "",
+      shortBio: "",
+      location: "",
+      bannerUri: "",
+      skills: [],
+      experiences: [],
+      portfolio: [],
+      socialMediaLinks: [],
+    },
+    contentFieldName: "bio",
+  });
+
+  assert.equal(legacyProfileParsed.bio, "Full markdown bio");
+  assert.equal(legacyProfileParsed.shortBio, "Event builder");
+  assert.equal(legacyProfileParsed.location, "Paris");
+  assert.equal(legacyProfileParsed.bannerUri, "https://zenao.io/banner.png");
+  assert.deepEqual(legacyProfileParsed.skills, [
+    { name: "Go" },
+    { name: "Security" },
+  ]);
+  assert.equal(legacyProfileParsed.experiences.length, 1);
+  assert.equal(legacyProfileParsed.experiences[0].title, "Staff Engineer");
+  assert.equal(legacyProfileParsed.portfolio.length, 1);
+  assert.equal(legacyProfileParsed.portfolio[0].name, "Showcase");
+  assert.deepEqual(legacyProfileParsed.socialMediaLinks, [
+    { url: "https://zenao.io" },
+  ]);
+
+  const legacyCommunitySerialized = serializeWithFrontMatter(
+    "Community markdown description",
+    {
+      shortDescription: "Builders collective",
+      portfolio: [portfolioItem],
+      socialMediaLinks: [
+        { url: "mailto:team@zenao.io" },
+        { url: "javascript:alert(1)" },
+        { url: "https://samourai.world" },
+      ],
+    },
+  );
+
+  const legacyCommunityParsed = deserializeWithFrontMatter({
+    serialized: legacyCommunitySerialized,
+    schema: communityDetailsSchema,
+    defaultValue: {
+      description: "",
+      shortDescription: "",
+      portfolio: [],
+      socialMediaLinks: [],
+    },
+    contentFieldName: "description",
+  });
+
+  assert.equal(
+    legacyCommunityParsed.description,
+    "Community markdown description",
+  );
+  assert.equal(legacyCommunityParsed.shortDescription, "Builders collective");
+  assert.equal(legacyCommunityParsed.portfolio.length, 1);
+  assert.deepEqual(legacyCommunityParsed.socialMediaLinks, [
+    { url: "https://samourai.world" },
+  ]);
+
+  // Form submit schemas remain strict and reject non-HTTP schemes on write.
+  assert.equal(
+    userFormSchema.safeParse({
+      displayName: "Alice",
+      avatarUri: "https://zenao.io/avatar.png",
+      bio: "Hello",
+      skills: [],
+      socialMediaLinks: [{ url: "mailto:alice@zenao.io" }],
+    }).success,
+    false,
+  );
+  assert.equal(
+    communityFormSchema.safeParse({
+      displayName: "Zenao Builders",
+      description: "A community for event organizers",
+      avatarUri: "https://zenao.io/avatar.png",
+      bannerUri: "",
+      administrators: [{ email: "admin@zenao.io" }],
+      socialMediaLinks: [{ url: "javascript:alert(1)" }],
+    }).success,
+    false,
+  );
+}
 
 console.log("serialization-spec: all assertions passed");
