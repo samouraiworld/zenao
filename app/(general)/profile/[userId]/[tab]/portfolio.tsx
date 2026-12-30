@@ -1,8 +1,9 @@
 "use client";
 
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { memo } from "react";
+import { memo, useMemo } from "react";
 import { useAuth } from "@clerk/nextjs";
+import { z } from "zod";
 import { useEditUserProfile } from "@/lib/mutations/profile";
 import { profileOptions } from "@/lib/queries/profile";
 import { userInfoOptions } from "@/lib/queries/user";
@@ -14,6 +15,7 @@ import {
   PortfolioItem,
   ProfileDetails,
   profileDetailsSchema,
+  storedPortfolioItemSchema,
 } from "@/types/schemas";
 import { MarkdownPreview } from "@/components/widgets/markdown-preview";
 
@@ -40,21 +42,26 @@ export default function ProfilePortfolio({ userId }: ProfilePortfolioProps) {
 
   const { data: consultedProfile } = useSuspenseQuery(profileOptions(userId));
 
-  const { data: profile, ok: decodedOk } = tryDeserializeWithFrontMatter({
-    serialized: consultedProfile?.bio ?? "",
-    schema: profileDetailsSchema,
-    defaultValue: {
-      bio: "",
-      socialMediaLinks: [],
-      location: "",
-      shortBio: "",
-      bannerUri: "",
-      experiences: [],
-      skills: [],
-      portfolio: [],
-    },
-    contentFieldName: "bio",
-  });
+  const rawSerialized = consultedProfile?.bio ?? "";
+  const { data: profile, ok: decodedOk } = useMemo(
+    () =>
+      tryDeserializeWithFrontMatter({
+        serialized: rawSerialized,
+        schema: profileDetailsSchema,
+        defaultValue: {
+          bio: "",
+          socialMediaLinks: [],
+          location: "",
+          shortBio: "",
+          bannerUri: "",
+          experiences: [],
+          skills: [],
+          portfolio: [],
+        },
+        contentFieldName: "bio",
+      }),
+    [rawSerialized],
+  );
 
   const { portfolio } = profile;
 
@@ -66,12 +73,15 @@ export default function ProfilePortfolio({ userId }: ProfilePortfolioProps) {
         "Refusing to overwrite profile bio because existing metadata could not be decoded safely.",
       );
     }
+    const validatedPortfolio = z
+      .array(storedPortfolioItemSchema)
+      .parse(newPortfolio);
     const token = await getToken();
     if (!token) throw new Error("invalid clerk token");
 
     const bio = serializeWithFrontMatter<Omit<ProfileDetails, "bio">>(
       profile.bio,
-      { ...profile, portfolio: newPortfolio },
+      { ...profile, portfolio: validatedPortfolio },
     );
 
     await editUser({
@@ -87,6 +97,8 @@ export default function ProfilePortfolio({ userId }: ProfilePortfolioProps) {
       portfolioItems={portfolio}
       isOwner={isOwner}
       onSave={onSave}
+      canSave={decodedOk}
+      sourceRevision={decodedOk ? rawSerialized : null}
     />
   );
 }

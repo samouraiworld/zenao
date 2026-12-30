@@ -1,8 +1,9 @@
 "use client";
 
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { memo } from "react";
+import { memo, useMemo } from "react";
 import { useAuth } from "@clerk/nextjs";
+import { z } from "zod";
 import {
   communityInfo as communityInfoQuery,
   communityUserRoles,
@@ -15,6 +16,7 @@ import {
   CommunityDetails,
   communityDetailsSchema,
   PortfolioItem,
+  storedPortfolioItemSchema,
 } from "@/types/schemas";
 import { useEditCommunity } from "@/lib/mutations/community-edit";
 import { zenaoClient } from "@/lib/zenao-client";
@@ -53,20 +55,25 @@ export default function CommunityPortfolio({
   );
   const isAdmin = userRoles.includes("administrator");
 
+  const rawSerialized = communityInfo?.description ?? "";
   const {
     data: { portfolio, ...otherDetails },
     ok: decodedOk,
-  } = tryDeserializeWithFrontMatter({
-    contentFieldName: "description",
-    schema: communityDetailsSchema,
-    serialized: communityInfo?.description ?? "",
-    defaultValue: {
-      description: "",
-      shortDescription: "",
-      portfolio: [],
-      socialMediaLinks: [],
-    },
-  });
+  } = useMemo(
+    () =>
+      tryDeserializeWithFrontMatter({
+        contentFieldName: "description",
+        schema: communityDetailsSchema,
+        serialized: rawSerialized,
+        defaultValue: {
+          description: "",
+          shortDescription: "",
+          portfolio: [],
+          socialMediaLinks: [],
+        },
+      }),
+    [rawSerialized],
+  );
 
   const { mutateAsync: editCommunity } = useEditCommunity();
 
@@ -79,6 +86,9 @@ export default function CommunityPortfolio({
         "Refusing to overwrite community description because existing metadata could not be decoded safely.",
       );
     }
+    const validatedPortfolio = z
+      .array(storedPortfolioItemSchema)
+      .parse(newPortfolio);
     const token = await getToken();
     if (!token) throw new Error("invalid clerk token");
 
@@ -91,7 +101,7 @@ export default function CommunityPortfolio({
       Omit<CommunityDetails, "description">
     >(otherDetails.description, {
       shortDescription: otherDetails.shortDescription,
-      portfolio: newPortfolio,
+      portfolio: validatedPortfolio,
       socialMediaLinks: otherDetails.socialMediaLinks,
     });
 
@@ -117,6 +127,8 @@ export default function CommunityPortfolio({
       portfolioItems={portfolio}
       isOwner={isAdmin}
       onSave={onSave}
+      canSave={decodedOk}
+      sourceRevision={decodedOk ? rawSerialized : null}
     />
   );
 }

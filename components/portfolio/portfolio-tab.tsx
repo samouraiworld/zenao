@@ -1,7 +1,7 @@
 import { AspectRatio } from "@radix-ui/react-aspect-ratio";
 import { Loader2, AudioWaveform } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useState, useRef, memo } from "react";
+import { useState, useRef, useEffect, memo } from "react";
 
 import PortfolioPreviewDialog from "../dialogs/portfolio-preview-dialog";
 import PortfolioUploadVideoDialog from "../dialogs/portfolio-upload-video-dialog";
@@ -17,7 +17,12 @@ import { MarkdownPreview } from "../widgets/markdown-preview";
 import { UploadMediasButtons } from "./upload-medias-buttons";
 import Heading from "@/components/widgets/texts/heading";
 import { cn } from "@/lib/tailwind";
-import { PortfolioItem, PortfolioUploadVideoSchemaType } from "@/types/schemas";
+import {
+  normalizePortfolioItemName,
+  PortfolioItem,
+  portfolioItemSchema,
+  PortfolioUploadVideoSchemaType,
+} from "@/types/schemas";
 import { useToast } from "@/hooks/use-toast";
 import { useUploadFile } from "@/lib/files";
 import { captureException } from "@/lib/report";
@@ -34,6 +39,8 @@ export function PortfolioTab({
   portfolioItems,
   isOwner,
   onSave,
+  canSave = true,
+  sourceRevision,
 }: {
   portfolioItems: PortfolioItem[];
   isOwner: boolean;
@@ -41,12 +48,40 @@ export function PortfolioTab({
     newPortfolio: PortfolioItem[],
     itemType: "image" | "video" | "audio",
   ) => Promise<void>;
+  canSave?: boolean;
+  sourceRevision?: string | null;
 }) {
   const { toast } = useToast();
   const uploadFile = useUploadFile();
 
+  const effectiveRevision =
+    sourceRevision !== undefined
+      ? sourceRevision
+      : canSave
+        ? JSON.stringify(portfolioItems)
+        : null;
+
   const [localPortfolio, setLocalPortfolio] =
     useState<PortfolioItem[]>(portfolioItems);
+  const initialSyncedRevision = canSave ? effectiveRevision : null;
+  const syncedRevisionRef = useRef<string | null>(initialSyncedRevision);
+  const [syncedRevision, setSyncedRevision] = useState<string | null>(
+    initialSyncedRevision,
+  );
+
+  useEffect(() => {
+    if (!canSave || effectiveRevision === null) {
+      syncedRevisionRef.current = null;
+      setSyncedRevision(null);
+      setLocalPortfolio(portfolioItems);
+      return;
+    }
+    if (syncedRevisionRef.current !== effectiveRevision) {
+      setLocalPortfolio(portfolioItems);
+      syncedRevisionRef.current = effectiveRevision;
+      setSyncedRevision(effectiveRevision);
+    }
+  }, [canSave, effectiveRevision, portfolioItems]);
 
   const imageFileInputRef = useRef<HTMLInputElement>(null);
   const audioFileInputRef = useRef<HTMLInputElement>(null);
@@ -67,6 +102,17 @@ export function PortfolioTab({
     itemType: "image" | "video" | "audio",
   ) => {
     try {
+      if (
+        !canSave ||
+        effectiveRevision === null ||
+        syncedRevision !== effectiveRevision ||
+        syncedRevisionRef.current !== effectiveRevision
+      ) {
+        throw new Error(
+          "Refusing to overwrite portfolio because editor state is out of sync with the decoded record.",
+        );
+      }
+
       await onSave(newPortfolio, itemType);
 
       setLocalPortfolio(newPortfolio);
@@ -109,13 +155,13 @@ export function PortfolioTab({
         fileType === "image" ? IMAGE_FILE_SIZE_LIMIT : AUDIO_FILE_SIZE_LIMIT,
       );
 
-      const newItem: PortfolioItem = {
+      const newItem: PortfolioItem = portfolioItemSchema.parse({
         id: crypto.randomUUID(),
         type: fileType,
-        name: file.name,
+        name: normalizePortfolioItemName(file.name, fileType),
         uri,
         uploadedAt: new Date(),
-      };
+      });
 
       await handleSave([newItem, ...localPortfolio], fileType);
     } catch (error: unknown) {
@@ -144,13 +190,13 @@ export function PortfolioTab({
   };
 
   const handleVideoAdded = async (data: PortfolioUploadVideoSchemaType) => {
-    const newItem: PortfolioItem = {
+    const newItem: PortfolioItem = portfolioItemSchema.parse({
       id: crypto.randomUUID(),
       type: "video",
-      name: data.uri,
+      name: normalizePortfolioItemName(data.uri, "video"),
       uri: data.uri,
       uploadedAt: new Date(),
-    };
+    });
 
     await handleSave([newItem, ...localPortfolio], "video");
   };

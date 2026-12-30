@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useMemo, useRef, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { useAuth } from "@clerk/nextjs";
@@ -51,36 +52,52 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
   );
   const userProfileId = userInfo?.userId || "";
   const { data: user } = useSuspenseQuery(profileOptions(userProfileId));
-  const { data: profileDetails, ok: decodedOk } = tryDeserializeWithFrontMatter(
-    {
-      serialized: user?.bio ?? "",
-      schema: profileDetailsSchema,
-      defaultValue: {
-        bio: "",
-        socialMediaLinks: [],
-        location: "",
-        shortBio: "",
-        bannerUri: "",
-        experiences: [],
-        skills: [],
-        portfolio: [],
-      },
-      contentFieldName: "bio",
-    },
+  const rawSerialized = user?.bio ?? "";
+  const { data: profileDetails, ok: decodedOk } = useMemo(
+    () =>
+      tryDeserializeWithFrontMatter({
+        serialized: rawSerialized,
+        schema: profileDetailsSchema,
+        defaultValue: {
+          bio: "",
+          socialMediaLinks: [],
+          location: "",
+          shortBio: "",
+          bannerUri: "",
+          experiences: [],
+          skills: [],
+          portfolio: [],
+        },
+        contentFieldName: "bio",
+      }),
+    [rawSerialized],
   );
 
-  const defaultValues: UserFormSchemaType = {
-    avatarUri: user?.avatarUri || "",
-    bannerUri: profileDetails.bannerUri || "",
-    displayName: user?.displayName || "",
-    bio: profileDetails.bio || "",
-    socialMediaLinks: profileDetails.socialMediaLinks,
-    location: profileDetails.location || "",
-    shortBio: profileDetails.shortBio || "",
-    experiences: profileDetails.experiences || [],
-    skills: profileDetails.skills,
-    portfolio: profileDetails.portfolio,
-  };
+  const recordRevision = useMemo(
+    () =>
+      JSON.stringify([
+        user?.displayName ?? "",
+        user?.avatarUri ?? "",
+        rawSerialized,
+      ]),
+    [user?.displayName, user?.avatarUri, rawSerialized],
+  );
+
+  const defaultValues = useMemo<UserFormSchemaType>(
+    () => ({
+      avatarUri: user?.avatarUri || "",
+      bannerUri: profileDetails.bannerUri || "",
+      displayName: user?.displayName || "",
+      bio: profileDetails.bio || "",
+      socialMediaLinks: profileDetails.socialMediaLinks,
+      location: profileDetails.location || "",
+      shortBio: profileDetails.shortBio || "",
+      experiences: profileDetails.experiences || [],
+      skills: profileDetails.skills,
+      portfolio: profileDetails.portfolio,
+    }),
+    [user?.avatarUri, user?.displayName, profileDetails],
+  );
 
   const { editUser, isPending } = useEditUserProfile();
   const form = useForm<UserFormSchemaType>({
@@ -88,6 +105,29 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
     resolver: zodResolver(userFormSchema),
     defaultValues,
   });
+
+  const initialRevision = decodedOk ? recordRevision : null;
+  const syncedRevisionRef = useRef<string | null>(initialRevision);
+  const [syncedRevision, setSyncedRevision] = useState<string | null>(
+    initialRevision,
+  );
+
+  useEffect(() => {
+    if (!decodedOk) {
+      syncedRevisionRef.current = null;
+      setSyncedRevision(null);
+      return;
+    }
+    if (syncedRevisionRef.current === recordRevision) {
+      return;
+    }
+    if (syncedRevisionRef.current === null || !form.formState.isDirty) {
+      form.reset(defaultValues);
+      syncedRevisionRef.current = recordRevision;
+      setSyncedRevision(recordRevision);
+    }
+  }, [decodedOk, recordRevision, defaultValues, form]);
+
   const { toast } = useToast();
   const t = useTranslations("settings");
 
@@ -95,9 +135,13 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
 
   const onSubmit = async (values: UserFormSchemaType) => {
     try {
-      if (!decodedOk) {
+      if (
+        !decodedOk ||
+        syncedRevision !== recordRevision ||
+        syncedRevisionRef.current !== recordRevision
+      ) {
         throw new Error(
-          "Refusing to overwrite profile bio because existing metadata could not be decoded safely.",
+          "Refusing to overwrite profile bio because editor state is out of sync with the decoded record.",
         );
       }
       if (!user) {
@@ -131,6 +175,14 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
         displayName: values.displayName,
         bio,
       });
+
+      const savedRevision = JSON.stringify([
+        values.displayName,
+        values.avatarUri,
+        bio,
+      ]);
+      syncedRevisionRef.current = savedRevision;
+      setSyncedRevision(savedRevision);
 
       trackEvent("UserProfileEdited");
 
@@ -244,7 +296,9 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
 
           <ButtonWithChildren
             loading={isPending}
-            disabled={isPending || !decodedOk}
+            disabled={
+              isPending || !decodedOk || syncedRevision !== recordRevision
+            }
             type="submit"
             className="w-full"
           >

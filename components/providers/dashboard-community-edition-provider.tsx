@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useAuth } from "@clerk/nextjs";
@@ -49,28 +49,59 @@ export default function DashboardCommunityEditionProvider({
     communityAdministrators(communityId, getToken),
   );
 
-  const { data: communityDetails, ok: decodedOk } =
-    tryDeserializeWithFrontMatter({
-      serialized: communityInfo.description || "",
-      schema: communityDetailsSchema,
-      defaultValue: {
-        description: communityInfo.description || "",
-        shortDescription: "",
-        portfolio: [],
-        socialMediaLinks: [],
-      },
-      contentFieldName: "description",
-    });
+  const rawSerialized = communityInfo.description || "";
+  const { data: communityDetails, ok: decodedOk } = useMemo(
+    () =>
+      tryDeserializeWithFrontMatter({
+        serialized: rawSerialized,
+        schema: communityDetailsSchema,
+        defaultValue: {
+          description: rawSerialized,
+          shortDescription: "",
+          portfolio: [],
+          socialMediaLinks: [],
+        },
+        contentFieldName: "description",
+      }),
+    [rawSerialized],
+  );
 
-  const defaultValues: CommunityFormSchemaType = {
-    displayName: communityInfo.displayName ?? "",
-    description: communityDetails.description,
-    shortDescription: communityDetails.shortDescription,
-    avatarUri: communityInfo.avatarUri ?? "",
-    bannerUri: communityInfo.bannerUri ?? "",
-    administrators: (adminEmails ?? []).map((email) => ({ email })),
-    socialMediaLinks: communityDetails.socialMediaLinks,
-  };
+  const recordRevision = useMemo(
+    () =>
+      JSON.stringify([
+        communityInfo.displayName ?? "",
+        communityInfo.avatarUri ?? "",
+        communityInfo.bannerUri ?? "",
+        adminEmails ?? [],
+        rawSerialized,
+      ]),
+    [
+      communityInfo.displayName,
+      communityInfo.avatarUri,
+      communityInfo.bannerUri,
+      adminEmails,
+      rawSerialized,
+    ],
+  );
+
+  const defaultValues = useMemo<CommunityFormSchemaType>(
+    () => ({
+      displayName: communityInfo.displayName ?? "",
+      description: communityDetails.description,
+      shortDescription: communityDetails.shortDescription,
+      avatarUri: communityInfo.avatarUri ?? "",
+      bannerUri: communityInfo.bannerUri ?? "",
+      administrators: (adminEmails ?? []).map((email) => ({ email })),
+      socialMediaLinks: communityDetails.socialMediaLinks,
+    }),
+    [
+      communityInfo.displayName,
+      communityInfo.avatarUri,
+      communityInfo.bannerUri,
+      adminEmails,
+      communityDetails,
+    ],
+  );
 
   const form = useForm<CommunityFormSchemaType>({
     mode: "all",
@@ -78,9 +109,41 @@ export default function DashboardCommunityEditionProvider({
     defaultValues,
   });
 
+  const initialRevision = decodedOk ? recordRevision : null;
+  const syncedRevisionRef = useRef<string | null>(initialRevision);
+  const [syncedRevision, setSyncedRevision] = useState<string | null>(
+    initialRevision,
+  );
+
+  useEffect(() => {
+    if (!decodedOk) {
+      syncedRevisionRef.current = null;
+      setSyncedRevision(null);
+      return;
+    }
+    if (syncedRevisionRef.current === recordRevision) {
+      return;
+    }
+    if (syncedRevisionRef.current === null || !form.formState.isDirty) {
+      form.reset(defaultValues);
+      syncedRevisionRef.current = recordRevision;
+      setSyncedRevision(recordRevision);
+    }
+  }, [decodedOk, recordRevision, defaultValues, form]);
+
   const isSubmittable = useMemo(
-    () => decodedOk && form.formState.isValid && form.formState.isDirty,
-    [decodedOk, form.formState.isValid, form.formState.isDirty],
+    () =>
+      decodedOk &&
+      syncedRevision === recordRevision &&
+      form.formState.isValid &&
+      form.formState.isDirty,
+    [
+      decodedOk,
+      syncedRevision,
+      recordRevision,
+      form.formState.isValid,
+      form.formState.isDirty,
+    ],
   );
 
   const [isUpdating, startTransition] = useTransition();
@@ -90,9 +153,13 @@ export default function DashboardCommunityEditionProvider({
   const save = (values: CommunityFormSchemaType) => {
     startTransition(async () => {
       try {
-        if (!decodedOk) {
+        if (
+          !decodedOk ||
+          syncedRevision !== recordRevision ||
+          syncedRevisionRef.current !== recordRevision
+        ) {
           throw new Error(
-            "Refusing to overwrite community description because existing metadata could not be decoded safely.",
+            "Refusing to overwrite community description because editor state is out of sync with the decoded record.",
           );
         }
         const token = await getToken();
@@ -120,6 +187,15 @@ export default function DashboardCommunityEditionProvider({
             communityId,
           },
         });
+        const savedRevision = JSON.stringify([
+          values.displayName,
+          values.avatarUri,
+          values.bannerUri,
+          values.administrators.map((a) => a.email),
+          description,
+        ]);
+        syncedRevisionRef.current = savedRevision;
+        setSyncedRevision(savedRevision);
         form.reset(values, { keepDirty: false });
         toast({ title: t("update-success") });
       } catch (err) {

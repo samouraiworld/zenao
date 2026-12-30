@@ -6,10 +6,23 @@ import { z } from "zod";
 
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
+// Linear-time edge trimmer (avoids quadratic regex backtracking on long inner whitespace runs).
+function trimChars(value: string, chars: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && chars.includes(value[start])) {
+    start++;
+  }
+  while (end > start && chars.includes(value[end - 1])) {
+    end--;
+  }
+  return value.slice(start, end);
+}
+
 // YAML 1.2 whitespace (s-white) is strictly ASCII space (0x20) and tab (0x09).
 // Avoid String.prototype.trim(), which also strips U+00A0 (NBSP) and other Unicode spaces.
 function trimYamlSpaces(value: string): string {
-  return value.replace(/^[ \t]+|[ \t]+$/g, "");
+  return trimChars(value, " \t");
 }
 
 function isHexString(value: string): boolean {
@@ -603,6 +616,7 @@ function parseSafeYamlBlock(
       const inlineKV = splitKeyValue(itemText);
       if (inlineKV) {
         const obj: Record<string, unknown> = {};
+        const seenItemKeys = new Set<string>([inlineKV.key]);
         const parsedFirstVal = parseYamlValueFromRest(
           lines,
           i,
@@ -629,9 +643,10 @@ function parseSafeYamlBlock(
               break;
             }
             const kv = splitKeyValue(lines[i].text);
-            if (!kv) {
+            if (!kv || seenItemKeys.has(kv.key)) {
               return null;
             }
+            seenItemKeys.add(kv.key);
             i++;
             const parsedVal = parseYamlValueFromRest(
               lines,
@@ -670,6 +685,7 @@ function parseSafeYamlBlock(
   }
 
   const obj: Record<string, unknown> = {};
+  const seenKeys = new Set<string>();
   let i = firstIdx;
   while (true) {
     i = nextSignificantIndex(lines, i);
@@ -677,9 +693,10 @@ function parseSafeYamlBlock(
       break;
     }
     const kv = splitKeyValue(lines[i].text);
-    if (!kv) {
+    if (!kv || seenKeys.has(kv.key)) {
       return null;
     }
+    seenKeys.add(kv.key);
     i++;
     const parsedVal = parseYamlValueFromRest(
       lines,
@@ -700,7 +717,11 @@ function parseSafeYamlBlock(
 }
 
 function parseSafeLegacyYaml(raw: string): Record<string, unknown> | null {
-  const normalized = raw.replace(/\r?\n$/, "");
+  const normalized = raw.endsWith("\r\n")
+    ? raw.slice(0, -2)
+    : raw.endsWith("\n")
+      ? raw.slice(0, -1)
+      : raw;
   const rawLines: RawYamlLine[] = [];
   for (const rawLine of normalized.split(/\r?\n/)) {
     const trimmed = trimYamlSpaces(rawLine);
@@ -755,7 +776,7 @@ function parseSafeLegacyYaml(raw: string): Record<string, unknown> | null {
 }
 
 function parseFrontMatterBlock(raw: string): Record<string, unknown> | null {
-  const trimmed = raw.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+  const trimmed = trimChars(raw, " \t\r\n");
   if (trimmed === "") {
     return {};
   }

@@ -3,6 +3,9 @@ import { z } from "zod";
 import {
   communityDetailsSchema,
   communityFormSchema,
+  normalizePortfolioItemName,
+  PORTFOLIO_ITEM_NAME_MAX_LENGTH,
+  portfolioItemSchema,
   profileDetailsSchema,
   userFormSchema,
 } from "../types/schemas";
@@ -741,6 +744,144 @@ assert.deepEqual(xssParsed, xssDefault);
       bannerUri: "",
       administrators: [{ email: "admin@zenao.io" }],
       socialMediaLinks: [],
+    }).success,
+    true,
+  );
+}
+
+// 13. Linear-time whitespace trimming: 50,000 inner spaces must not trigger
+//     quadratic regex backtracking (ReDoS guard).
+{
+  const innerSpacesYaml = `---\nshortBio: "a${" ".repeat(49_960)}b"\n---\nbody`;
+  const startedAt = performance.now();
+  const res = tryDeserializeWithFrontMatter({
+    serialized: innerSpacesYaml,
+    schema: testProfileSchema,
+    contentFieldName: "bio",
+  });
+  const elapsedMs = performance.now() - startedAt;
+  assert.equal(res.ok, true);
+  assert.equal(res.data.shortBio.length, 49_962);
+  assert.ok(
+    elapsedMs < 200,
+    `Expected linear-time decode (< 200 ms), took ${elapsedMs.toFixed(1)} ms`,
+  );
+
+  // Also exercise unparseable frontmatter block with ~50,000 inner spaces.
+  const hostileSpaces = `---\nfoo${" ".repeat(49_960)}bar\n---\nbody`;
+  const hostileStart = performance.now();
+  const hostileRes = tryDeserializeWithFrontMatter({
+    serialized: hostileSpaces,
+    schema: testProfileSchema,
+    contentFieldName: "bio",
+  });
+  const hostileElapsedMs = performance.now() - hostileStart;
+  assert.equal(hostileRes.ok, false);
+  assert.ok(
+    hostileElapsedMs < 200,
+    `Expected linear-time hostile decode (< 200 ms), took ${hostileElapsedMs.toFixed(1)} ms`,
+  );
+}
+
+// 14. Duplicate YAML mapping keys must be rejected (matching js-yaml 3.14.1)
+//     so later keys cannot silently wipe earlier metadata like portfolio entries.
+{
+  const dupTopLevelYaml = [
+    "---",
+    "shortDescription: Keep me",
+    "portfolio:",
+    "  - id: 55555555-5555-4555-8555-555555555555",
+    "    name: Existing item",
+    "    type: image",
+    "    uri: https://zenao.io/existing.png",
+    "    uploadedAt: 2025-10-01T12:00:00.000Z",
+    "portfolio: []",
+    "---",
+    "Community body",
+  ].join("\n");
+  const dupTopRes = tryDeserializeWithFrontMatter({
+    serialized: dupTopLevelYaml,
+    schema: communityDetailsSchema,
+    contentFieldName: "description",
+  });
+  assert.equal(dupTopRes.ok, false);
+
+  const dupInlineItemYaml = [
+    "---",
+    "skills:",
+    "  - name: Go",
+    "    name: Rust",
+    "---",
+    "Profile body",
+  ].join("\n");
+  const dupInlineRes = tryDeserializeWithFrontMatter({
+    serialized: dupInlineItemYaml,
+    schema: testProfileSchema,
+    contentFieldName: "bio",
+  });
+  assert.equal(dupInlineRes.ok, false);
+}
+
+// 15. Portfolio media name normalization & recovery of legacy oversized names (> 100 chars)
+{
+  const oversizedVideoUrl =
+    "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123456789012345678901234567890123456789012345678901234567890123456";
+  assert.ok(oversizedVideoUrl.length > PORTFOLIO_ITEM_NAME_MAX_LENGTH);
+
+  const normalizedName = normalizePortfolioItemName(oversizedVideoUrl, "video");
+  assert.ok(normalizedName.length > 0);
+  assert.ok(normalizedName.length <= PORTFOLIO_ITEM_NAME_MAX_LENGTH);
+
+  // Surrogate pair boundary check: emoji straddling index 99..100 must not produce a lone surrogate.
+  const emojiAtBoundary = "a".repeat(99) + "🚀tail";
+  const normalizedEmoji = normalizePortfolioItemName(emojiAtBoundary, "image");
+  assert.equal(normalizedEmoji, "a".repeat(99));
+  assert.equal(
+    portfolioItemSchema.safeParse({
+      id: "66666666-6666-4666-8666-666666666666",
+      type: "video",
+      name: normalizedName,
+      uri: oversizedVideoUrl,
+      uploadedAt: new Date("2026-12-30T00:00:00.000Z"),
+    }).success,
+    true,
+  );
+
+  // Existing stored record with an oversized portfolio item name (> 100 chars)
+  // must still decode cleanly (ok: true) and pass userFormSchema so the owner is never locked out.
+  const legacyOversizedPortfolio = serializeWithFrontMatter("Profile bio", {
+    shortBio: "Musician",
+    location: "Paris",
+    bannerUri: "",
+    socialMediaLinks: [{ url: "https://zenao.io" }],
+    experiences: [],
+    skills: [{ name: "Audio" }],
+    portfolio: [
+      {
+        id: "77777777-7777-4777-8777-777777777777",
+        type: "video",
+        name: oversizedVideoUrl,
+        uri: oversizedVideoUrl,
+        uploadedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ],
+  });
+  const decodedLegacyPortfolio = tryDeserializeWithFrontMatter({
+    serialized: legacyOversizedPortfolio,
+    schema: profileDetailsSchema,
+    contentFieldName: "bio",
+  });
+  assert.equal(decodedLegacyPortfolio.ok, true);
+  assert.equal(decodedLegacyPortfolio.data.portfolio.length, 1);
+  assert.equal(
+    decodedLegacyPortfolio.data.portfolio[0].name,
+    oversizedVideoUrl,
+  );
+  assert.equal(
+    userFormSchema.safeParse({
+      displayName: "DJ Zenao",
+      avatarUri: "https://zenao.io/avatar.png",
+      ...decodedLegacyPortfolio.data,
     }).success,
     true,
   );
