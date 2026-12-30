@@ -87,13 +87,13 @@ function ConfirmationDialog({
     <Drawer open={open} onOpenChange={onOpenChange}>
       <DrawerContent className="pb-6">
         <DrawerHeader className="text-left">
-          <DrawerTitle>{t("title")}</DrawerTitle>
-          <DrawerDescription>{t("desc")}</DrawerDescription>
+          <DrawerTitle>{title}</DrawerTitle>
+          <DrawerDescription>{description}</DrawerDescription>
         </DrawerHeader>
         <DrawerFooter className="pt-2">
           <DrawerClose asChild>
             <ButtonWithChildren variant="outline" disabled={isPending}>
-              {t("cancel")}
+              {cancelText || t("cancel")}
             </ButtonWithChildren>
           </DrawerClose>
           <ButtonWithChildren
@@ -101,7 +101,7 @@ function ConfirmationDialog({
             aria-label={confirmButtonAriaLabel}
             loading={isPending}
           >
-            {t("delete")}
+            {confirmText}
           </ButtonWithChildren>
         </DrawerFooter>
       </DrawerContent>

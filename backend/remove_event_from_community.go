@@ -35,8 +35,29 @@ func (s *ZenaoServer) RemoveEventFromCommunity(
 		if err != nil {
 			return err
 		}
-		if !slices.Contains(cmtRoles, zeni.RoleAdministrator) && !slices.Contains(evtRoles, zeni.RoleOrganizer) {
-			return errors.New("user is not an administrator of this community and is not an organizer of the event")
+		isCmtAdmin := slices.Contains(cmtRoles, zeni.RoleAdministrator)
+		isEvtOrg := slices.Contains(evtRoles, zeni.RoleOrganizer)
+		if !isCmtAdmin && !isEvtOrg {
+			return connect.NewError(
+				connect.CodePermissionDenied,
+				errors.New("user is not an administrator of this community and is not an organizer of the event"),
+			)
+		}
+		priceGroups, err := tx.GetPriceGroupsByEvent(req.Msg.EventId)
+		if err != nil {
+			return err
+		}
+		if existingPriceGroupsHavePaidPrices(priceGroups) {
+			if !isCmtAdmin {
+				return connect.NewError(
+					connect.CodePermissionDenied,
+					errors.New("user is not an administrator of this community"),
+				)
+			}
+			return connect.NewError(
+				connect.CodeFailedPrecondition,
+				errors.New("cannot remove a paid event from its community while active paid prices exist"),
+			)
 		}
 		if err := tx.RemoveEventFromCommunity(req.Msg.EventId, cmt.ID); err != nil {
 			return err

@@ -6,7 +6,8 @@
     "submit-post": "submit post",
     "pick-date": "Pick date",
     "pick-time": "Pick time",
-    "switch-language": "Switch language"
+    "switch-language": "Switch language",
+    "user-menu": "Open account menu"
   },
   "images": {
     "community-banner": "Community banner image",
@@ -49,9 +50,14 @@
     "customer-view": "Customer view",
     "create-event": "Create Event",
     "quick-menu-aria-label": "quick menu create",
+    "go-back": "Go back",
+    "primary-nav-aria-label": "Main navigation",
     "footer": {
       "tagline": "Made with ❤️ by Samourai.world crew",
-      "report-bug": "Report a bug"
+      "report-bug": "Report a bug",
+      "x-aria-label": "Zenao on X (opens in a new tab)",
+      "github-aria-label": "Zenao on GitHub (opens in a new tab)",
+      "discord-aria-label": "Zenao on Discord (opens in a new tab)"
     }
   },
   "home": {
@@ -80,6 +86,7 @@
     "pricing-paid-rate": "{fee} per ticket",
     "pricing-paid-rate-disabled": "Fee-only on launch",
     "pricing-paid-desc-active": "Applied per paid ticket on top of standard Stripe processing fees. On a €25.00 ticket: {exampleFee} platform fee.",
+    "pricing-paid-desc-zero-fee": "Zero platform fee per paid ticket — only standard Stripe processing fees apply.",
     "pricing-paid-desc-inactive": "Only a small per-ticket platform fee when paid ticketing is active for your organization—never a monthly subscription.",
     "pricing-currencies-label": "SUPPORTED CURRENCIES",
     "manifesto-quote": "Quiet precision for hosts. Instant passes for guests."
@@ -99,6 +106,7 @@
     "log-in": "Log in to create an event",
     "preview-tab": "Preview",
     "change-image": "Change image",
+    "remove-cover": "Remove cover",
     "description-placeholder": "Description...",
     "preview-empty": "Nothing to preview",
     "location-placeholder": "Add an address...",
@@ -163,6 +171,7 @@
     "checkout-total-label": "Total",
     "checkout-buyer-label": "Buyer and participant",
     "checkout-guest-label": "Guest",
+    "checkout-guest-email-aria-label": "Guest {index} email",
     "checkout-buyer-fallback": "Logged-in attendee",
     "checkout-quantity-decrease": "Decrease quantity",
     "checkout-quantity-increase": "Increase quantity",
@@ -175,6 +184,7 @@
     "votes": "Votes",
     "your-email": "Your email",
     "guests": "Guests",
+    "not-going-anymore": "Not going to the event anymore?",
     "cancel-my-participation": "Cancel my participation",
     "tickets-paid": "Tickets paid",
     "tickets-paid-no-refund": "Refunds are not available at this time.",
@@ -231,7 +241,8 @@
   "profile-info": {
     "profile-header": {
       "dashboard-access": "Go to dashboard",
-      "edit-profile": "Edit my profile"
+      "edit-profile": "Edit my profile",
+      "team-badge": "Team"
     },
     "profile-not-exist": "Profile doesn't exist",
     "hosting-events": "Hosting events",
@@ -463,7 +474,8 @@
     "scan-hint": "PRESENT AT ENTRY",
     "holder-label": "HOLDER",
     "venue-label": "LOCATION",
-    "online-venue": "Online / Hybrid"
+    "online-venue": "Online / Hybrid",
+    "qr-code-aria-label": "Ticket QR code for {title}"
   },
   "order": {
     "title": "Your order",
@@ -479,9 +491,15 @@
     "status-label": "Status",
     "status-paid": "Paid",
     "status-incomplete": "To complete",
+    "status-reconciling": "Checking status",
+    "status-reconciling-title": "Checking your order status",
+    "status-reconciling-description": "We are confirming the status of your order and tickets. Refresh this page in a moment or check your email. If you already completed payment, do not pay again.",
     "payment-incomplete-title": "Payment not completed",
     "payment-incomplete-description": "You started the checkout but did not complete it. Return to the event page to continue the payment.",
     "continue-payment": "Continue payment",
+    "payment-confirmed-tickets-pending-title": "Payment confirmed — issuing your tickets",
+    "payment-confirmed-tickets-pending-description": "Your payment was received and your tickets are being finalized. Refresh this page in a moment or check your email. If your tickets do not appear shortly, please contact support with your order ID.",
+    "check-tickets-again": "Check again",
     "event-started-title": "Event has started",
     "event-started-description": "This event has already started. This order can no longer be completed.",
     "view-event": "View event"
@@ -500,11 +518,12 @@
   "event-card": {
     "exclusive-event": "Exclusive event",
     "discoverable-tooltip": "This event is discoverable by everyone.",
-    "hidden-tooltip": "This event is only visible for you.",
+    "hidden-tooltip": "Unlisted event: hidden from Discover, but accessible to anyone with the link. Enable password protection to keep it private.",
     "hosted-by": "Hosted by:"
   },
   "event-protection-guard": {
     "description": "This event is exclusive to certain participants. You need a password to access information.",
+    "password-label": "Event password",
     "password-placeholder": "Enter the password...",
     "access-button": "Access event",
     "toast-access-invalid-password": "Invalid password !",
@@ -513,6 +532,7 @@
   "no-events-title": "No events to show.",
   "no-events-description": "You have no events. Why not create one?",
   "no-more-events": "No more to show for now.",
+  "no-more-communities": "No more communities to show for now.",
   "no-members-title": "No members to show.",
   "no-members-description": "Let's change that!",
   "no-proposals-title": "No proposals to show.",
@@ -559,7 +579,8 @@
         "form-field-image": {
           "error-filesize-exceeds-limit": "File size exceeds limit of {size} MB.",
           "error-no-file-selected": "No file selected.",
-          "error-uploading-file": "Trouble uploading file!"
+          "error-uploading-file": "Trouble uploading file!",
+          "upload-image-aria-label": "Upload image"
         },
         "form-field-date-picker": {
           "pick-date-aria-label": "Pick date"
@@ -997,7 +1018,8 @@
         "confirm-remove-participant-description": "This will remove the participant from the event. This action cannot be undone.",
         "confirm-remove-participant-confirm": "Remove",
         "toast-remove-participant-success": "Participant removed successfully.",
-        "toast-remove-participant-error": "Error while removing participant."
+        "toast-remove-participant-error": "Error while removing participant.",
+        "toast-export-participants-error": "Error while exporting participants list."
       },
       "gatekeepers": {
         "no-gatekeepers": "No gatekeepers assigned yet.",
@@ -1014,7 +1036,11 @@
     "data-table": {
       "pagination": {
         "rows-per-page": "Rows per page",
-        "page-of": "Page {page} of {pages}"
+        "page-of": "Page {page} of {pages}",
+        "first-page": "Go to first page",
+        "previous-page": "Go to previous page",
+        "next-page": "Go to next page",
+        "last-page": "Go to last page"
       }
     }
   }

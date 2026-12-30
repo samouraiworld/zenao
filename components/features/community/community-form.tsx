@@ -105,14 +105,14 @@ export const CommunityForm = ({
 
         <div className="flex flex-col gap-6 mt-20 w-full">
           <SettingsSection title={t("community-name-section")}>
-            <Card className="rounded px-3 border-custom-input-border p-4 w-full">
+            <Card className="rounded px-3 border-custom-input-border p-4 w-full focus-within:ring-2 focus-within:ring-ring">
               <FormFieldTextArea
                 control={form.control}
                 name="displayName"
                 placeholder={t("name-placeholder")}
                 className={cn(
                   "font-semibold text-xl resize-none bg-transparent",
-                  "border-0 focus-visible:ring-transparent p-0 w-full placeholder:text-secondary-color",
+                  "border-0 rounded-sm focus-visible:ring-2 focus-visible:ring-ring p-0 w-full placeholder:text-secondary-color",
                 )}
                 maxLength={140}
                 rows={1}
@@ -152,7 +152,7 @@ export const CommunityForm = ({
               </div>
             </Card>
 
-            <Card className="rounded px-3 border-custom-input-border p-4 w-full relative">
+            <Card className="rounded px-3 border-custom-input-border p-4 w-full relative focus-within:ring-2 focus-within:ring-ring">
               <div className="flex gap-2 items-center mb-4">
                 <Heading level={3}>{t("description-label")}</Heading>
 
@@ -186,7 +186,7 @@ export const CommunityForm = ({
                     name="description"
                     placeholder={t("description-placeholder")}
                     className={cn(
-                      "bg-transparent border-0 focus-visible:ring-transparent p-0 w-full placeholder:text-secondary-color",
+                      "bg-transparent border-0 rounded-sm focus-visible:ring-2 focus-visible:ring-ring p-0 w-full placeholder:text-secondary-color",
                     )}
                     maxLength={1000}
                     wordCounter

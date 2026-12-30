@@ -3,7 +3,7 @@
 import { EllipsisVertical } from "lucide-react";
 
 import { useTranslations } from "next-intl";
-import { UserAvatarSignedButton } from "../user/user";
+import { UserAvatar } from "../user/user";
 import { UserMenu } from "../user/user-menu";
 import { UserProfile } from "@/lib/queries/profile";
 import { useAccountSwitcher } from "@/hooks/use-account-switcher";
@@ -38,7 +38,13 @@ export function NavUser({ userId, user }: NavUserProps) {
             size="lg"
             className="group/avatar-trigger data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground rounded-full"
           >
-            <UserAvatarSignedButton userId={currentAccountId} groupHover />
+            <span className="h-7 w-7 sm:h-8 sm:w-8 shrink-0 transition-transform ease-out group-hover/avatar-trigger:scale-110">
+              <UserAvatar
+                userId={currentAccountId}
+                className="h-7 w-7 sm:h-8 sm:w-8"
+                size="md"
+              />
+            </span>
 
             <div className="grid flex-1 text-left text-sm leading-tight">
               <span className="truncate font-medium">{currentDisplayName}</span>

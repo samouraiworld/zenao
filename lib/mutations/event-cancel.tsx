@@ -2,7 +2,6 @@ import { useMutation } from "@tanstack/react-query";
 import { getQueryClient } from "../get-query-client";
 import { eventOptions } from "../queries/event";
 import { eventUserRoles, eventUsersWithRole } from "../queries/event-users";
-import { eventTickets } from "../queries/ticket";
 import { GetToken } from "../utils";
 import { zenaoClient } from "../zenao-client";
 import { useHeaderBuilder } from "@/hooks/use-header-builder";
@@ -35,10 +34,6 @@ export const useEventCancel = () => {
       );
     },
     onSuccess: (_, variables, _ctx) => {
-      const eventTicketsOpts = eventTickets(
-        variables.eventId,
-        variables.getToken,
-      );
       const eventInfoOpts = eventOptions(variables.eventId);
       const eventUserRolesOpts = eventUserRoles(
         variables.eventId,
@@ -54,7 +49,9 @@ export const useEventCancel = () => {
       );
 
       queryClient.invalidateQueries(eventInfoOpts);
-      queryClient.invalidateQueries(eventTicketsOpts);
+      queryClient.invalidateQueries({
+        queryKey: ["tickets", variables.eventId],
+      });
       queryClient.invalidateQueries(eventUserRolesOpts);
       queryClient.invalidateQueries(eventUsersWithRoleOpts);
       queryClient.invalidateQueries(eventUsersWithRoleParticipantOpts);

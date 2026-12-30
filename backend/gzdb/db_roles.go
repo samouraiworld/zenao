@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/samouraiworld/zenao/backend/zeni"
+	"gorm.io/gorm"
 )
 
 // GetOrgUsersWithRoles implements zeni.DB.
@@ -117,6 +118,80 @@ func (g *gormZenaoDB) EntityRoles(entityType string, entityID string, orgType st
 	res := make([]string, 0, len(roles))
 	for _, role := range roles {
 		res = append(res, role.Role)
+	}
+
+	return res, nil
+}
+
+// EntitiesRoles implements zeni.DB by loading all roles for the matched entities
+// within an organization in a single SQL query instead of N per-entity queries.
+func (g *gormZenaoDB) EntitiesRoles(entities []zeni.EntityKey, orgType string, orgID string) (map[zeni.EntityKey][]string, error) {
+	g, span := g.trace("gzdb.EntitiesRoles")
+	defer span.End()
+
+	res := make(map[zeni.EntityKey][]string, len(entities))
+	if len(entities) == 0 {
+		return res, nil
+	}
+
+	orgIDUint, err := strconv.ParseUint(orgID, 10, 64)
+	if err != nil {
+		return res, nil
+	}
+
+	entityTypes := make([]string, 0, 2)
+	idsByType := make(map[string][]uint, 2)
+	seen := make(map[zeni.EntityKey]struct{}, len(entities))
+	for _, e := range entities {
+		if _, ok := seen[e]; ok {
+			continue
+		}
+		seen[e] = struct{}{}
+
+		entityIDUint, err := strconv.ParseUint(e.EntityID, 10, 64)
+		if err != nil {
+			continue
+		}
+		if _, exists := idsByType[e.EntityType]; !exists {
+			entityTypes = append(entityTypes, e.EntityType)
+		}
+		idsByType[e.EntityType] = append(idsByType[e.EntityType], uint(entityIDUint))
+	}
+
+	if len(entityTypes) == 0 {
+		return res, nil
+	}
+
+	var allRoles []EntityRole
+	query := g.db.Model(&EntityRole{})
+	if len(entityTypes) == 1 {
+		et := entityTypes[0]
+		query = query.Where(
+			"entity_type = ? AND entity_id IN ? AND org_type = ? AND org_id = ?",
+			et, idsByType[et], orgType, uint(orgIDUint),
+		)
+	} else {
+		cond := g.db.Session(&gorm.Session{NewDB: true})
+		for i, et := range entityTypes {
+			if i == 0 {
+				cond = cond.Where("(entity_type = ? AND entity_id IN ?)", et, idsByType[et])
+			} else {
+				cond = cond.Or("(entity_type = ? AND entity_id IN ?)", et, idsByType[et])
+			}
+		}
+		query = query.Where("org_type = ? AND org_id = ?", orgType, uint(orgIDUint)).Where(cond)
+	}
+
+	if err := query.Order("entity_type, entity_id, role").Find(&allRoles).Error; err != nil {
+		return nil, err
+	}
+
+	for _, role := range allRoles {
+		key := zeni.EntityKey{
+			EntityType: role.EntityType,
+			EntityID:   strconv.FormatUint(uint64(role.EntityID), 10),
+		}
+		res[key] = append(res[key], role.Role)
 	}
 
 	return res, nil

@@ -7,14 +7,16 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/clerk/clerk-sdk-go/v2"
-	jose "github.com/go-jose/go-jose/v3"
-	josejwt "github.com/go-jose/go-jose/v3/jwt"
+	"github.com/clerk/clerk-sdk-go/v2/user"
+	jose "github.com/go-jose/go-jose/v4"
+	josejwt "github.com/go-jose/go-jose/v4/jwt"
 	"github.com/stretchr/testify/require"
 )
 
@@ -308,7 +310,7 @@ func signToken(t *testing.T, key *rsa.PrivateKey, kid string, claims map[string]
 		(&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", kid),
 	)
 	require.NoError(t, err)
-	tok, err := josejwt.Signed(signer).Claims(claims).CompactSerialize()
+	tok, err := josejwt.Signed(signer).Claims(claims).Serialize()
 	require.NoError(t, err)
 	return tok
 }
@@ -455,4 +457,133 @@ func TestWithAuthInvalidTokenReturns401(t *testing.T) {
 
 	require.False(t, called)
 	require.Equal(t, http.StatusUnauthorized, rec.Code)
+}
+
+func TestClerkUserCacheDeduplicatesAndExpires(t *testing.T) {
+	clock := newFakeClock()
+	var fetches atomic.Int32
+	cache := newClerkUserCache(func(_ context.Context, userID string) (*clerk.User, error) {
+		fetches.Add(1)
+		time.Sleep(15 * time.Millisecond)
+		return &clerk.User{ID: userID}, nil
+	}, 30*time.Second, 16)
+	cache.now = clock.Now
+
+	const workers = 12
+	var wg sync.WaitGroup
+	var errs atomic.Int32
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			u, err := cache.Get(context.Background(), "user_123")
+			if err != nil || u.ID != "user_123" {
+				errs.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	require.Zero(t, errs.Load())
+	require.Equal(t, int32(1), fetches.Load())
+
+	clock.Advance(31 * time.Second)
+	u, err := cache.Get(context.Background(), "user_123")
+	require.NoError(t, err)
+	require.Equal(t, "user_123", u.ID)
+	require.Equal(t, int32(2), fetches.Load())
+}
+
+func TestToAuthUserEmailVerification(t *testing.T) {
+	primID := "em_1"
+	unverifiedUser := &clerk.User{
+		ID:                    "u_unverified",
+		PrimaryEmailAddressID: &primID,
+		EmailAddresses: []*clerk.EmailAddress{
+			{ID: "em_1", EmailAddress: "victim@example.com"},
+		},
+	}
+	au := toAuthUser(unverifiedUser)
+	require.True(t, au.EmailUnverified)
+
+	verifiedUser := &clerk.User{
+		ID:                    "u_verified",
+		PrimaryEmailAddressID: &primID,
+		EmailAddresses: []*clerk.EmailAddress{
+			{
+				ID:           "em_1",
+				EmailAddress: "victim@example.com",
+				Verification: &clerk.Verification{Status: "verified"},
+			},
+		},
+	}
+	au2 := toAuthUser(verifiedUser)
+	require.False(t, au2.EmailUnverified)
+}
+
+func TestListUsersByEmailBatchesOnlyMapsVerifiedEmails(t *testing.T) {
+	var seenLimits []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/count") {
+			_, _ = w.Write([]byte(`{"object":"total_count","total_count":2}`))
+			return
+		}
+		seenLimits = append(seenLimits, r.URL.Query().Get("limit"))
+		_, _ = w.Write([]byte(`[
+			{
+				"id": "user_attacker",
+				"primary_email_address_id": "em_att_1",
+				"email_addresses": [
+					{
+						"id": "em_att_1",
+						"email_address": "attacker@example.com",
+						"verification": {"status": "verified"}
+					},
+					{
+						"id": "em_att_2",
+						"email_address": "victim@example.com",
+						"verification": {"status": "unverified"}
+					},
+					{
+						"id": "em_att_3",
+						"email_address": "noverif@example.com"
+					}
+				]
+			},
+			{
+				"id": "user_legit",
+				"primary_email_address_id": "em_legit_1",
+				"email_addresses": [
+					{
+						"id": "em_legit_1",
+						"email_address": "legit@example.com",
+						"verification": {"status": "verified"}
+					}
+				]
+			}
+		]`))
+	}))
+	defer srv.Close()
+
+	key := "sk_test_123"
+	cfg := &clerk.ClientConfig{}
+	cfg.Key = &key
+	cfg.URL = &srv.URL
+	cfg.HTTPClient = srv.Client()
+
+	auth := &clerkZenaoAuth{client: user.NewClient(cfg)}
+	got, err := auth.GetUsersFromEmails(context.Background(), []string{
+		"attacker@example.com",
+		"victim@example.com",
+		"noverif@example.com",
+		"legit@example.com",
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"100"}, seenLimits, "small batches must request at least 100 users so unverified duplicates cannot crowd out verified owners")
+	require.Contains(t, got, "attacker@example.com")
+	require.Equal(t, "user_attacker", got["attacker@example.com"].ID)
+	require.Contains(t, got, "legit@example.com")
+	require.Equal(t, "user_legit", got["legit@example.com"].ID)
+	require.NotContains(t, got, "victim@example.com", "unverified email must not map to attacker account")
+	require.NotContains(t, got, "noverif@example.com", "email without verification must not map")
 }

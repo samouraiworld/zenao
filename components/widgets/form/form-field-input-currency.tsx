@@ -22,11 +22,13 @@ export const FormFieldInputCurrency = <T extends FieldValues>({
   disabled,
   emptyValue,
   currencyOptions,
+  onValueChange,
 }: FormFieldProps<T, string> & {
   label?: string;
   disabled?: boolean;
   emptyValue: string;
   currencyOptions: { label: string; value: string }[];
+  onValueChange?: (value: string) => void;
 }) => (
   <FormField
     control={control}
@@ -36,9 +38,11 @@ export const FormFieldInputCurrency = <T extends FieldValues>({
         <FormLabel>{label}</FormLabel>
         <Select
           value={field.value === "" ? emptyValue : (field.value ?? "")}
-          onValueChange={(value) =>
-            field.onChange(value === emptyValue ? "" : value)
-          }
+          onValueChange={(value) => {
+            const nextValue = value === emptyValue ? "" : value;
+            field.onChange(nextValue);
+            onValueChange?.(nextValue);
+          }}
           disabled={disabled}
         >
           <FormControl>

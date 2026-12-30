@@ -12,7 +12,8 @@ import { MarkdownPreview } from "@/components/widgets/markdown-preview";
 
 // EventRoles and CommunityRoles are used to fetch and cache user roles conditionally, depending on orgType, in PostComment
 function EventRoles({ orgId, userId }: { orgId: string; userId: string }) {
-  useSuspenseQuery(eventUserRoles(orgId, userId));
+  const { getToken } = useAuth();
+  useSuspenseQuery(eventUserRoles(orgId, userId, { getToken }));
   return null;
 }
 

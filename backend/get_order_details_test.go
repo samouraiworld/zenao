@@ -7,6 +7,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/samouraiworld/zenao/backend/payment/zpstripe"
 	zenaov1 "github.com/samouraiworld/zenao/backend/zenao/v1"
+	"github.com/samouraiworld/zenao/backend/zeni"
 	"github.com/stretchr/testify/require"
 	"github.com/stripe/stripe-go/v84"
 	"go.uber.org/zap"
@@ -57,6 +58,7 @@ func TestGetOrderDetailsBuyerAccess(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, resp.Msg.Order)
 	require.Equal(t, orderID, resp.Msg.Order.OrderId)
+	require.Equal(t, string(zeni.OrderStatusSuccess), resp.Msg.Order.Status)
 	require.Len(t, resp.Msg.Tickets, 2)
 }
 
@@ -131,4 +133,5 @@ func TestGetOrderDetailsTeamActorCanReadBuyerOrder(t *testing.T) {
 	resp, err := server.GetOrderDetails(context.Background(), req)
 	require.NoError(t, err)
 	require.Equal(t, order.BuyerID, resp.Msg.Order.BuyerId)
+	require.Equal(t, string(zeni.OrderStatusPending), resp.Msg.Order.Status)
 }

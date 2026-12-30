@@ -12,15 +12,21 @@ import {
 import CommunityCard from "@/components/community/community-card";
 import CommunityCardSkeleton from "@/components/community/community-card-skeleton";
 import { Button } from "@/components/shadcn/button";
+import { LoaderMoreButton } from "@/components/widgets/buttons/load-more-button";
 import Text from "@/components/widgets/texts/text";
 
 function CommunitiesListPage() {
+  const t = useTranslations();
   const tError = useTranslations("error");
   const {
     data: communitiesPages,
     isPending,
     isError,
     refetch,
+    fetchNextPage,
+    hasNextPage,
+    isFetching,
+    isFetchingNextPage,
   } = useInfiniteQuery(communitiesList(DEFAULT_COMMUNITIES_LIMIT));
   const communities = useMemo(
     () => communitiesPages?.pages.flat() ?? [],
@@ -53,6 +59,16 @@ function CommunitiesListPage() {
           </Link>
         );
       })}
+      <div className="py-4">
+        <LoaderMoreButton
+          fetchNextPage={fetchNextPage}
+          hasNextPage={hasNextPage}
+          isFetching={isFetching}
+          isFetchingNextPage={isFetchingNextPage}
+          page={communities}
+          noMoreLabel={t("no-more-communities")}
+        />
+      </div>
     </div>
   );
 }

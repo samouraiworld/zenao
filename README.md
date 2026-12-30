@@ -18,24 +18,26 @@ An event management and community platform featuring event creation, community m
 - [Troubleshooting](#troubleshooting)
 - [Make Commands](#make-commands)
 - [Project Structure](#project-structure)
+- [Roadmap](./ROADMAP.md)
 
 ## Tech Stack
 
-- **Frontend**: Next.js 15, React, TypeScript, TailwindCSS, Shadcn UI
-- **Backend**: Go, Connect-RPC (gRPC-web)
+- **Frontend**: Next.js 15, React 19, TypeScript, TailwindCSS, Shadcn UI
+- **Backend**: Go 1.26.12, Connect-RPC (gRPC-web)
 - **Database**: SQLite/LibSQL (Turso), GORM, Atlas migrations
 - **Auth**: Clerk
-- **Payments**: Stripe (checkout sessions, webhooks)
-- **Testing**: Cypress (E2E)
+- **Payments**: Stripe (checkout sessions, Connect, webhooks)
+- **Storage**: Kura IPFS pinning (production), self-hosted Kubo (local development)
+- **Testing**: Go `-race`, TSX unit specs, Cypress (E2E)
 - **Observability**: OpenTelemetry, Sentry
-- **i18n**: next-intl (English, French, Spanish — 690 keys each)
+- **i18n**: next-intl (English, French, Spanish — verified key parity in CI)
 
 ## Prerequisites
 
-- **Node.js 20.13.1+** ([download](https://nodejs.org/))
-- **Go 1.25+** ([download](https://go.dev/doc/install))
+- **Node.js 20.13.1** (exact version pinned in `.nvmrc` and enforced by `make check-node`; [download](https://nodejs.org/))
+- **Go 1.26.12+** ([download](https://go.dev/doc/install))
 
-> **⚠️ Important:** This project uses **Node.js 20.13.1** (see `.nvmrc`), which is not the latest version. Using a different Node version may cause package-lock.json conflicts and CI failures. We strongly recommend using a Node version manager like [nvm](https://github.com/nvm-sh/nvm) or [fnm](https://github.com/Schniz/fnm) to switch to the correct version:
+> **⚠️ Important:** This project enforces **Node.js 20.13.1** (see `.nvmrc` and `Makefile`). Using a different Node version fails `make check-node` and may cause `package-lock.json` conflicts or CI failures. We strongly recommend using a Node version manager like [nvm](https://github.com/nvm-sh/nvm) or [fnm](https://github.com/Schniz/fnm) to switch to the exact version:
 > ```bash
 > nvm use  # or: fnm use
 > ```
@@ -167,13 +169,13 @@ NEXT_PUBLIC_ENABLE_DISCOVERY=true # Default: false in production (hides /discove
 
 ### Backend (Environment Variables)
 
-The backend reads these from the environment (prefixed with `ZENAO_`), not from the `.env.local`. **All have defaults**, so they're optional for local development:
+The backend reads these from the environment (prefixed with `ZENAO_`), not from `.env.local`. Most have safe local defaults, while credentials such as `ZENAO_CLERK_SECRET_KEY` default to empty (`""`, see `backend/main.go`) and must be exported in your shell for authenticated flows:
 
-> **⚠️ Important:** If you modify `CLERK_SECRET_KEY` in `.env.local`, you must also export `ZENAO_CLERK_SECRET_KEY` with the same value before starting the backend.
+> **⚠️ Important:** Export `ZENAO_CLERK_SECRET_KEY` with the same value as `CLERK_SECRET_KEY` in `.env.local` before starting the backend.
 
 ```bash
-# Optional overrides (backend has sensible defaults):
-ZENAO_CLERK_SECRET_KEY=sk_test_...                    # Default: sk_test_...
+# Backend configuration (see backend/main.go for flag/env defaults):
+ZENAO_CLERK_SECRET_KEY=                               # Default: empty (required for Clerk JWT verification; match CLERK_SECRET_KEY)
 ZENAO_CLERK_AUTHORIZED_PARTIES=                       # Default: empty (comma-separated allowed 'azp' origins; set in production)
 ZENAO_DB=dev.db                                       # Default: dev.db
 ZENAO_ALLOWED_ORIGINS=*                               # Default: * (all origins)
@@ -181,8 +183,10 @@ ZENAO_TRUSTED_PROXIES=                                # Default: empty (ignore f
 ZENAO_CLIENT_IP_HEADER=x-forwarded-for                # Default: x-forwarded-for (x-forwarded-for or x-real-ip; consulted only from ZENAO_TRUSTED_PROXIES)
 ZENAO_MAIL_SENDER=contact@mail.zenao.io               # Default: contact@mail.zenao.io
 ZENAO_RESEND_SECRET_KEY=                              # Default: empty (emails disabled)
-ZENAO_STRIPE_SECRET_KEY=sk_test_...                   # Default: empty (stripe disabled)
-ZENAO_STRIPE_WEBHOOK_SECRET=                          # Default: empty (signing secret for POST /webhooks/stripe)
+ZENAO_FREE_TEAMS_BROADCAST=true                       # Default: true (allow non-Pro organizers to create teams and send event broadcasts)
+ZENAO_STRIPE_SECRET_KEY=                              # Default: empty (Stripe disabled)
+ZENAO_STRIPE_WEBHOOK_SECRET=                          # Default: empty (signing secret for POST /webhooks/stripe; use `whsec_...` from `stripe listen` locally)
+ZENAO_PLATFORM_FEE_BPS=0                              # Default: 0 (platform fee in basis points, 0-1000; e.g. 350 = 3.5%)
 ZENAO_PAID_EVENTS_ENABLED=false                       # Default: false (paid events disabled)
 ZENAO_APP_BASE_URL=                                   # Default: https://zenao.io/
 DISCORD_TOKEN=                                        # Default: empty (Discord disabled)
@@ -252,11 +256,11 @@ npm run dev
 npm run cypress:e2e
 ```
 
-Select a test file (e.g., `cypress/main.cy.ts`) to run. Tests auto-rerun on file changes.
+Select a test file (e.g., `cypress/e2e/main.cy.ts`) to run. Tests auto-rerun on file changes.
 
 ## Clerk Authentication Setup
 
-The project includes default Clerk test keys that work out of the box. If you encounter authentication errors (e.g., "unauthorized"), the test keys may have expired.
+`.env.example` provides a publishable test key placeholder, while `CLERK_SECRET_KEY` and `ZENAO_CLERK_SECRET_KEY` default to empty (`""` in `backend/main.go`). Configure your own Clerk development keys to authenticate locally.
 
 ### Creating Your Own Clerk Keys
 
@@ -345,7 +349,7 @@ ZENAO_TEST_KUBO_API_URL=http://127.0.0.1:5001 ZENAO_TEST_KUBO_GATEWAY_URL=http:/
 
 ### Kura in production
 
-Production (`62.210.92.144`, `prod.backend.docker-compose.yml`) sets `ZENAO_FILE_STORE=kura` and
+Production (`prod.backend.docker-compose.yml`) sets `ZENAO_FILE_STORE=kura` and
 `ZENAO_IPFS_GATEWAY_URL=https://ipfs.samourai.live` in the compose file, and no longer runs kubo.
 
 - API key: the GitHub secret `KURA_API_KEY`. The "Deploy Prod" workflow checks it before
@@ -366,205 +370,7 @@ Production (`62.210.92.144`, `prod.backend.docker-compose.yml`) sets `ZENAO_FILE
   so the job fails, and the node receives no new file. The deploy does
   not use `--remove-orphans`: do not add it while this rollback is kept.
 
-**Moving back to kubo.** Revert the commit that moved production to Kura and run "Deploy Prod": the
-compose file then starts the kubo node again on its volume, and the backend uploads to it. Files
-uploaded to Kura in between are not on the node: list their CIDs from the database and pin them on
-the node by CID (or copy them from Kura as CAR files) before the gateway switches back.
-
-### Server runbook (kubo)
-
-These steps set up the kubo node. Production used them before the move to Kura; they apply again
-after a move back to kubo. Production is `62.210.92.144` (`prod.backend.docker-compose.yml`),
-staging was `51.159.98.163` (`staging.docker-compose.yml`, domain `ipfs.staging.zenao.io`). Run the
-steps below on each server, as root, in the `zenao` checkout; replace the compose file and domains
-for staging.
-
-**1. DNS (Gandi, zone `zenao.io`).**
-
-- `ipfs` → `A 62.210.92.144`; `ipfs.staging` → `A 51.159.98.163`.
-- `pinata` → replace the CNAME to Pinata with `A 62.210.92.144`, so that image links in mails
-  already sent keep working for the files present on the node.
-
-**2. nginx site for the gateway.** Create `/etc/nginx/sites-available/ipfs.zenao.io`:
-
-```nginx
-server {
-    listen 80;
-    listen [::]:80;
-    server_name ipfs.zenao.io pinata.zenao.io;
-
-    # Read-only access to /ipfs/<cid> only. No /ipns/, no RPC API.
-    # The regex runs on the decoded path: it refuses "?", "/", "%", spaces
-    # and CR/LF, so only a CID reaches kubo. A query string (dropped here) or
-    # an encoded "%3F" could carry ?filename=x.html, which makes kubo serve
-    # any file as text/html.
-    location ~ "^/ipfs/[A-Za-z0-9]+\z" {
-        limit_except GET HEAD { deny all; }
-        proxy_pass http://127.0.0.1:8080$uri;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        # Required. Uploaded files are untrusted: a browser must never run them
-        # as a page on a zenao.io origin (SVG files can hold scripts).
-        add_header Content-Security-Policy "sandbox" always;
-        add_header X-Content-Type-Options "nosniff" always;
-    }
-
-    location / {
-        return 404;
-    }
-}
-```
-
-Then enable it and get the certificate (the DNS records of step 1 must resolve first):
-
-```bash
-ln -s /etc/nginx/sites-available/ipfs.zenao.io /etc/nginx/sites-enabled/
-nginx -t && systemctl reload nginx
-certbot --nginx -d ipfs.zenao.io -d pinata.zenao.io
-```
-
-**3. Upload size on the backend site.** nginx refuses request bodies over 1 MB by default. Raise the
-limit for the upload endpoint only: in the `server` block of `api.prod.zenao.io`, add a location
-that copies the `proxy_*` lines of the existing `location /`, then
-`nginx -t && systemctl reload nginx`:
-
-```nginx
-    location = /files {
-        client_max_body_size 6m;
-        # Over the limit, answer in JSON with CORS: the browser can then show
-        # "file too large" instead of a network error.
-        error_page 413 = @upload_too_large;
-        # Copy proxy_pass and real-IP headers from "location /":
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Real-IP $remote_addr;
-    }
-
-    location @upload_too_large {
-        default_type application/json;
-        add_header Access-Control-Allow-Origin $http_origin always;
-        return 413 '{"error":"File Too Large"}';
-    }
-```
-
-**4. First start.** Optionally set the storage cap in `~/zenao/.env` (read by docker compose), for
-example `ZENAO_IPFS_STORAGE_MAX=50GB`; keep it well below the free disk space, since backups are
-also written to this disk. Run the "Deploy Prod" (or "Deploy Staging") workflow. It starts the
-`ipfs` service after the backend. Run it right after merging: Netlify deploys the frontend from
-`main`, and uploads fail until the backend serves `/files` (they already fail since Pinata
-stopped). Check:
-
-```bash
-docker compose -f prod.backend.docker-compose.yml ps ipfs   # healthy
-curl -sI https://ipfs.zenao.io/ipfs/bafkreidfskfo2ld3i75s3d2uf6asiena3jletbz5cy7ostihwoyjclceqa
-```
-
-The `curl` returns 404 until step 5 adds that file.
-
-**5. Restore the default images.** Database rows still reference the former default avatar,
-banners and mail icons by CID. Add the original files to the node. They are in `public/images/`
-once the local default images change is merged, and in commit `88b6eba3` before that. The script
-prints `ok` when the CID matches:
-
-```bash
-git fetch origin
-while read -r cid file; do
-  if [ -f "public/images/$file" ]; then src="cat public/images/$file"; else src="git show 88b6eba3:public/images/$file"; fi
-  got=$($src | docker compose -f prod.backend.docker-compose.yml exec -T ipfs \
-    ipfs add --cid-version=1 --raw-leaves --chunker=size-262144 --pin -Q)
-  [ "$got" = "$cid" ] && echo "ok $file" || echo "MISMATCH $file: $got"
-done <<'EOF'
-bafkreiaknq3mxzx5ulryv5tnikjkntmckvz3h4mhjyjle4zbtqkwhyb5xa mail-calendar-icon.png
-bafkreidfskfo2ld3i75s3d2uf6asiena3jletbz5cy7ostihwoyjclceqa mail-pin-icon.png
-bafybeigirez6x4hn5ghchng5eoxoi2bkcglaybuz4np6joub6zja5om6l4 manifesto-image.png
-bafybeidrbpiyfvwsel6fxb7wl4p64tymnhgd7xnt3nowquqymtllrq67uy user-default-avatar.png
-EOF
-```
-
-Other files uploaded to Pinata before it stopped are lost unless someone has a copy.
-
-**6. Backups (kubo only).** `scripts/ipfs-backup.sh` exports each new pinned file once as a CAR file, without
-stopping kubo, copies it to a Scaleway Object Storage bucket with rclone (run from a pinned Docker
-image), then deletes the local copy; `/root/ipfs-backup/exported.txt` lists the files already
-backed up. Until a run succeeds, a new upload exists only on the server disk. Create the bucket and
-an API key in the Scaleway console, then write `/root/ipfs-backup.env` (`chmod 600`):
-
-```bash
-RCLONE_CONFIG_SCW_TYPE=s3
-RCLONE_CONFIG_SCW_PROVIDER=Scaleway
-RCLONE_CONFIG_SCW_REGION=fr-par
-RCLONE_CONFIG_SCW_ENDPOINT=s3.fr-par.scw.cloud
-RCLONE_CONFIG_SCW_ACCESS_KEY_ID=<access key>
-RCLONE_CONFIG_SCW_SECRET_ACCESS_KEY=<secret key>
-```
-
-Give the Scaleway key access to this bucket only, with list, read and write but no delete (rclone
-checks each object after upload), and turn on bucket versioning, so that a compromised server
-cannot erase the backups.
-
-Run it once by hand, then add an hourly cron entry (`crontab -e`). The script exits with a non-zero
-status and an `ERROR` line in the log when the node or the bucket is unreachable:
-
-```bash
-15 * * * * cd /root/zenao && scripts/ipfs-backup.sh prod.backend.docker-compose.yml /root/ipfs-backup scw:<bucket>/prod /root/ipfs-backup.env >> /var/log/zenao-ipfs-backup.log 2>&1
-```
-
-Restore (new server or lost volume), after step 4: download the CAR files from the bucket, then
-import them:
-
-```bash
-mkdir -p /root/ipfs-restore
-docker run --rm --env-file /root/ipfs-backup.env -v /root/ipfs-restore:/restore \
-  rclone/rclone:1.75.2@sha256:2687085f718d3c628f7fdfb77c52a1d344332aed543110bb88088f2c70d43eb5 \
-  copy scw:<bucket>/prod /restore
-for car in /root/ipfs-restore/*.car; do
-  docker compose -f prod.backend.docker-compose.yml exec -T ipfs ipfs dag import --pin-roots < "$car"
-done
-```
-
-**Upgrading kubo.** Change the image in the compose files and deploy. `ipfs/zenao-config.sh` runs
-`ipfs repo migrate` at each start, so a new repo format is migrated before the settings are
-applied. Back up first (step 6), then check `docker compose -f prod.backend.docker-compose.yml logs ipfs`.
-
-**7. Environment variables.**
-
-- Netlify: set `NEXT_PUBLIC_IPFS_GATEWAY_URL` (`https://ipfs.zenao.io` for the kubo node,
-  `https://ipfs.staging.zenao.io` for staging). Remove `PINATA_JWT`, `PINATA_GROUP` and
-  `NEXT_PUBLIC_GATEWAY_URL`.
-- `backend.env`: `ZENAO_FILE_STORE=kubo` and `ZENAO_IPFS_GATEWAY_URL=https://ipfs.zenao.io`
-  (staging: `https://ipfs.staging.zenao.io`; the staging deploy workflow adds this line when it is
-  missing or empty). The backend default is the local gateway; without this line, mails and ticket
-  PDFs link `127.0.0.1` and the backend logs a warning at start when mails are enabled.
-- GitHub: the `TEST_PINATA_JWT` secret is no longer used.
-
-### Moving back to Pinata
-
-These steps start from the kubo node (after a move back to kubo). The backend can store files on
-Pinata instead of kubo, with configuration only. CIDs stay the same.
-Docker compose reads `backend.env` only when it creates the backend container (`docker compose up`,
-as the deploy workflows do); `docker compose restart` keeps the old values. Run no other workflow
-between steps 1 and 4: any `docker compose up` of the backend would apply step 1 early.
-
-1. In `backend.env`: `ZENAO_FILE_STORE=pinata`, `ZENAO_PINATA_JWT=<JWT with Files write>`,
-   optionally `ZENAO_PINATA_GROUP=<group id>`, and `ZENAO_IPFS_GATEWAY_URL=https://pinata.zenao.io`.
-2. Copy the files of the kubo node to Pinata. The command runs in a new container, so it reads the
-   updated `backend.env`; it checks that Pinata returns the same CID and lists the CIDs missing on
-   the node (files already lost):
-
-   ```bash
-   docker compose -f prod.backend.docker-compose.yml run --rm --no-deps --entrypoint /bin/zenao-backend \
-     backend copy-ipfs-files -ipfs-api-url http://ipfs:5001
-   ```
-
-   Add `-dry-run` first to list the CIDs and check which ones are on the node.
-3. DNS: point `pinata` back to the Pinata dedicated gateway (CNAME), then wait for the old record to
-   expire (its TTL). Until step 4, only links in mails sent before the move to kubo use
-   `pinata.zenao.io`, and step 2 copied their files to Pinata.
-4. In one go: on Netlify, set `NEXT_PUBLIC_IPFS_GATEWAY_URL=https://pinata.zenao.io` and redeploy the
-   frontend; then redeploy the backend (the "Deploy Prod" workflow) to apply `backend.env`. New
-   uploads now go to Pinata, and the frontend reads them there.
-5. Run the copy of step 2 again right away. Files uploaded to kubo between steps 2 and 4 do not
-   render until this second copy adds them to Pinata. The kubo node gets no upload after step 4, so
-   this copy is complete; the other files get the same CIDs again.
+**Moving back to kubo / legacy runbooks.** Kubo server setup, CAR backup/restore, and Pinata migration guides are archived in [docs/legacy-ipfs-migration.md](./docs/legacy-ipfs-migration.md). For more detail on overall system design, planned milestones, and security disclosure policies, see [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md), [ROADMAP.md](./ROADMAP.md), and [SECURITY.md](./SECURITY.md).
 
 ## Paid Events & Stripe
 
@@ -579,10 +385,12 @@ export ZENAO_PAID_EVENTS_ENABLED=true
 
 > **Note:** The frontend always renders price fields when price groups exist in event data. No frontend flag is needed.
 
-**2. Configure Stripe test keys:**
+**2. Configure Stripe test keys and fee policy:**
 ```bash
 # Backend — must be exported in your shell (not read from .env.local)
 export ZENAO_STRIPE_SECRET_KEY=sk_test_your_stripe_test_key
+# Optional platform commission in basis points (0-1000, default: 0)
+export ZENAO_PLATFORM_FEE_BPS=0
 # Local app base URL used to build the Stripe success/cancel redirect URLs.
 # Without it the backend falls back to the default (https://zenao.io/) and
 # Stripe sends you to production instead of localhost after payment.
@@ -596,13 +404,18 @@ NEXT_PUBLIC_STRIPE_DASHBOARD_URL=https://dashboard.stripe.com/test
 
 Get test keys from [Stripe Dashboard → Developers → API keys](https://dashboard.stripe.com/test/apikeys).
 
-**3. (For payment confirmation) Start the Stripe webhook listener:**
+**3. (For payment confirmation) Start the Stripe webhook listener and export the signing secret:**
 ```bash
 # Install the Stripe CLI: https://stripe.com/docs/stripe-cli
 stripe listen --forward-to localhost:4242/webhooks/stripe
 ```
 
-This forwards Stripe webhook events (e.g., `checkout.session.completed`) to your local backend for order confirmation and ticket issuance.
+Copy the webhook signing secret (`whsec_...`) printed by `stripe listen` and export it in the terminal running the Go backend:
+```bash
+export ZENAO_STRIPE_WEBHOOK_SECRET=whsec_...
+```
+
+This forwards and verifies signed Stripe webhook events (e.g., `checkout.session.completed`) against `POST /webhooks/stripe` on your local backend for order confirmation and ticket issuance.
 
 ### How It Works
 
@@ -618,7 +431,7 @@ This forwards Stripe webhook events (e.g., `checkout.session.completed`) to your
 - Stripe idempotency keys prevent double charges
 - Atomic order updates prevent double-confirmation
 - Ticket issuance is idempotent with `ON CONFLICT DO NOTHING`
-- Capacity control uses sold count + active holds vs capacity
+- Capacity control uses sold count + active holds + unissued paid reservations vs capacity
 - Expired holds are cleaned before capacity checks
 
 ### Enabling Paid Events on Staging
@@ -785,15 +598,18 @@ The database is created at `dev.db` in the project root after running `make migr
 ```
 ├── app/              # Next.js app router pages
 │   └── i18n/         # Internationalization (en.json, fr.json, es.json)
-├── backend/          # Go backend (Connect-RPC handlers)
+├── backend/          # Go 1.26 backend (Connect-RPC handlers)
 │   └── gzdb/         # Database layer (domain-split: events, communities, users, tickets, feeds, pricing, roles)
 ├── components/       # React components
 ├── cypress/          # E2E tests
+├── docs/             # Architecture and runbook documentation
 ├── migrations/       # Atlas database migrations
 ├── api/              # Protobuf definitions
 ├── lib/              # Shared utilities
 ├── packages/         # Internal packages (i18n-check)
 ├── public/           # Static assets
+├── ROADMAP.md        # Product & engineering roadmap (Now / Next / Later)
+├── SECURITY.md       # Vulnerability disclosure policy
 ├── dev.db            # Local SQLite database (created after setup)
 └── .env.local        # Environment variables (create from .env.example)
 ```

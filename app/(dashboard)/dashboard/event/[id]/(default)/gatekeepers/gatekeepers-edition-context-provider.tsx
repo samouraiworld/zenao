@@ -112,7 +112,11 @@ export function GatekeepersEditionContextProvider({
     };
 
     try {
-      await editEvent({ ...values, eventId });
+      await editEvent({
+        ...values,
+        eventId,
+        fallbackTimezone: eventInfo.timezone,
+      });
       // Persist optimistic update
       setGatekeepers(newGatekeepers);
       trackEvent("EventGatekeepersUpdated", {

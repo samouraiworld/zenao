@@ -1,4 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
+import { dehydrate, HydrationBoundary } from "@tanstack/react-query";
 import { notFound } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { TicketsInfo } from "./tickets-info";
@@ -7,6 +8,7 @@ import {
   ScreenContainerCentered,
 } from "@/components/layout/screen-container";
 import { getQueryClient } from "@/lib/get-query-client";
+import { getActiveAccountServer } from "@/lib/active-account/server";
 import { userInfoOptions } from "@/lib/queries/user";
 import { eventOptions } from "@/lib/queries/event";
 import { eventUserRoles } from "@/lib/queries/event-users";
@@ -25,11 +27,21 @@ export default async function TicketsPage({ params }: PageProps) {
   const { getToken, userId } = await auth();
   const token = await getToken();
 
-  const userAddrOpts = userInfoOptions(getToken, userId);
-  const userInfo = await queryClient.fetchQuery(userAddrOpts);
-  const userProfileId = userInfo?.userId;
+  const activeAccount = await getActiveAccountServer();
+  let activeTeamId = activeAccount?.type === "team" ? activeAccount.id : null;
 
-  if (!token || !userProfileId) {
+  let userInfo = null;
+  try {
+    userInfo = await queryClient.fetchQuery(
+      userInfoOptions(getToken, userId, activeTeamId ?? undefined),
+    );
+  } catch {
+    activeTeamId = null;
+    userInfo = await queryClient.fetchQuery(userInfoOptions(getToken, userId));
+  }
+  const actorProfileId = userInfo?.actorId || userInfo?.userId;
+
+  if (!token || !actorProfileId) {
     return (
       <ScreenContainerCentered isSignedOutModal>
         {t("log-in")}
@@ -40,32 +52,42 @@ export default async function TicketsPage({ params }: PageProps) {
   let eventData;
   try {
     eventData = await queryClient.fetchQuery({
-      ...eventOptions(id, { token }),
+      ...eventOptions(id, { token, teamId: activeTeamId }),
     });
   } catch (err) {
     console.error("error", err);
     notFound();
   }
 
-  // Check if user is a participant
-  const roles = await queryClient.fetchQuery(eventUserRoles(id, userProfileId));
+  // Check if active actor (personal or team) is a participant
+  const roles = await queryClient.fetchQuery(
+    eventUserRoles(id, actorProfileId, { token, teamId: activeTeamId }),
+  );
 
   if (!roles.includes("participant")) {
     // For now not found handler
     notFound();
   }
 
-  queryClient.prefetchQuery(eventTickets(id, getToken));
+  await queryClient.prefetchQuery(
+    eventTickets(id, undefined, { token, userId, teamId: activeTeamId }),
+  );
 
   return (
-    <ScreenContainer
-      background={{
-        src: eventData.imageUri,
-        width: imageWidth,
-        height: imageHeight,
-      }}
-    >
-      <TicketsInfo id={id} />
-    </ScreenContainer>
+    <HydrationBoundary state={dehydrate(queryClient)}>
+      <ScreenContainer
+        background={{
+          src: eventData.imageUri,
+          width: imageWidth,
+          height: imageHeight,
+        }}
+      >
+        <TicketsInfo
+          id={id}
+          initialUserId={userId ?? undefined}
+          initialTeamId={activeTeamId}
+        />
+      </ScreenContainer>
+    </HydrationBoundary>
   );
 }

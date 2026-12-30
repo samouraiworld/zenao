@@ -108,7 +108,7 @@ func SetupDB(dsn string) (zeni.DB, error) {
 		return nil, err
 	}
 
-	if err := db.Use(tracing.NewPlugin()); err != nil {
+	if err := db.Use(tracing.NewPlugin(tracing.WithoutQueryVariables())); err != nil {
 		return nil, err
 	}
 
@@ -152,7 +152,7 @@ func (g *gormZenaoDB) ValidatePassword(req *zenaov1.ValidatePasswordRequest) (bo
 		return false, err
 	}
 
-	return validatePassword(req.Password, evt.PasswordHash)
+	return validatePasswordContext(g.db.Statement.Context, req.Password, evt.PasswordHash)
 }
 
 func (g *gormZenaoDB) trace(label string) (*gormZenaoDB, trace.Span) {

@@ -34,24 +34,37 @@ export function PaymentStatusBanner() {
   const t = useTranslations("event.payment-status-banner");
   const { confirmPayment } = useConfirmTicketPayment();
   const scheduledRef = useRef<number[] | null>(null);
-  const clearScheduled = () => {
+  const activeRunIdRef = useRef<number>(0);
+  const completedRef = useRef<boolean>(false);
+  const inFlightRef = useRef<boolean>(false);
+
+  const clearScheduled = useCallback(() => {
     scheduledRef.current?.forEach((timer) => window.clearTimeout(timer));
     scheduledRef.current = null;
-  };
+  }, []);
 
   const confirmStatus = useCallback(async () => {
     if (!orderId) {
       setStatus("error");
       return;
     }
+    if (completedRef.current || inFlightRef.current) {
+      return;
+    }
+    const runId = activeRunIdRef.current;
+    inFlightRef.current = true;
     setStatus("checking");
     try {
       const response = await confirmPayment({
         orderId,
         checkoutSessionId: sessionId || undefined,
       });
+      if (runId !== activeRunIdRef.current) {
+        return;
+      }
       const responseStatus = response.status;
       if (responseStatus === "success") {
+        completedRef.current = true;
         setReceiptReference(response.receiptReference ?? "");
         setStatus("success");
         clearScheduled();
@@ -59,49 +72,55 @@ export function PaymentStatusBanner() {
       }
       if (responseStatus === "pending") {
         setStatus("pending");
-        clearScheduled();
         return;
       }
       setStatus("error");
-      clearScheduled();
     } catch {
+      if (runId !== activeRunIdRef.current) {
+        return;
+      }
       setStatus("error");
-      clearScheduled();
+    } finally {
+      if (runId === activeRunIdRef.current) {
+        inFlightRef.current = false;
+      }
     }
-  }, [confirmPayment, orderId, sessionId]);
+  }, [clearScheduled, confirmPayment, orderId, sessionId]);
+
+  const confirmStatusRef = useRef(confirmStatus);
+  confirmStatusRef.current = confirmStatus;
 
   useEffect(() => {
+    activeRunIdRef.current += 1;
+    completedRef.current = false;
+    inFlightRef.current = false;
+    clearScheduled();
+
     if (!shouldShow) {
       setStatus("idle");
-      clearScheduled();
       return;
     }
     if (checkout === "cancel") {
       setStatus("canceled");
-      clearScheduled();
       return;
     }
     if (!orderId) {
       setStatus("error");
-      clearScheduled();
       return;
     }
-    if (status === "idle") {
-      setStatus("processing");
-    }
 
-    if (status === "processing" && !scheduledRef.current) {
-      scheduledRef.current = processingDelayMs.map((delay) =>
-        window.setTimeout(() => {
-          void confirmStatus();
-        }, delay),
-      );
-    }
+    setStatus("processing");
+    scheduledRef.current = processingDelayMs.map((delay) =>
+      window.setTimeout(() => {
+        void confirmStatusRef.current();
+      }, delay),
+    );
 
     return () => {
+      activeRunIdRef.current += 1;
       clearScheduled();
     };
-  }, [status, checkout, confirmStatus, orderId, shouldShow]);
+  }, [checkout, clearScheduled, orderId, sessionId, shouldShow]);
 
   if (!shouldShow || status === "idle") {
     return null;

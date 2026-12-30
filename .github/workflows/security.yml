@@ -29,8 +29,14 @@ jobs:
       - name: Install node modules
         run: npm ci
 
-      - name: npm audit (high severity)
+      - name: Install i18n-check node modules
+        run: npm --prefix packages/i18n-check ci
+
+      - name: npm audit root (high severity)
         run: npm audit --audit-level=high || true
+
+      - name: npm audit i18n-check (high severity)
+        run: npm --prefix packages/i18n-check audit --audit-level=high
 
       - name: Go vulnerability check
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...

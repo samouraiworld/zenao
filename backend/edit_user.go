@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	zenaov1 "github.com/samouraiworld/zenao/backend/zenao/v1"
@@ -31,7 +32,7 @@ func (s *ZenaoServer) EditUser(
 		return nil, errors.New("user is banned")
 	}
 
-	if err := validateProfile(req.Msg.DisplayName); err != nil {
+	if err := validateProfileDetails(req.Msg.DisplayName, req.Msg.Bio, req.Msg.AvatarUri); err != nil {
 		return nil, err
 	}
 
@@ -49,9 +50,32 @@ func (s *ZenaoServer) EditUser(
 	}), nil
 }
 
+const (
+	maxProfileBioLen       = 50000
+	maxProfileAvatarURILen = 400
+)
+
 func validateProfile(displayName string) error {
 	if len(displayName) < 3 || len(displayName) > 50 {
 		return errors.New("display name must be between 3 and 50 characters")
+	}
+	return nil
+}
+
+func validateProfileDetails(displayName, bio, avatarURI string) error {
+	if err := validateProfile(displayName); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(bio) > maxProfileBioLen {
+		return errors.New("bio must be at most 50000 characters")
+	}
+	if len(avatarURI) > maxProfileAvatarURILen {
+		return errors.New("avatar URI must be at most 400 characters")
+	}
+	if avatarURI != "" {
+		if err := validateSafeURI(avatarURI, "avatar URI", "https", "http", "ipfs"); err != nil {
+			return err
+		}
 	}
 	return nil
 }

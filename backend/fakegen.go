@@ -34,7 +34,6 @@ var fakegenConf fakegenConfig
 
 type fakegenConfig struct {
 	dbPath           string
-	gasSecurityRate  float64
 	communitiesCount uint
 	eventsCount      uint
 	postsCount       uint
@@ -43,7 +42,6 @@ type fakegenConfig struct {
 
 func (conf *fakegenConfig) RegisterFlags(flset *flag.FlagSet) {
 	flset.StringVar(&fakegenConf.dbPath, "db", "dev.db", "DB, can be a file or a libsql dsn")
-	flset.Float64Var(&fakegenConf.gasSecurityRate, "gas-security-rate", 0.2, "margin multiplier for estimated gas wanted to be safe")
 	flset.UintVar(&fakegenConf.eventsCount, "events", 20, "number of fake events to generate")
 	flset.UintVar(&fakegenConf.communitiesCount, "communities", 5, "number of fake communities to generate")
 	flset.UintVar(&fakegenConf.postsCount, "posts", 31, "number of fake posts to generate")

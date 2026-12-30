@@ -2,20 +2,21 @@ package main
 
 import (
 	"context"
-	"errors"
 	"sort"
+	"strconv"
 
 	"connectrpc.com/connect"
-	"github.com/samouraiworld/zenao/backend/gzdb"
 	"github.com/samouraiworld/zenao/backend/mapsl"
 	zenaov1 "github.com/samouraiworld/zenao/backend/zenao/v1"
 	"github.com/samouraiworld/zenao/backend/zeni"
 )
 
 func (s *ZenaoServer) GetEvent(ctx context.Context, req *connect.Request[zenaov1.GetEventRequest]) (*connect.Response[zenaov1.GetEventResponse], error) {
-	if req.Msg.EventId == "" {
-		return nil, errors.New("event ID is required")
+	parsedID, err := parsePositiveEventID(req.Msg.EventId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
+	eventID := strconv.FormatUint(parsedID, 10)
 	if req.Msg.Password != "" {
 		if err := validatePasswordLength(req.Msg.Password); err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
@@ -34,28 +35,28 @@ func (s *ZenaoServer) GetEvent(ctx context.Context, req *connect.Request[zenaov1
 
 	if err := s.DB.TxWithSpan(ctx, "GetEvent", func(tx zeni.DB) error {
 		var err error
-		evt, err = tx.GetEvent(req.Msg.EventId)
+		evt, err = tx.GetEvent(eventID)
 		if err != nil {
 			return err
 		}
-		organizers, err = tx.GetOrgUsersWithRoles(zeni.EntityTypeEvent, req.Msg.EventId, []string{zeni.RoleOrganizer})
+		organizers, err = tx.GetOrgUsersWithRoles(zeni.EntityTypeEvent, eventID, []string{zeni.RoleOrganizer})
 		if err != nil {
 			return err
 		}
-		gatekeepers, err = tx.GetOrgUsersWithRoles(zeni.EntityTypeEvent, req.Msg.EventId, []string{zeni.RoleGatekeeper})
+		gatekeepers, err = tx.GetOrgUsersWithRoles(zeni.EntityTypeEvent, eventID, []string{zeni.RoleGatekeeper})
 		if err != nil {
 			return err
 		}
-		participants, err = tx.CountEntities(zeni.EntityTypeEvent, req.Msg.EventId, zeni.EntityTypeUser, zeni.RoleParticipant)
+		participants, err = tx.CountEntities(zeni.EntityTypeEvent, eventID, zeni.EntityTypeUser, zeni.RoleParticipant)
 		if err != nil {
 			return err
 		}
-		checkedIn, err = tx.CountCheckedIn(req.Msg.EventId)
+		checkedIn, err = tx.CountCheckedIn(eventID)
 		if err != nil {
 			return err
 		}
 
-		groups, err := tx.GetPriceGroupsByEvent(req.Msg.EventId)
+		groups, err := tx.GetPriceGroupsByEvent(eventID)
 		if err != nil {
 			return err
 		}
@@ -70,7 +71,7 @@ func (s *ZenaoServer) GetEvent(ctx context.Context, req *connect.Request[zenaov1
 		if s.Auth != nil {
 			if actor, actorErr := s.GetActor(ctx, req.Header()); actorErr == nil && actor != nil {
 				if err := s.DB.TxWithSpan(ctx, "GetEventMemberCheck", func(tx zeni.DB) error {
-					roles, err := tx.EntityRoles(zeni.EntityTypeUser, actor.ID(), zeni.EntityTypeEvent, req.Msg.EventId)
+					roles, err := tx.EntityRoles(zeni.EntityTypeUser, actor.ID(), zeni.EntityTypeEvent, eventID)
 					if err != nil {
 						return err
 					}
@@ -84,7 +85,7 @@ func (s *ZenaoServer) GetEvent(ctx context.Context, req *connect.Request[zenaov1
 			}
 		}
 		if !unlocked && req.Msg.Password != "" {
-			valid, err := gzdb.ValidatePasswordHash(req.Msg.Password, evt.PasswordHash)
+			valid, err := s.verifyEventPassword(ctx, req.Header(), req.Peer().Addr, evt.ID, evt.PasswordHash, req.Msg.Password)
 			if err != nil {
 				return nil, err
 			}

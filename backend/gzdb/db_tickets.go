@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/samouraiworld/zenao/backend/zeni"
 	"gorm.io/gorm"
@@ -57,7 +58,7 @@ func (g *gormZenaoDB) participate(
 	}
 
 	if needPassword {
-		validPass, err := validatePassword(password, evt.PasswordHash)
+		validPass, err := validatePasswordContext(g.db.Statement.Context, password, evt.PasswordHash)
 		if err != nil {
 			return err
 		}
@@ -71,12 +72,41 @@ func (g *gormZenaoDB) participate(
 	// within a transaction, which serializes concurrent Participate calls
 	// and prevents the TOCTOU race on the capacity check.
 	return g.db.Transaction(func(tx *gorm.DB) error {
+		nowUnix := time.Now().Unix()
+
 		var participantsCount int64
 		if err := tx.Model(&SoldTicket{}).Where("event_id = ?", evt.ID).Count(&participantsCount).Error; err != nil {
 			return err
 		}
 
-		remaining := int64(evt.Capacity) - participantsCount
+		excludeOrderID := ""
+		hasActiveOwnHold := false
+		if orderID != nil && strings.TrimSpace(*orderID) != "" {
+			excludeOrderID = strings.TrimSpace(*orderID)
+			if err := tx.Raw(
+				"SELECT EXISTS (SELECT 1 FROM ticket_holds WHERE order_id = ? AND event_id = ? AND expires_at > ?)",
+				excludeOrderID, evt.ID, nowUnix,
+			).Scan(&hasActiveOwnHold).Error; err != nil {
+				return err
+			}
+		}
+
+		var reservedCount int64
+		if hasActiveOwnHold {
+			if err := tx.Model(&TicketHold{}).
+				Where("event_id = ? AND expires_at > ? AND order_id != ?", evt.ID, nowUnix, excludeOrderID).
+				Select("COALESCE(SUM(quantity), 0)").
+				Row().Scan(&reservedCount); err != nil {
+				return err
+			}
+		} else {
+			reservedCount, err = countReservedTicketsTx(tx, evt.ID, nil, nowUnix, excludeOrderID)
+			if err != nil {
+				return err
+			}
+		}
+
+		remaining := int64(evt.Capacity) - participantsCount - reservedCount
 		if remaining <= 0 {
 			return errors.New("sold out")
 		}
@@ -87,6 +117,19 @@ func (g *gormZenaoDB) participate(
 		}
 		if count != 0 {
 			return errors.New("user is already participant for this event")
+		}
+
+		var hasUserReservation bool
+		if hasActiveOwnHold {
+			hasUserReservation, err = eventHasActiveHoldsForUsersTx(tx, evt.ID, []uint{uint(userIDint)}, nowUnix, excludeOrderID)
+		} else {
+			hasUserReservation, err = eventHasActiveReservationsForUsersTx(tx, evt.ID, []uint{uint(userIDint)}, nowUnix, excludeOrderID)
+		}
+		if err != nil {
+			return err
+		}
+		if hasUserReservation {
+			return errors.New("attendee already has an active checkout reservation for this event")
 		}
 
 		if strings.TrimSpace(currencyCode) != "" {

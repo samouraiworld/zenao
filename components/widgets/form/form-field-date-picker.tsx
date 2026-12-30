@@ -275,7 +275,7 @@ export function FormFieldDatePicker<T extends FieldValues>(
                 >
                   <SelectTrigger
                     aria-label={tA11y("pick-time")}
-                    className="font-normal focus:ring-0 w-[120px] focus:ring-offset-0"
+                    className="font-normal w-[120px] focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <SelectValue />
                   </SelectTrigger>

@@ -18,7 +18,8 @@ export const userInfoOptions = (
       }
 
       return withSpan(`query:backend:user:${userId}`, async () => {
-        const authToken = await getToken();
+        const authToken =
+          typeof getToken === "function" ? await getToken() : null;
         if (authToken == null) {
           return null;
         }

@@ -14,6 +14,9 @@ type PriceGroupFieldSetProps = {
   groupIndex: number;
   currencyOptions: CurrencyOption[];
   disabled?: boolean;
+  isPayoutLoading?: boolean;
+  isPayoutError?: boolean;
+  canEditPaidPrices?: boolean;
   className?: string;
 };
 
@@ -22,6 +25,9 @@ export const PriceGroupFieldSet = ({
   groupIndex,
   currencyOptions,
   disabled = false,
+  isPayoutLoading = false,
+  isPayoutError = false,
+  canEditPaidPrices,
   className,
 }: PriceGroupFieldSetProps) => {
   const { fields: priceFields } = useFieldArray({
@@ -52,7 +58,10 @@ export const PriceGroupFieldSet = ({
             groupIndex={groupIndex}
             priceIndex={priceIndex}
             currencyOptions={currencyOptions}
-            disabled={disabled || currencyOptions.length < 2}
+            disabled={disabled}
+            isPayoutLoading={isPayoutLoading}
+            isPayoutError={isPayoutError}
+            canEditPaidPrices={canEditPaidPrices}
             className="md:col-span-2"
           />
           {priceIndex === 0 ? (

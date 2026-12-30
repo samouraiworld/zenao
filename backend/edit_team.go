@@ -32,7 +32,23 @@ func (s *ZenaoServer) EditTeam(
 		return nil, errors.New("user is banned")
 	}
 
-	if err := validateProfile(req.Msg.DisplayName); err != nil {
+	if err := validateProfileDetails(req.Msg.DisplayName, req.Msg.Bio, req.Msg.AvatarUri); err != nil {
+		return nil, err
+	}
+	if err := validateEmailSlice(req.Msg.Members, "members", 20); err != nil {
+		return nil, fmt.Errorf("invalid input: %w", err)
+	}
+
+	if err := s.DB.TxWithSpan(ctx, "db.CheckEditTeamAuth", func(tx zeni.DB) error {
+		roles, err := tx.EntityRoles(zeni.EntityTypeUser, zUser.ID, zeni.EntityTypeTeam, req.Msg.TeamId)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(roles, zeni.RoleTeamOwner) {
+			return errors.New("only team owners can edit team")
+		}
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 

@@ -710,7 +710,7 @@ func TestStartTicketPaymentRejectsFreeEvent(t *testing.T) {
 		PaymentProviders: testPaymentProviders("sk_test_123"),
 	}
 
-	organizer, err := db.CreateUser(organizerAuth.user.ID)
+	_, err := db.CreateUser(organizerAuth.user.ID)
 	require.NoError(t, err)
 
 	createResp, err := organizerServer.CreateEvent(
@@ -728,7 +728,7 @@ func TestStartTicketPaymentRejectsFreeEvent(t *testing.T) {
 				},
 			},
 			Discoverable: true,
-			Organizers:   []string{organizer.ID},
+			Organizers:   []string{},
 			PricesGroups: []*zenaov1.EventPriceGroup{
 				{
 					Prices: []*zenaov1.EventPrice{{

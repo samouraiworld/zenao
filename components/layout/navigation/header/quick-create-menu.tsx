@@ -22,7 +22,7 @@ export default function QuickCreateMenu() {
           variant="outline"
           size="icon"
           aria-label={tA11y("quick-menu")}
-          className="border-[#EC7E17] hover:bg-[#EC7E17] text-[#EC7E17] focus-visible:ring-0"
+          className="border-border text-foreground hover:bg-accent hover:text-accent-foreground"
         >
           <PlusIcon className="h-[1.2rem] w-[1.2rem] rotate-0 scale-100 transition-all" />
           <span className="sr-only">Create</span>

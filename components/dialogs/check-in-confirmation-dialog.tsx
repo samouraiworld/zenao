@@ -67,7 +67,7 @@ export function CheckinConfirmationDialog({
         <DialogContent
           className={cn(
             "lg:max-w-2xl",
-            error ? "bg-red-500" : "bg-green-400",
+            error ? "bg-red-700" : "bg-emerald-700",
             loading && "bg-main",
           )}
         >
@@ -94,7 +94,9 @@ export function CheckinConfirmationDialog({
       <DrawerContent
         className={cn(
           "h-full",
-          error ? "bg-red-500 border-red-500" : "bg-green-400 border-green-400",
+          error
+            ? "bg-red-700 border-red-700"
+            : "bg-emerald-700 border-emerald-700",
           loading && "bg-main",
         )}
       >

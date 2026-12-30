@@ -1,6 +1,7 @@
 package gzdb
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -45,5 +46,27 @@ func TestPassword(t *testing.T) {
 
 	valid, err = validatePassword("nimda", encodedHash)
 	require.NoError(t, err)
+	require.False(t, valid)
+}
+
+func TestValidatePasswordHashContextRespectsCancellation(t *testing.T) {
+	encodedHash, err := newPasswordHash("secret")
+	require.NoError(t, err)
+
+	// Fill all semaphore slots so a new hash call must block on the semaphore.
+	for range cap(passwordHashSem) {
+		passwordHashSem <- struct{}{}
+	}
+	defer func() {
+		for range cap(passwordHashSem) {
+			<-passwordHashSem
+		}
+	}()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	valid, err := ValidatePasswordHashContext(ctx, "secret", encodedHash)
+	require.ErrorIs(t, err, context.Canceled)
 	require.False(t, valid)
 }

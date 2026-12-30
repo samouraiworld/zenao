@@ -1,10 +1,11 @@
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useMemo } from "react";
 import { formatPrice } from "@/lib/pricing";
 import { SafeEventPriceGroup } from "@/types/schemas";
 
 export const usePriceLabel = (pricesGroups: SafeEventPriceGroup[]) => {
   const t = useTranslations("event");
+  const locale = useLocale();
   return useMemo(() => {
     const priceGroups = pricesGroups ?? [];
     const prices = priceGroups.flatMap((group) => group.prices);
@@ -17,6 +18,7 @@ export const usePriceLabel = (pricesGroups: SafeEventPriceGroup[]) => {
       }
       return formatPrice(prices[0].amountMinor, prices[0].currencyCode, {
         freeLabel: t("price-free"),
+        locale,
       });
     }
     const cheapest = prices.reduce((current, price) =>
@@ -29,7 +31,8 @@ export const usePriceLabel = (pricesGroups: SafeEventPriceGroup[]) => {
     return t("price-from", {
       price: formatPrice(cheapest.amountMinor, cheapest.currencyCode, {
         freeLabel: t("price-free"),
+        locale,
       }),
     });
-  }, [pricesGroups, t]);
+  }, [pricesGroups, t, locale]);
 };

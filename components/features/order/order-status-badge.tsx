@@ -7,11 +7,13 @@ type OrderStatusBadgeProps = {
   isPaid: boolean;
   // null while the event data is still loading.
   eventStarted: boolean | null;
+  isStatusUnknown?: boolean;
 };
 
 export function OrderStatusBadge({
   isPaid,
   eventStarted,
+  isStatusUnknown = false,
 }: OrderStatusBadgeProps) {
   const t = useTranslations("order");
 
@@ -21,6 +23,10 @@ export function OrderStatusBadge({
         {t("status-paid")}
       </Badge>
     );
+  }
+
+  if (isStatusUnknown) {
+    return <Badge variant="secondary">{t("status-reconciling")}</Badge>;
   }
 
   if (eventStarted) {

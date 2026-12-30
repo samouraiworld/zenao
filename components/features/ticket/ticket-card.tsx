@@ -1,9 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { motion, useMotionValue, useTransform } from "framer-motion";
+import {
+  motion,
+  useMotionValue,
+  useReducedMotion,
+  useSpring,
+  useTransform,
+} from "framer-motion";
 import { useQRCode } from "next-qrcode";
 import { useLocale, useTranslations } from "next-intl";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { cn } from "@/lib/tailwind";
 import { formatEventDateInTimeZone } from "@/lib/event-time";
 import { AspectRatio } from "@/components/shadcn/aspect-ratio";
@@ -33,10 +40,26 @@ export function TicketCard({
   const t = useTranslations("tickets");
   const { Canvas: QRCode } = useQRCode();
 
-  const x = useMotionValue(0);
-  const y = useMotionValue(0);
-  const rotateX = useTransform(y, [-80, 80], [20, -20]);
-  const rotateY = useTransform(x, [-80, 80], [-20, 20]);
+  const shouldReduceMotion = useReducedMotion();
+  const isFineHoverPointer = useMediaQuery(
+    "(hover: hover) and (pointer: fine)",
+  );
+  const enableTilt = !shouldReduceMotion && isFineHoverPointer;
+
+  const pointerX = useMotionValue(0);
+  const pointerY = useMotionValue(0);
+  const rawRotateX = useTransform(pointerY, [-1, 1], [6, -6]);
+  const rawRotateY = useTransform(pointerX, [-1, 1], [-6, 6]);
+  const rotateX = useSpring(rawRotateX, {
+    stiffness: 220,
+    damping: 24,
+    mass: 0.5,
+  });
+  const rotateY = useSpring(rawRotateY, {
+    stiffness: 220,
+    damping: 24,
+    mass: 0.5,
+  });
 
   const locationSummary =
     event.location?.address?.case === "geo"
@@ -48,18 +71,32 @@ export function TicketCard({
   return (
     <div className="card-3d">
       <motion.div
-        style={{ x, y, rotateX, rotateY }}
+        style={enableTilt ? { rotateX, rotateY } : undefined}
         className={cn(
           "max-w-[540px] flex flex-col w-full mx-auto bg-card text-foreground border border-border rounded-2xl shadow-sm overflow-hidden",
         )}
         onPointerMove={(e) => {
+          if (!enableTilt || e.pointerType !== "mouse") {
+            return;
+          }
           const rect = e.currentTarget.getBoundingClientRect();
-          x.set(e.clientX - rect.left - rect.width / 2);
-          y.set(e.clientY - rect.top - rect.height / 2);
+          if (rect.width === 0 || rect.height === 0) {
+            return;
+          }
+          const nx = Math.max(
+            -1,
+            Math.min(1, ((e.clientX - rect.left) / rect.width) * 2 - 1),
+          );
+          const ny = Math.max(
+            -1,
+            Math.min(1, ((e.clientY - rect.top) / rect.height) * 2 - 1),
+          );
+          pointerX.set(nx);
+          pointerY.set(ny);
         }}
         onPointerLeave={() => {
-          x.set(0);
-          y.set(0);
+          pointerX.set(0);
+          pointerY.set(0);
         }}
       >
         <div className="relative w-full border-b border-border overflow-hidden">
@@ -148,7 +185,11 @@ export function TicketCard({
             </span>
           </div>
 
-          <div className="shrink-0 self-center sm:self-auto rounded-xl border border-border bg-white p-2.5 shadow-sm qrcode">
+          <div
+            role="img"
+            aria-label={t("qr-code-aria-label", { title: event.title })}
+            className="shrink-0 self-center sm:self-auto rounded-xl border border-border bg-white p-2.5 shadow-sm qrcode"
+          >
             <QRCode
               text={ticketInfo.ticketSecret}
               options={{

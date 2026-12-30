@@ -41,6 +41,7 @@ export function InviteeForm({
           {optionFields.map((field, index) => (
             <InviteeFormItem
               key={field.id}
+              index={index}
               name={`guests.${index}.email`}
               control={control}
               onClickRemove={() => removeOption(index)}
@@ -61,12 +62,14 @@ export function InviteeForm({
 }
 
 function InviteeFormItem({
+  index,
   name,
   control,
   onClickRemove,
   canRemove,
   loading,
 }: {
+  index: number;
   name: `guests.${number}.email`;
   control: Control<EventRegistrationFormSchemaType>;
   onClickRemove: () => void;
@@ -74,6 +77,7 @@ function InviteeFormItem({
   loading?: boolean;
 }) {
   const t = useTranslations("event.invitee-form");
+  const tEvent = useTranslations("event");
 
   return (
     <div className="flex flex-row items-baseline gap-2 w-full">
@@ -81,6 +85,9 @@ function InviteeFormItem({
         control={control}
         name={name}
         placeholder={t("email-placeholder")}
+        ariaLabel={tEvent("checkout-guest-email-aria-label", {
+          index: index + 1,
+        })}
         className="w-full"
         disabled={loading}
       />

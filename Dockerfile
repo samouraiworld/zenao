@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-ARG GO_VERSION="1.26.11"
+ARG GO_VERSION="1.26.12"
 ARG RUNNER_IMAGE="debian:bookworm"
 
 # --------------------------------------------------------

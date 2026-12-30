@@ -25,3 +25,28 @@ func TestApplyLocationFilterExcludesGuardedEvents(t *testing.T) {
 	require.Contains(t, sql, "discoverable = ?")
 	require.Contains(t, sql, "loc_kind = 'geo'")
 }
+
+func TestGetEventRejectsZeroAndInvalidIDs(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&Event{}))
+
+	live := &Event{
+		Title:      "First Live Event",
+		LocKind:    "virtual",
+		LocAddress: "https://zenao.io",
+	}
+	require.NoError(t, db.Create(live).Error)
+	require.NotZero(t, live.ID)
+
+	g := &gormZenaoDB{db: db}
+	for _, badID := range []string{"", "0", "-1", "abc", "00"} {
+		evt, err := g.GetEvent(badID)
+		require.Error(t, err, "expected GetEvent(%q) to fail", badID)
+		require.Nil(t, evt)
+	}
+
+	got, err := g.GetEvent("1")
+	require.NoError(t, err)
+	require.Equal(t, "First Live Event", got.Title)
+}

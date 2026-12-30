@@ -55,7 +55,7 @@ function Calendar({
           }}
         >
           <SelectTrigger
-            className="outline-none focus:ring-0 focus:ring-offset-0"
+            className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             aria-label={arialLabel}
           >
             <SelectValue>{selected?.label}</SelectValue>

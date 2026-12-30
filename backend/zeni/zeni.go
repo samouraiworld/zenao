@@ -107,9 +107,10 @@ const (
 )
 
 type AuthUser struct {
-	ID     string
-	Email  string
-	Banned bool
+	ID              string
+	Email           string
+	Banned          bool
+	EmailUnverified bool
 }
 
 type User struct {
@@ -270,6 +271,11 @@ type PaymentAccount struct {
 	Country         string
 }
 
+type EntityKey struct {
+	EntityType string
+	EntityID   string
+}
+
 type EntityRole struct {
 	CreatedAt  time.Time
 	DeletedAt  time.Time
@@ -402,17 +408,20 @@ type DB interface {
 	EditUser(userID string, req *zenaov1.EditUserRequest) error
 	PromoteUser(userID string, plan Plan) error
 	EntityRoles(entityType string, entityID string, orgType string, orgID string) ([]string, error)
+	EntitiesRoles(entities []EntityKey, orgType string, orgID string) (map[EntityKey][]string, error)
 	EntitiesWithRoles(orgType string, orgID string, roles []string) ([]*EntityRole, error)
 	CountEntities(orgType string, orgID string, entityType string, role string) (uint32, error)
 	GetAllUsers() ([]*User, error)
 
 	CreateEvent(creatorID string, organizersIDs []string, gatekeepersIDs []string, req *zenaov1.CreateEventRequest) (*Event, error)
+	CreateEventWithPasswordHash(creatorID string, organizersIDs []string, gatekeepersIDs []string, req *zenaov1.CreateEventRequest, passwordHash string) (*Event, error)
 	CancelEvent(eventID string) error
 	EditEvent(eventID string, organizersIDs []string, gatekeepersIDs []string, req *zenaov1.EditEventRequest) (*Event, error)
+	EditEventWithPasswordHash(eventID string, organizersIDs []string, gatekeepersIDs []string, req *zenaov1.EditEventRequest, passwordHash string) (*Event, error)
 	ValidatePassword(req *zenaov1.ValidatePasswordRequest) (bool, error)
 	GetEvent(eventID string) (*Event, error)
 	ListEvents(limit int, offset int, from int64, to int64, discoverable zenaov1.DiscoverableFilter, locationFilter *LocationFilter) ([]*Event, error)
-	ListEventsByUserRoles(userID string, roles []string, limit int, offset int, from int64, to int64, discoverable zenaov1.DiscoverableFilter) ([]*EventWithRoles, error)
+	ListEventsByUserRoles(userID string, roles []string, limit int, offset int, from int64, to int64, discoverable zenaov1.DiscoverableFilter, viewerID string) ([]*EventWithRoles, error)
 	CountCheckedIn(eventID string) (uint32, error)
 	Participate(eventID string, buyerID string, userID string, ticketSecret string, password string, needPassword bool) error
 	CancelParticipation(eventID string, userID string) error
@@ -420,9 +429,14 @@ type DB interface {
 	GetEventTickets(eventID string) ([]*SoldTicket, error)
 	CreatePriceGroup(eventID string, capacity uint32) (*PriceGroup, error)
 	GetPriceGroupsByEvent(eventID string) ([]*PriceGroup, error)
+	GetPriceGroupsByEventUnscoped(eventID string) ([]*PriceGroup, error)
+	PriceGroupHasUnissuedPaidOrders(priceGroupID string) (bool, error)
+	PriceHasUnissuedPaidOrders(priceID string) (bool, error)
 	UpdatePriceGroupCapacity(priceGroupID string, capacity uint32) error
+	DeletePriceGroup(priceGroupID string) error
 	CreatePrice(paymentAccount *PaymentAccount, price *Price) (*Price, error)
 	UpdatePrice(paymentAccount *PaymentAccount, price *Price) error
+	DeletePrice(priceID string) error
 	CreateOrder(order *Order, attendees []*OrderAttendee) (*Order, error)
 	GetOrder(orderID string) (*Order, error)
 	ListOrdersByBuyer(buyerID string) ([]*Order, error)
@@ -445,9 +459,14 @@ type DB interface {
 	DeleteTicketHoldsByOrderID(orderID string) error
 	DeleteExpiredTicketHolds(eventID string, nowUnix int64) error
 	EventHasTicketsForUsers(eventID string, userIDs []string) (bool, error)
-	EventHasActiveHoldsForUsers(eventID string, userIDs []string, nowUnix int64) (bool, error)
+	EventHasActiveHoldsForUsers(eventID string, userIDs []string, nowUnix int64, excludeOrderID string) (bool, error)
+	EventHasActiveReservationsForUsers(eventID string, userIDs []string, nowUnix int64, excludeOrderID string) (bool, error)
+	EventHasPaidTicketsOrOrders(eventID string) (bool, error)
 	CountEventSoldTickets(eventID string, priceGroupID string) (uint32, error)
 	CountActiveTicketHolds(eventID string, priceGroupID string, nowUnix int64) (uint32, error)
+	CountActiveTicketHoldsExcludingOrder(eventID string, priceGroupID string, nowUnix int64, excludeOrderID string) (uint32, error)
+	CountReservedTickets(eventID string, priceGroupID string, nowUnix int64, excludeOrderID string) (uint32, error)
+	OrderHasActiveTicketHolds(orderID string, quantitiesByGroup map[string]int, nowUnix int64) (bool, error)
 	ListOrderAttendeeTicketIDs(orderID string) ([]string, error)
 	CreateSoldTickets(tickets []*SoldTicket) error
 	GetEventCommunity(eventID string) (*Community, error)

@@ -1,50 +1,21 @@
 import { queryOptions } from "@tanstack/react-query";
 import { withSpan } from "../tracer";
 import { buildQueryHeaders } from "./build-query-headers";
-import { GetToken } from "@/lib/utils";
+import {
+  clearBrowserEventAuth,
+  type EventQueryAuthOpts,
+  getBrowserEventAuth,
+  setBrowserEventAuth,
+} from "./event-auth";
 import { zenaoClient } from "@/lib/zenao-client";
+import type { GetToken } from "@/lib/utils";
 import { eventInfoSchema } from "@/types/schemas";
 
-export type EventQueryAuthOpts = {
-  token?: string | null;
-  getToken?: GetToken;
-  teamId?: string | null;
-  password?: string;
-};
-
-type BrowserEventAuth = {
-  password?: string;
-  getToken?: GetToken;
-  teamId?: string | null;
-};
-
-// Browser-only cache of the active unlock credentials for a given eventId so
-// `invalidateQueries(eventOptions(eventId))` (from mutations/polling) does not
-// drop the password or verified actor and overwrite unlocked fields with
-// server-redacted placeholders. Never read or written during SSR.
-const browserEventAuth = new Map<string, BrowserEventAuth>();
-
-export const setBrowserEventAuth = (id: string, auth: BrowserEventAuth) => {
-  if (typeof window === "undefined") {
-    return;
-  }
-  browserEventAuth.set(id, auth);
-};
-
-export const clearBrowserEventAuth = (id: string) => {
-  if (typeof window === "undefined") {
-    return;
-  }
-  browserEventAuth.delete(id);
-};
-
-export const getBrowserEventAuth = (
-  id: string,
-): BrowserEventAuth | undefined => {
-  if (typeof window === "undefined") {
-    return undefined;
-  }
-  return browserEventAuth.get(id);
+export {
+  clearBrowserEventAuth,
+  type EventQueryAuthOpts,
+  getBrowserEventAuth,
+  setBrowserEventAuth,
 };
 
 export const fetchUnlockedEvent = async (
@@ -57,18 +28,17 @@ export const fetchUnlockedEvent = async (
     if (!/^\d+$/.test(id)) {
       throw new Error("event not found");
     }
-    const stored =
-      typeof window !== "undefined" ? browserEventAuth.get(id) : undefined;
+    const stored = getBrowserEventAuth(id);
     const effectivePassword = opts?.password || stored?.password || "";
 
     let token: string | null = null;
     let effectiveTeamId: string | null | undefined = opts?.teamId;
     if (opts?.token !== undefined) {
       token = opts.token;
-    } else if (stored?.getToken) {
+    } else if (typeof stored?.getToken === "function") {
       token = await stored.getToken();
       effectiveTeamId = stored.teamId;
-    } else if (opts?.getToken) {
+    } else if (typeof opts?.getToken === "function") {
       token = await opts.getToken();
     }
 
@@ -107,7 +77,8 @@ export const eventGatekeepersEmails = (
       return withSpan(
         `query:backend:event:${eventId}:gatekeepers`,
         async () => {
-          const token = await getToken();
+          const token =
+            typeof getToken === "function" ? await getToken() : null;
 
           if (!token) {
             throw new Error("not authenticated");

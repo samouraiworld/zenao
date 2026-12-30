@@ -59,8 +59,12 @@ func ComputeApplicationFeeMinor(totalMinor int64, feeBps int) int64 {
 	return fee
 }
 
+// DefaultHoldTTL returns the Stripe Checkout Session expiry window (35m),
+// leaving a 5-minute buffer above Stripe's 30-minute minimum so DB/network
+// latency never causes Checkout Session creation to fail. Ticket holds add
+// ticketHoldExpiryBuffer (+1m = 36m total).
 func (s *Stripe) DefaultHoldTTL() time.Duration {
-	return 30 * time.Minute
+	return 35 * time.Minute
 }
 
 func (s *Stripe) PlatformType() string {

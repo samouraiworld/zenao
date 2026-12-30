@@ -83,7 +83,7 @@ function MainEventSectionsContent({
   const userProfileId = userInfo?.userId || "";
 
   const { data: roles } = useSuspenseQuery(
-    eventUserRoles(eventId, userProfileId),
+    eventUserRoles(eventId, userProfileId, { getToken }),
   );
 
   const isOrganizer = useMemo(() => roles.includes("organizer"), [roles]);

@@ -86,7 +86,9 @@ const PwaNavLink = ({
   item: NavItem;
   pathname: string;
 }) => {
-  const isActive = pathname === item.to;
+  const isActive =
+    pathname === item.to ||
+    (typeof item.to === "string" && pathname.startsWith(`${item.to}/`));
 
   return (
     <Link href={item.to}>

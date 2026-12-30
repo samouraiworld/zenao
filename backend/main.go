@@ -5,11 +5,15 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"connectrpc.com/connect"
@@ -222,7 +226,9 @@ func execStart(ctx context.Context) (retErr error) {
 		return fmt.Errorf("setup otel: %w", err)
 	}
 	defer func() {
-		retErr = errors.Join(retErr, otelShutdown(ctx))
+		otelCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		retErr = errors.Join(retErr, otelShutdown(otelCtx))
 	}()
 
 	auth, err := czauth.SetupAuth(conf.clerkSecretKey, logger,
@@ -285,12 +291,15 @@ func execStart(ctx context.Context) (retErr error) {
 	if err != nil {
 		return fmt.Errorf("invalid client IP header: %w", err)
 	}
+	zenao.TrustedProxies = trustedProxies
+	zenao.ClientIPHeader = clientIPHeader
 
 	// Per-IP rate limiter (default 10 req/s, burst 20, entries expire after 5 minutes; enforced before auth lookup)
 	rateLimiter := NewRateLimiter(rate.Limit(conf.rateLimitRPS), conf.rateLimitBurst, 5*time.Minute)
 	defer rateLimiter.Close()
 
 	path, handler := zenaov1connect.NewZenaoServiceHandler(zenao,
+		connect.WithReadMaxBytes(maxRequestBodyBytes),
 		connect.WithInterceptors(
 			NewLoggingInterceptor(logger),
 			NewMaintenanceInterceptor(conf.maintenance),
@@ -326,18 +335,108 @@ func execStart(ctx context.Context) (retErr error) {
 		auth.WithAuth(),
 	))
 
+	sigCtx, stopSignals := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+
+	var bgWG sync.WaitGroup
+	outboxCtx, cancelOutbox := context.WithCancel(sigCtx)
+	defer cancelOutbox()
 	if !conf.maintenance && mailClient != nil {
-		outboxCtx, cancelOutbox := context.WithCancel(ctx)
-		defer cancelOutbox()
-		go zenao.StartOrderEmailOutboxWorker(outboxCtx)
+		bgWG.Add(1)
+		go func() {
+			defer bgWG.Done()
+			zenao.StartOrderEmailOutboxWorker(outboxCtx)
+		}()
 	}
 
-	logger.Info("Starting server", zap.String("addr", conf.bindAddr))
+	ln, err := net.Listen("tcp", conf.bindAddr)
+	if err != nil {
+		cancelOutbox()
+		bgWG.Wait()
+		return err
+	}
 
-	return newHTTPServer(conf.bindAddr, mux).ListenAndServe()
+	logger.Info("Starting server", zap.String("addr", ln.Addr().String()))
+
+	srv := newHTTPServer(conf.bindAddr, mux)
+	return serveWithGracefulShutdown(
+		sigCtx,
+		srv,
+		ln,
+		logger,
+		gracefulShutdownTimeout,
+		cancelOutbox,
+		bgWG.Wait,
+	)
 }
 
-const maxRequestBodyBytes = 4 << 20
+const (
+	maxRequestBodyBytes     = 4 << 20
+	gracefulShutdownTimeout = 15 * time.Second
+)
+
+func serveWithGracefulShutdown(
+	ctx context.Context,
+	srv *http.Server,
+	ln net.Listener,
+	logger *zap.Logger,
+	shutdownTimeout time.Duration,
+	cancelWorkers func(),
+	waitWorkers func(),
+) error {
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- srv.Serve(ln)
+	}()
+
+	select {
+	case err := <-errCh:
+		if cancelWorkers != nil {
+			cancelWorkers()
+		}
+		if waitWorkers != nil {
+			waitWorkers()
+		}
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+		if logger != nil {
+			logger.Info("Shutting down server gracefully", zap.Duration("timeout", shutdownTimeout))
+		}
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+
+		shutdownErr := srv.Shutdown(shutdownCtx)
+		if cancelWorkers != nil {
+			cancelWorkers()
+		}
+
+		serveErr := <-errCh
+		if errors.Is(serveErr, http.ErrServerClosed) {
+			serveErr = nil
+		}
+
+		if waitWorkers != nil {
+			workersDone := make(chan struct{})
+			go func() {
+				waitWorkers()
+				close(workersDone)
+			}()
+			select {
+			case <-workersDone:
+			case <-shutdownCtx.Done():
+				if logger != nil {
+					logger.Warn("Timed out waiting for background workers to drain")
+				}
+				shutdownErr = errors.Join(shutdownErr, shutdownCtx.Err())
+			}
+		}
+
+		return errors.Join(shutdownErr, serveErr)
+	}
+}
 
 // newHTTPServer builds the API server with timeouts so slow or idle clients
 // cannot hold connections (and goroutines) open indefinitely.

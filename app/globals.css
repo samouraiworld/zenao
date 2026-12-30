@@ -25,7 +25,7 @@ body {
     --muted-foreground: 208 11% 32%;
     --accent: 60 16% 92.5%;
     --accent-foreground: 210 23% 9%;
-    --destructive: 11 82% 51%;
+    --destructive: 12 86% 41%;
     --destructive-foreground: 0 0% 100%;
     --border: 140 9% 85%;
     --input: 140 9% 85%;
@@ -39,6 +39,7 @@ body {
 
     /* Kodera architectural palette tokens */
     --vermilion: #E8451C;
+    --vermilion-hsl: 12 82% 51%;
     --vermilion-text: #C5320E;
     --cobalt: #2B4BDB;
     --cobalt-text: #223EC4;
@@ -49,7 +50,7 @@ body {
     --input-bg: 255, 255, 255, 1;
     --input-border: #E8451C;
 
-    --main: #E8451C;
+    --main: #C5320E;
 
     --sidebar-background: 60 14% 97%;
     --sidebar-foreground: 210 23% 9%;
@@ -78,8 +79,8 @@ body {
     --muted-foreground: 208 13% 69%;
     --accent: 218 13% 12%;
     --accent-foreground: 210 14% 96.5%;
-    --destructive: 11 82% 58%;
-    --destructive-foreground: 0 0% 100%;
+    --destructive: 12 88% 64%;
+    --destructive-foreground: 220 14% 4%;
     --border: 215 13% 18%;
     --input: 215 13% 18%;
     --ring: 210 14% 96.5%;
@@ -90,7 +91,9 @@ body {
     --chart-5: 215 13% 18%;
 
     --vermilion: #E8451C;
+    --vermilion-hsl: 12 82% 58%;
     --vermilion-text: #FF7B57;
+    --main: #FF7B57;
     --cobalt: #2B4BDB;
     --cobalt-text: #7D9BFF;
     --amber: #D97706;

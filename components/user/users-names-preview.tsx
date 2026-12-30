@@ -10,8 +10,9 @@ import { GnoProfile, profileOptions } from "@/lib/queries/profile";
 const numNames = 2;
 
 function UsersNamesPreview({ usersAddresses }: { usersAddresses: string[] }) {
+  const previewAddresses = usersAddresses.slice(0, numNames);
   const users = useSuspenseQueries({
-    queries: usersAddresses.map((address) => profileOptions(address)),
+    queries: previewAddresses.map((address) => profileOptions(address)),
     combine: (results) =>
       results
         .filter(
@@ -20,16 +21,17 @@ function UsersNamesPreview({ usersAddresses }: { usersAddresses: string[] }) {
         )
         .map((elem) => elem.data),
   });
+  const remainingCount = usersAddresses.length - users.length;
   return (
     <div className="flex flex-row">
-      {users.length > numNames ? (
+      {users.length > 0 && remainingCount > 0 ? (
         <>
           <Text size="sm" className="text-start">{`${users
             .slice(0, numNames)
             .map((user) => user.displayName)
             .join(
               ", ",
-            )} and ${users.length - numNames} other${users.length == numNames + 1 ? "" : "s"}`}</Text>
+            )} and ${remainingCount} other${remainingCount === 1 ? "" : "s"}`}</Text>
         </>
       ) : (
         <Text size="sm" className="break-all">

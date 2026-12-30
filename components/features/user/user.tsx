@@ -56,12 +56,18 @@ export function UserAvatar({
   const imgSize = size === "sm" ? 24 : size === "md" ? 48 : 96;
   const imgQuality = size === "sm" ? 60 : size === "md" ? 80 : 90;
 
+  const hasCustomAvatar =
+    !!profile?.avatarUri &&
+    profile.avatarUri !== "" &&
+    profile.avatarUri !== "https://zenao.io/zenao-profile.png" &&
+    profile.avatarUri !== "/zenao-profile.png";
+
   return (
     <Avatar className={cn(avatarClassName({ size }), className)}>
       <AvatarFallback>
         <Web3Image
           src={
-            profile?.avatarUri && profile.avatarUri !== ""
+            hasCustomAvatar
               ? profile.avatarUri
               : generativeAvatarDataUri(userId || "zenao")
           }
@@ -118,36 +124,54 @@ export function UserAvatarWithName({
 const triggerAvatarClassName = "h-7 w-7 sm:h-8 sm:w-8";
 
 type UserAvatarSignedButtonProps = UserComponentProps &
-  React.HTMLAttributes<HTMLDivElement> & {
-    /** Use group-hover with named group (parent must have "group/avatar-trigger" class) 
+  React.ButtonHTMLAttributes<HTMLButtonElement> & {
+    /** Use group-hover with named group (parent must have "group/avatar-trigger" class)
       Allows to animate the button when the parent is hovered
     */
     groupHover?: boolean;
   };
 
 export const UserAvatarSignedButton = React.forwardRef<
-  HTMLDivElement,
+  HTMLButtonElement,
   UserAvatarSignedButtonProps
->(({ userId, groupHover, ...props }, ref) => {
-  return (
-    <div
-      ref={ref}
-      {...props}
-      className={cn(
-        triggerAvatarClassName,
-        "cursor-pointer transition-transform ease-out",
-        groupHover ? "group-hover/avatar-trigger:scale-110" : "hover:scale-110",
-        props.className,
-      )}
-    >
-      <UserAvatar
-        userId={userId}
-        className={triggerAvatarClassName}
-        size="md"
-      />
-    </div>
-  );
-});
+>(
+  (
+    {
+      userId,
+      groupHover,
+      className,
+      type = "button",
+      "aria-label": ariaLabel,
+      ...props
+    },
+    ref,
+  ) => {
+    const t = useTranslations("a11y");
+
+    return (
+      <button
+        ref={ref}
+        type={type}
+        aria-label={ariaLabel ?? t("user-menu")}
+        {...props}
+        className={cn(
+          triggerAvatarClassName,
+          "inline-flex items-center justify-center rounded-full border-0 bg-transparent p-0 cursor-pointer transition-transform ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+          groupHover
+            ? "group-hover/avatar-trigger:scale-110"
+            : "hover:scale-110",
+          className,
+        )}
+      >
+        <UserAvatar
+          userId={userId}
+          className={triggerAvatarClassName}
+          size="md"
+        />
+      </button>
+    );
+  },
+);
 UserAvatarSignedButton.displayName = "UserAvatarSignedButton";
 
 export function UserAvatarSignedButtonSkeleton() {
