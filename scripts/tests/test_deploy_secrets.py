@@ -369,5 +369,70 @@ class DeploymentSecretsTest(unittest.TestCase):
                 self.assertIn("--maintenance", compose_path.read_text())
 
 
+# The key's name in any case (expressions ignore case), or the secrets context
+# used other than as `secrets.<name>`: index syntax, `toJSON(secrets)`,
+# `secrets.*`. A guard against a forgotten environment, not a security
+# boundary: the environment's protection rules are that boundary.
+USES_PROD_SSH_KEY = re.compile(r"(?i)prod_ssh_key|\bsecrets\b(?!\s*(?:\.\s*[a-z_]|:))")
+REQUIRES_PRODUCTION = re.compile(
+    r"(?m)^    environment:(?: Production| *\n      name: Production)[ \t]*(?:#.*)?$"
+)
+
+
+def jobs(file):
+    """Split a workflow's top-level jobs without installing a YAML dependency.
+
+    actionlint separately validates YAML. Fail closed on any layout this
+    splitter does not understand, and return the text outside the jobs too.
+    """
+    lines = (WORKFLOWS / file).read_text().replace("\r\n", "\n").splitlines(keepends=True)
+    starts = [i for i, line in enumerate(lines) if re.match(r"jobs:[ \t]*(?:#.*)?$", line)]
+    if len(starts) != 1:
+        raise AssertionError(f"Expected one top-level jobs key: {file}")
+    outside = lines[: starts[0] + 1]
+    found, name = {}, None
+    for line in lines[starts[0] + 1 :]:
+        # A comment-like line may sit in a block scalar, where expressions
+        # are still expanded: keep it in the current job, skip only for layout.
+        if not line.strip() or line.lstrip().startswith("#"):
+            if name is None:
+                outside.append(line)
+            else:
+                found[name] += line
+            continue
+        if re.match(r"   (?! )", line):
+            raise AssertionError(f"Unexpected indentation in {file}: {line!r}")
+        if not line.startswith(" "):
+            name = None
+        elif not line.startswith("   "):
+            match = re.match(r"  ([A-Za-z_][A-Za-z0-9_-]*):[ \t]*(?:#.*)?$", line)
+            if not match or match.group(1) in found:
+                raise AssertionError(f"Unexpected job header in {file}: {line!r}")
+            name = match.group(1)
+            found[name] = ""
+            continue
+        if name is None:
+            outside.append(line)
+        else:
+            found[name] += line
+    return found, "".join(outside)
+
+
+class ProductionEnvironmentTest(unittest.TestCase):
+    def test_every_job_using_the_prod_ssh_key_requires_production(self):
+        users = []
+        for path in sorted(WORKFLOWS.glob("*.y*ml")):
+            found, outside = jobs(path.name)
+            with self.subTest(file=path.name):
+                self.assertNotRegex(outside, USES_PROD_SSH_KEY)
+            for job, block in found.items():
+                if not USES_PROD_SSH_KEY.search(block):
+                    continue
+                users.append(f"{path.name}/{job}")
+                with self.subTest(job=f"{path.name}/{job}"):
+                    self.assertRegex(block, REQUIRES_PRODUCTION)
+        self.assertIn("deploy-prod.yml/deploy-prod", users)
+        self.assertIn("emergency-clear-maintenance.yml/clear-maintenance-prod", users)
+
 if __name__ == "__main__":
     unittest.main()

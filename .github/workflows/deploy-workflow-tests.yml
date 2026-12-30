@@ -3,10 +3,7 @@ name: Deployment secret handling
 on:
   pull_request:
     paths:
-      - .github/workflows/deploy-prod.yml
-      - .github/workflows/deploy-staging.yml
-      - .github/workflows/configure-staging-stripe.yml
-      - .github/workflows/deploy-workflow-tests.yml
+      - .github/workflows/**
       - scripts/update-stripe-env.sh
       - scripts/update-backend-env.sh
       - scripts/tests/test_deploy_secrets.py
