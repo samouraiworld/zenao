@@ -525,24 +525,141 @@ func (g *gormZenaoDB) EventHasTicketsForUsers(eventID string, userIDs []string) 
 	return exists, err
 }
 
-// EventHasActiveHoldsForUsers checks whether any user has an unexpired ticket hold on the event.
-func (g *gormZenaoDB) EventHasActiveHoldsForUsers(eventID string, userIDs []string, nowUnix int64) (bool, error) {
+func parseUintIDs(ids []string) ([]uint, error) {
+	parsed := make([]uint, 0, len(ids))
+	for _, raw := range ids {
+		idInt, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("parse id %q: %w", raw, err)
+		}
+		parsed = append(parsed, uint(idInt))
+	}
+	return parsed, nil
+}
+
+func eventHasActiveHoldsForUsersTx(tx *gorm.DB, eventID uint, userIDs []uint, nowUnix int64, excludeOrderID string) (bool, error) {
 	if len(userIDs) == 0 {
 		return false, nil
 	}
-	var exists bool
-	query := g.db.Model(&OrderAttendee{}).
+	query := tx.Model(&OrderAttendee{}).
 		Select("1").
 		Joins("JOIN ticket_holds ON ticket_holds.order_id = order_attendees.order_id").
 		Where("ticket_holds.event_id = ? AND ticket_holds.expires_at > ? AND order_attendees.user_id IN ?", eventID, nowUnix, userIDs)
-	err := g.db.Raw("SELECT EXISTS (?)", query).Scan(&exists).Error
+	excludeOrderID = strings.TrimSpace(excludeOrderID)
+	if excludeOrderID != "" {
+		query = query.Where("ticket_holds.order_id != ?", excludeOrderID)
+	}
+	var exists bool
+	err := tx.Raw("SELECT EXISTS (?)", query).Scan(&exists).Error
 	return exists, err
 }
 
+func eventHasActiveReservationsForUsersTx(tx *gorm.DB, eventID uint, userIDs []uint, nowUnix int64, excludeOrderID string) (bool, error) {
+	if len(userIDs) == 0 {
+		return false, nil
+	}
+	hasHold, err := eventHasActiveHoldsForUsersTx(tx, eventID, userIDs, nowUnix, excludeOrderID)
+	if err != nil || hasHold {
+		return hasHold, err
+	}
+
+	unissuedQuery := tx.Model(&OrderAttendee{}).
+		Select("1").
+		Joins("JOIN orders ON orders.id = order_attendees.order_id").
+		Where("orders.event_id = ? AND orders.status = ? AND COALESCE(orders.ticket_issue_status, '') != ? AND order_attendees.user_id IN ?",
+			eventID, zeni.OrderStatusSuccess, zeni.TicketIssueStatusIssued, userIDs).
+		Where("NOT EXISTS (SELECT 1 FROM sold_tickets WHERE sold_tickets.order_attendee_id = order_attendees.id AND sold_tickets.deleted_at IS NULL)")
+	excludeOrderID = strings.TrimSpace(excludeOrderID)
+	if excludeOrderID != "" {
+		unissuedQuery = unissuedQuery.Where("orders.id != ?", excludeOrderID)
+	}
+	var exists bool
+	err = tx.Raw("SELECT EXISTS (?)", unissuedQuery).Scan(&exists).Error
+	return exists, err
+}
+
+// countReservedTicketsTx counts seats reserved by either:
+//  1. Active unexpired ticket holds for orders not yet in status='success', or
+//  2. Attendees of paid-but-unissued orders (status='success' and
+//     ticket_issue_status != 'issued') who do not yet have a live sold_tickets row.
+//
+// Partitioning on orders.status != 'success' prevents double-counting an order
+// that is already status='success' while its checkout hold has not expired yet.
+func countReservedTicketsTx(tx *gorm.DB, eventID uint, priceGroupID *uint, nowUnix int64, excludeOrderID string) (int64, error) {
+	excludeOrderID = strings.TrimSpace(excludeOrderID)
+
+	holdsQuery := tx.Model(&TicketHold{}).
+		Joins("LEFT JOIN orders ON orders.id = ticket_holds.order_id").
+		Where("ticket_holds.event_id = ? AND ticket_holds.expires_at > ?", eventID, nowUnix).
+		Where("orders.id IS NULL OR orders.status != ?", zeni.OrderStatusSuccess)
+	if priceGroupID != nil {
+		holdsQuery = holdsQuery.Where("ticket_holds.price_group_id = ?", *priceGroupID)
+	}
+	if excludeOrderID != "" {
+		holdsQuery = holdsQuery.Where("ticket_holds.order_id != ?", excludeOrderID)
+	}
+	var activeHolds int64
+	if err := holdsQuery.Select("COALESCE(SUM(ticket_holds.quantity), 0)").Row().Scan(&activeHolds); err != nil {
+		return 0, err
+	}
+
+	unissuedQuery := tx.Model(&OrderAttendee{}).
+		Joins("JOIN orders ON orders.id = order_attendees.order_id").
+		Where("orders.event_id = ? AND orders.status = ? AND COALESCE(orders.ticket_issue_status, '') != ?",
+			eventID, zeni.OrderStatusSuccess, zeni.TicketIssueStatusIssued).
+		Where("NOT EXISTS (SELECT 1 FROM sold_tickets WHERE sold_tickets.order_attendee_id = order_attendees.id AND sold_tickets.deleted_at IS NULL)")
+	if priceGroupID != nil {
+		unissuedQuery = unissuedQuery.Where("order_attendees.price_group_id = ?", *priceGroupID)
+	}
+	if excludeOrderID != "" {
+		unissuedQuery = unissuedQuery.Where("orders.id != ?", excludeOrderID)
+	}
+	var unissuedPaid int64
+	if err := unissuedQuery.Count(&unissuedPaid).Error; err != nil {
+		return 0, err
+	}
+
+	return activeHolds + unissuedPaid, nil
+}
+
+// EventHasActiveHoldsForUsers checks whether any user has an unexpired ticket hold on the event.
+func (g *gormZenaoDB) EventHasActiveHoldsForUsers(eventID string, userIDs []string, nowUnix int64, excludeOrderID string) (bool, error) {
+	if len(userIDs) == 0 {
+		return false, nil
+	}
+	eventIDInt, err := strconv.ParseUint(eventID, 10, 64)
+	if err != nil {
+		return false, fmt.Errorf("parse event id: %w", err)
+	}
+	parsedUserIDs, err := parseUintIDs(userIDs)
+	if err != nil {
+		return false, err
+	}
+	return eventHasActiveHoldsForUsersTx(g.db, uint(eventIDInt), parsedUserIDs, nowUnix, excludeOrderID)
+}
+
+// EventHasActiveReservationsForUsers checks whether any user has an unexpired
+// ticket hold OR a paid-but-unissued order attendee reservation on the event.
+func (g *gormZenaoDB) EventHasActiveReservationsForUsers(eventID string, userIDs []string, nowUnix int64, excludeOrderID string) (bool, error) {
+	if len(userIDs) == 0 {
+		return false, nil
+	}
+	eventIDInt, err := strconv.ParseUint(eventID, 10, 64)
+	if err != nil {
+		return false, fmt.Errorf("parse event id: %w", err)
+	}
+	parsedUserIDs, err := parseUintIDs(userIDs)
+	if err != nil {
+		return false, err
+	}
+	return eventHasActiveReservationsForUsersTx(g.db, uint(eventIDInt), parsedUserIDs, nowUnix, excludeOrderID)
+}
+
 // EventHasPaidTicketsOrOrders reports whether an event has any live sold paid
-// tickets, confirmed paid orders (status = success), or active unexpired
-// checkout holds for non-failed orders. Abandoned pending orders whose hold
-// already expired do not block event cancellation.
+// tickets or any non-terminal paid order. It fails closed on unresolved pending
+// orders (even after their local checkout hold has expired) so a delayed
+// Stripe webhook payment cannot be stranded on a soft-deleted event. Only
+// terminal "failed", "expired", or "cancelled" orders allow cancellation.
 func (g *gormZenaoDB) EventHasPaidTicketsOrOrders(eventID string) (bool, error) {
 	eventIDInt, err := strconv.ParseUint(eventID, 10, 64)
 	if err != nil {
@@ -559,25 +676,14 @@ func (g *gormZenaoDB) EventHasPaidTicketsOrOrders(eventID string) (bool, error) 
 		return true, nil
 	}
 
-	var paidOrderCount int64
+	var unresolvedOrderCount int64
 	if err := g.db.Model(&Order{}).
-		Where("event_id = ? AND amount_minor > 0 AND status = ?", eventIDInt, zeni.OrderStatusSuccess).
-		Count(&paidOrderCount).Error; err != nil {
+		Where("event_id = ? AND amount_minor > 0 AND LOWER(COALESCE(status, '')) NOT IN ?",
+			eventIDInt, []string{string(zeni.OrderStatusFailed), "expired", "cancelled"}).
+		Count(&unresolvedOrderCount).Error; err != nil {
 		return false, err
 	}
-	if paidOrderCount > 0 {
-		return true, nil
-	}
-
-	var activeHoldCount int64
-	if err := g.db.Model(&TicketHold{}).
-		Joins("JOIN orders ON orders.id = ticket_holds.order_id").
-		Where("ticket_holds.event_id = ? AND ticket_holds.expires_at > ? AND orders.status != ?",
-			eventIDInt, time.Now().Unix(), zeni.OrderStatusFailed).
-		Count(&activeHoldCount).Error; err != nil {
-		return false, err
-	}
-	return activeHoldCount > 0, nil
+	return unresolvedOrderCount > 0, nil
 }
 
 // CountEventSoldTickets implements zeni.DB.
@@ -595,15 +701,78 @@ func (g *gormZenaoDB) CountEventSoldTickets(eventID string, priceGroupID string)
 
 // An empty priceGroupID counts holds across the entire event.
 func (g *gormZenaoDB) CountActiveTicketHolds(eventID string, priceGroupID string, nowUnix int64) (uint32, error) {
+	return g.CountActiveTicketHoldsExcludingOrder(eventID, priceGroupID, nowUnix, "")
+}
+
+// CountActiveTicketHoldsExcludingOrder counts active unexpired ticket holds,
+// optionally scoped to priceGroupID and excluding excludeOrderID.
+func (g *gormZenaoDB) CountActiveTicketHoldsExcludingOrder(eventID string, priceGroupID string, nowUnix int64, excludeOrderID string) (uint32, error) {
 	query := g.db.Model(&TicketHold{}).Where("event_id = ? AND expires_at > ?", eventID, nowUnix)
 	if priceGroupID != "" {
 		query = query.Where("price_group_id = ?", priceGroupID)
+	}
+	if excludeOrderID = strings.TrimSpace(excludeOrderID); excludeOrderID != "" {
+		query = query.Where("order_id != ?", excludeOrderID)
 	}
 	var total int64
 	if err := query.Select("COALESCE(SUM(quantity), 0)").Row().Scan(&total); err != nil {
 		return 0, err
 	}
 	return uint32(total), nil
+}
+
+// CountReservedTickets implements zeni.DB.
+// An empty priceGroupID counts reserved seats across the entire event.
+func (g *gormZenaoDB) CountReservedTickets(eventID string, priceGroupID string, nowUnix int64, excludeOrderID string) (uint32, error) {
+	eventIDInt, err := strconv.ParseUint(eventID, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("parse event id: %w", err)
+	}
+	var groupIDPtr *uint
+	if strings.TrimSpace(priceGroupID) != "" {
+		groupIDInt, err := strconv.ParseUint(priceGroupID, 10, 64)
+		if err != nil {
+			return 0, fmt.Errorf("parse price group id: %w", err)
+		}
+		val := uint(groupIDInt)
+		groupIDPtr = &val
+	}
+	total, err := countReservedTicketsTx(g.db, uint(eventIDInt), groupIDPtr, nowUnix, excludeOrderID)
+	if err != nil {
+		return 0, err
+	}
+	return uint32(total), nil
+}
+
+// OrderHasActiveTicketHolds reports whether orderID currently holds active
+// unexpired TicketHold rows covering every requested price group quantity.
+func (g *gormZenaoDB) OrderHasActiveTicketHolds(orderID string, quantitiesByGroup map[string]int, nowUnix int64) (bool, error) {
+	orderID = strings.TrimSpace(orderID)
+	if orderID == "" || len(quantitiesByGroup) == 0 {
+		return false, nil
+	}
+	type groupSum struct {
+		PriceGroupID uint
+		Total        int64
+	}
+	var rows []groupSum
+	if err := g.db.Model(&TicketHold{}).
+		Select("price_group_id, COALESCE(SUM(quantity), 0) AS total").
+		Where("order_id = ? AND expires_at > ?", orderID, nowUnix).
+		Group("price_group_id").
+		Scan(&rows).Error; err != nil {
+		return false, err
+	}
+	heldByGroup := make(map[string]int64, len(rows))
+	for _, row := range rows {
+		heldByGroup[fmt.Sprintf("%d", row.PriceGroupID)] = row.Total
+	}
+	for groupID, qty := range quantitiesByGroup {
+		if heldByGroup[groupID] < int64(qty) {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // ListOrderAttendeeTicketIDs implements zeni.DB.

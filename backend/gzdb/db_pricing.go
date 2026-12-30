@@ -250,7 +250,8 @@ func (g *gormZenaoDB) PriceHasUnissuedPaidOrders(priceID string) (bool, error) {
 }
 
 // UpdatePriceGroupCapacity implements zeni.DB.
-// Enforces the transactional capacity floor: newCapacity >= sold + activeHolds.
+// Enforces the transactional capacity floor: newCapacity >= sold + reserved
+// (active unexpired holds plus paid-but-unissued order attendees).
 func (g *gormZenaoDB) UpdatePriceGroupCapacity(priceGroupID string, capacity uint32) error {
 	g, span := g.trace("gzdb.UpdatePriceGroupCapacity")
 	defer span.End()
@@ -276,16 +277,13 @@ func (g *gormZenaoDB) UpdatePriceGroupCapacity(priceGroupID string, capacity uin
 			return err
 		}
 
-		var activeHolds int64
-		if err := tx.Model(&TicketHold{}).
-			Where("price_group_id = ? AND expires_at > ?", priceGroupIDInt, time.Now().Unix()).
-			Select("COALESCE(SUM(quantity), 0)").
-			Row().Scan(&activeHolds); err != nil {
+		reserved, err := countReservedTicketsTx(tx, group.EventID, &group.ID, time.Now().Unix(), "")
+		if err != nil {
 			return err
 		}
 
-		if int64(capacity) < sold+activeHolds {
-			return fmt.Errorf("price group capacity (%d) cannot be less than sold tickets plus active holds (%d)", capacity, sold+activeHolds)
+		if int64(capacity) < sold+reserved {
+			return fmt.Errorf("price group capacity (%d) cannot be less than sold tickets plus active holds or unissued paid orders (%d)", capacity, sold+reserved)
 		}
 
 		res := tx.Model(&PriceGroup{}).Where("id = ?", priceGroupIDInt).Updates(map[string]any{

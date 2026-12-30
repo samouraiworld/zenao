@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -206,4 +208,96 @@ func TestBroadcastEventFreeTeamsBroadcastPolicy(t *testing.T) {
 		require.ErrorContains(t, err, "cap exceeded")
 		require.Equal(t, int32(0), resendHits.Load())
 	})
+}
+
+func TestBroadcastEventAttachesTicketsOnlyToBuyer(t *testing.T) {
+	const validMessage = "Important venue update for everyone attending tomorrow evening!"
+
+	db, auth, eventID := setupBroadcastFixture(t)
+
+	// Buyer registers themselves AND invites a distinct guest attendee.
+	buyerAuth := auth.ensureAuthUser("buyer@example.com")
+	_, err := db.CreateUser(buyerAuth.ID)
+	require.NoError(t, err)
+
+	buyerServer := &ZenaoServer{
+		Logger: zap.NewNop(),
+		Auth:   &ticketPaymentStubAuth{user: buyerAuth, knownAuth: auth.knownAuth},
+		DB:     db,
+	}
+	_, err = buyerServer.Participate(context.Background(), connect.NewRequest(&zenaov1.ParticipateRequest{
+		EventId: eventID,
+		Guests:  []string{"guest@example.com"},
+	}))
+	require.NoError(t, err)
+
+	type capturedAttachment struct {
+		Filename    string `json:"filename"`
+		ContentType string `json:"content_type"`
+		Content     any    `json:"content"`
+	}
+	type capturedEmail struct {
+		To          []string             `json:"to"`
+		Subject     string               `json:"subject"`
+		Html        string               `json:"html"`
+		Text        string               `json:"text"`
+		Attachments []capturedAttachment `json:"attachments"`
+	}
+
+	var (
+		mu       sync.Mutex
+		captured = make(map[string]capturedEmail)
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer r.Body.Close()
+		var email capturedEmail
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&email))
+		require.Len(t, email.To, 1)
+		mu.Lock()
+		captured[email.To[0]] = email
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"email_broadcast_1"}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	mailClient := resend.NewCustomClient(srv.Client(), "re_test")
+	parsedURL, err := url.Parse(srv.URL + "/")
+	require.NoError(t, err)
+	mailClient.BaseURL = parsedURL
+
+	orgServer := &ZenaoServer{
+		FreeTeamsBroadcast: true,
+		Logger:             zap.NewNop(),
+		Auth:               auth,
+		DB:                 db,
+		MailClient:         mailClient,
+		MailSender:         "noreply@zenao.io",
+	}
+
+	_, err = orgServer.BroadcastEvent(context.Background(), connect.NewRequest(&zenaov1.BroadcastEventRequest{
+		EventId:      eventID,
+		Message:      validMessage,
+		AttachTicket: true,
+	}))
+	require.NoError(t, err)
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, captured, 2)
+
+	buyerEmail, ok := captured["buyer@example.com"]
+	require.True(t, ok, "buyer must receive broadcast email")
+	require.Contains(t, buyerEmail.Text, validMessage)
+	require.Len(t, buyerEmail.Attachments, 2, "buyer must receive PDF attachments for both buyer and invited guest tickets")
+	for _, att := range buyerEmail.Attachments {
+		require.Equal(t, "application/pdf", att.ContentType)
+		require.NotEmpty(t, att.Filename)
+		require.NotEmpty(t, att.Content)
+	}
+
+	guestEmail, ok := captured["guest@example.com"]
+	require.True(t, ok, "invited guest must receive broadcast text email")
+	require.Contains(t, guestEmail.Text, validMessage)
+	require.Empty(t, guestEmail.Attachments, "non-buyer guest must receive 0 ticket PDF attachments")
 }

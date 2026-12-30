@@ -81,7 +81,7 @@ func (s *ZenaoServer) BroadcastEvent(
 
 	evt := (*zeni.Event)(nil)
 	var participants []*zeni.User
-	tickets := make(map[string][]*zeni.SoldTicket)
+	buyerTickets := make(map[string][]*zeni.SoldTicket)
 	if err := s.DB.TxWithSpan(ctx, "db.BroadcastEvent", func(db zeni.DB) error {
 		evt, err = db.GetEvent(req.Msg.EventId)
 		if err != nil {
@@ -99,11 +99,15 @@ func (s *ZenaoServer) BroadcastEvent(
 			return errors.New("user is not organizer of the event")
 		}
 		if req.Msg.AttachTicket {
-			for _, participant := range participants {
-				tickets[participant.ID], err = db.GetEventUserOrBuyerTickets(req.Msg.EventId, participant.ID)
-				if err != nil {
-					return err
+			allTickets, err := db.GetEventTickets(req.Msg.EventId)
+			if err != nil {
+				return err
+			}
+			for _, ticket := range allTickets {
+				if ticket == nil || ticket.BuyerID == "" {
+					continue
 				}
+				buyerTickets[ticket.BuyerID] = append(buyerTickets[ticket.BuyerID], ticket)
 			}
 		}
 		return nil
@@ -169,6 +173,10 @@ func (s *ZenaoServer) BroadcastEvent(
 	if len(recipients) == 0 {
 		return connect.NewResponse(&zenaov1.BroadcastEventResponse{}), nil
 	}
+	emailByUserID := make(map[string]string, len(recipients))
+	for _, recipient := range recipients {
+		emailByUserID[recipient.userID] = recipient.email
+	}
 	htmlStr, text, err := eventBroadcastMailContent(evt, req.Msg.Message)
 	if err != nil {
 		return nil, err
@@ -177,10 +185,24 @@ func (s *ZenaoServer) BroadcastEvent(
 	for _, recipient := range recipients {
 		var attachments []*resend.Attachment
 		if req.Msg.AttachTicket {
-			userTickets := tickets[recipient.userID]
-			attachments = make([]*resend.Attachment, 0, len(userTickets))
-			for i, ticket := range userTickets {
-				pdfData, err := GeneratePDFTicket(evt, ticket.Ticket.Secret(), ticket.User.DisplayName, recipient.email, ticket.CreatedAt, nil, s.Logger)
+			// Ticket PDFs (carrying check-in QR secrets) go only to the buyer,
+			// never to invited guest recipients (matching backend/ticket_email.go).
+			ownedTickets := buyerTickets[recipient.userID]
+			for i, ticket := range ownedTickets {
+				if ticket == nil || ticket.Ticket == nil || ticket.BuyerID != recipient.userID {
+					continue
+				}
+				displayName := ""
+				attendeeEmail := recipient.email
+				if ticket.User != nil {
+					displayName = ticket.User.DisplayName
+					if resolved := emailByUserID[ticket.UserID]; resolved != "" {
+						attendeeEmail = resolved
+					} else if guestEmail := strings.TrimSpace(ticket.User.Email); guestEmail != "" {
+						attendeeEmail = guestEmail
+					}
+				}
+				pdfData, err := GeneratePDFTicket(evt, ticket.Ticket.Secret(), displayName, attendeeEmail, ticket.CreatedAt, nil, s.Logger)
 				if err != nil {
 					// Never log the ticket secret: it is the Ed25519 seed that
 					// grants check-in. The pubkey identifies the ticket safely.

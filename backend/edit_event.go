@@ -328,20 +328,20 @@ func (s *ZenaoServer) EditEvent(
 			return err
 		}
 
-		// Transactional event-level capacity floor: cannot drop below sold + active holds.
+		// Transactional event-level capacity floor: cannot drop below sold + active holds + unissued paid orders.
 		nowUnix := time.Now().Unix()
 		eventSold, err := db.CountEventSoldTickets(req.Msg.EventId, "")
 		if err != nil {
 			return err
 		}
-		eventHeld, err := db.CountActiveTicketHolds(req.Msg.EventId, "", nowUnix)
+		eventReserved, err := db.CountReservedTickets(req.Msg.EventId, "", nowUnix, "")
 		if err != nil {
 			return err
 		}
-		if uint64(req.Msg.Capacity) < uint64(eventSold)+uint64(eventHeld) {
+		if uint64(req.Msg.Capacity) < uint64(eventSold)+uint64(eventReserved) {
 			return connect.NewError(
 				connect.CodeFailedPrecondition,
-				fmt.Errorf("capacity (%d) cannot be less than sold tickets plus active holds (%d)", req.Msg.Capacity, uint64(eventSold)+uint64(eventHeld)),
+				fmt.Errorf("capacity (%d) cannot be less than sold tickets plus active holds or unissued paid orders (%d)", req.Msg.Capacity, uint64(eventSold)+uint64(eventReserved)),
 			)
 		}
 
@@ -407,12 +407,12 @@ func (s *ZenaoServer) EditEvent(
 		shouldUpdatePrices := len(req.Msg.PricesGroups) > 0 && !unchangedCoOrgPaidEdit
 
 		if shouldUpdatePrices {
-			// Refuse converting a paid event to free while active checkout holds exist
-			// so free registration cannot steal held seats before checkout completes.
-			if existingPriceGroupsHavePaidPrices(priceGroups) && !paid && eventHeld > 0 {
+			// Refuse converting a paid event to free while active checkout holds or
+			// paid-but-unissued orders exist so free registration cannot steal reserved seats.
+			if existingPriceGroupsHavePaidPrices(priceGroups) && !paid && eventReserved > 0 {
 				return connect.NewError(
 					connect.CodeFailedPrecondition,
-					errors.New("cannot convert paid event to free while active checkout holds exist"),
+					errors.New("cannot convert paid event to free while active checkout holds or unissued paid orders exist"),
 				)
 			}
 
@@ -454,16 +454,17 @@ func (s *ZenaoServer) EditEvent(
 				}
 				keptGroupIDs[targetGroup.ID] = struct{}{}
 
-				// Refuse converting a paid price group to free while active holds exist for that group.
+				// Refuse converting a paid price group to free while active holds or
+				// paid-but-unissued orders exist for that group.
 				if priceGroupHasPaidPrices(targetGroup) && !eventPriceGroupHasPaidPrices(group) {
-					groupHeld, err := db.CountActiveTicketHolds(req.Msg.EventId, targetGroup.ID, nowUnix)
+					groupReserved, err := db.CountReservedTickets(req.Msg.EventId, targetGroup.ID, nowUnix, "")
 					if err != nil {
 						return err
 					}
-					if groupHeld > 0 {
+					if groupReserved > 0 {
 						return connect.NewError(
 							connect.CodeFailedPrecondition,
-							errors.New("cannot convert paid price group to free while active checkout holds exist"),
+							errors.New("cannot convert paid price group to free while active checkout holds or unissued paid orders exist"),
 						)
 					}
 				}

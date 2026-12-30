@@ -746,36 +746,299 @@ func TestListEventsByUserRolesPaginationFiltersGuardedInSQL(t *testing.T) {
 	require.Len(t, selfGot, 10)
 }
 
-func TestCancelEventIgnoresExpiredAbandonedPendingOrders(t *testing.T) {
-	db, sqlDB, orderID, _, auth := setupPaymentConfirmationFixture(t)
+func TestPaidButUnissuedOrderPreservesCapacityAfterHoldExpiry(t *testing.T) {
+	db, sqlDB, orderID, sessionID, checkoutAuth := setupPaymentConfirmationFixture(t)
 	eventID := fetchEventIDForOrder(t, sqlDB, orderID)
 
 	futureStart := time.Now().Add(72 * time.Hour).UTC()
+	_, err := sqlDB.Exec("UPDATE events SET capacity = 1, start_date = ?, end_date = ? WHERE id = ?", futureStart, futureStart.Add(time.Hour), eventID)
+	require.NoError(t, err)
+
+	groups, err := db.GetPriceGroupsByEvent(eventID)
+	require.NoError(t, err)
+	require.Len(t, groups, 1)
+	priceGroupID := groups[0].ID
+	priceID := groups[0].Prices[0].ID
+	require.NoError(t, db.UpdatePriceGroupCapacity(priceGroupID, 1))
+
+	orgs, err := db.GetOrgUsersWithRoles(zeni.EntityTypeEvent, eventID, []string{zeni.RoleOrganizer})
+	require.NoError(t, err)
+	require.NotEmpty(t, orgs)
+	orgAuth := &zeni.AuthUser{ID: orgs[0].AuthID, Email: "org@example.com"}
+
+	cmt, err := db.GetEventCommunity(eventID)
+	require.NoError(t, err)
+	require.NotNil(t, cmt)
+
+	originalStripeGet := zpstripe.CheckoutSessionGet
+	zpstripe.CheckoutSessionGet = func(id string, _ *stripe.CheckoutSessionParams) (*stripe.CheckoutSession, error) {
+		return &stripe.CheckoutSession{
+			ID:                id,
+			Metadata:          map[string]string{"order_id": orderID},
+			ClientReferenceID: orderID,
+			AmountTotal:       2500,
+			Currency:          stripe.CurrencyEUR,
+			PaymentStatus:     stripe.CheckoutSessionPaymentStatusPaid,
+			PaymentIntent:     &stripe.PaymentIntent{ID: "pi_cap_preserve_1"},
+		}, nil
+	}
+	t.Cleanup(func() { zpstripe.CheckoutSessionGet = originalStripeGet })
+
+	originalStripeNew := zpstripe.CheckoutSessionNew
+	zpstripe.CheckoutSessionNew = func(_ *stripe.CheckoutSessionParams) (*stripe.CheckoutSession, error) {
+		return &stripe.CheckoutSession{ID: "cs_second_attempt", URL: "https://checkout.test/second"}, nil
+	}
+	t.Cleanup(func() { zpstripe.CheckoutSessionNew = originalStripeNew })
+
+	// 1. Original buyer pays, but ticket issuance fails transiently -> status='success', ticket_issue_status='failed'.
+	failingServer := &ZenaoServer{
+		Logger:           zap.NewNop(),
+		Auth:             checkoutAuth,
+		DB:               &ticketIssueFailingDB{DB: db},
+		StripeSecretKey:  "sk_test_123",
+		PaymentProviders: map[string]payment.Payment{zeni.PaymentPlatformStripeConnect: zpstripe.NewStripe("sk_test_123")},
+	}
+	_, err = failingServer.ConfirmTicketPayment(context.Background(), connect.NewRequest(&zenaov1.ConfirmTicketPaymentRequest{
+		OrderId:           orderID,
+		CheckoutSessionId: sessionID,
+	}))
+	require.ErrorIs(t, err, errTestTicketIssueFailure)
+
+	// While the original hold is still unexpired, reserved count MUST be 1 (never double-counted as 2).
+	reservedBeforeExpiry, err := db.CountReservedTickets(eventID, "", time.Now().Unix(), "")
+	require.NoError(t, err)
+	require.Equal(t, uint32(1), reservedBeforeExpiry)
+	require.NoError(t, db.UpdatePriceGroupCapacity(priceGroupID, 1))
+
+	// 2. Expire the local checkout hold while the paid order remains unissued.
+	_, err = sqlDB.Exec("UPDATE ticket_holds SET expires_at = ? WHERE order_id = ?", time.Now().Add(-time.Hour).Unix(), orderID)
+	require.NoError(t, err)
+
+	reservedAfterExpiry, err := db.CountReservedTickets(eventID, "", time.Now().Unix(), "")
+	require.NoError(t, err)
+	require.Equal(t, uint32(1), reservedAfterExpiry)
+
+	checkoutServer := &ZenaoServer{
+		PaidEventsEnabled: true,
+		Logger:            zap.NewNop(),
+		Auth:              checkoutAuth,
+		DB:                db,
+		AppBaseURL:        "https://zenao.test",
+		StripeSecretKey:   "sk_test_123",
+		PaymentProviders:  testPaymentProviders("sk_test_123"),
+	}
+
+	// 3. Second paid checkout for another attendee MUST be rejected as sold out.
+	_, err = checkoutServer.StartTicketPayment(context.Background(), connect.NewRequest(&zenaov1.StartTicketPaymentRequest{
+		EventId: eventID,
+		LineItems: []*zenaov1.StartTicketPaymentLineItem{
+			{PriceId: priceID, AttendeeEmail: "second-buyer@example.com"},
+		},
+		SuccessPath: "/ok",
+		CancelPath:  "/cancel",
+	}))
+	require.ErrorContains(t, err, "sold out")
+
+	// 4. Direct free registration MUST be rejected as sold out.
+	freeUser, err := db.CreateGuestUser("free-stealer-unissued@example.com")
+	require.NoError(t, err)
+	freeTicket, err := zeni.NewTicket()
+	require.NoError(t, err)
+	err = db.Participate(eventID, freeUser.ID, freeUser.ID, freeTicket.Secret(), "", false)
+	require.ErrorContains(t, err, "sold out")
+
+	// 5. Capacity reduction to 0 AND paid->free conversion via EditEvent MUST be rejected.
+	orgServer := &ZenaoServer{
+		PaidEventsEnabled: true,
+		Logger:            zap.NewNop(),
+		Auth:              &ticketPaymentStubAuth{user: orgAuth, knownAuth: checkoutAuth.knownAuth},
+		DB:                db,
+	}
+	startUnix := uint64(futureStart.Unix())
+	endUnix := uint64(futureStart.Add(time.Hour).Unix())
+
+	_, err = orgServer.EditEvent(context.Background(), connect.NewRequest(&zenaov1.EditEventRequest{
+		EventId:     eventID,
+		Title:       "Paid event",
+		Description: "test description",
+		ImageUri:    "ipfs://image",
+		StartDate:   startUnix,
+		EndDate:     endUnix,
+		Capacity:    0,
+		CommunityId: cmt.ID,
+		Location: &zenaov1.EventLocation{
+			Address: &zenaov1.EventLocation_Virtual{
+				Virtual: &zenaov1.AddressVirtual{Uri: "https://example.com"},
+			},
+		},
+	}))
+	require.Error(t, err)
+
+	err = db.UpdatePriceGroupCapacity(priceGroupID, 0)
+	require.ErrorContains(t, err, "cannot be less than sold tickets plus active holds or unissued paid orders")
+
+	_, err = orgServer.EditEvent(context.Background(), connect.NewRequest(&zenaov1.EditEventRequest{
+		EventId:     eventID,
+		Title:       "Paid event",
+		Description: "test description",
+		ImageUri:    "ipfs://image",
+		StartDate:   startUnix,
+		EndDate:     endUnix,
+		Capacity:    1,
+		CommunityId: cmt.ID,
+		Location: &zenaov1.EventLocation{
+			Address: &zenaov1.EventLocation_Virtual{
+				Virtual: &zenaov1.AddressVirtual{Uri: "https://example.com"},
+			},
+		},
+		PricesGroups: []*zenaov1.EventPriceGroup{
+			{
+				Id:     priceGroupID,
+				Prices: []*zenaov1.EventPrice{{Id: priceID, AmountMinor: 0, CurrencyCode: ""}},
+			},
+		},
+	}))
+	require.Error(t, err)
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+
+	// 6. Duplicate-attendee check and EditEvent capacity floor with expired-hold unissued paid order:
+	//    bump capacity to 2, verify duplicate attendee is blocked, add a second buyer's active hold
+	//    (total reserved = 1 expired-hold unissued paid + 1 active hold = 2), and verify EditEvent
+	//    refuses shrinking capacity to 1 with CodeFailedPrecondition.
+	_, err = sqlDB.Exec("UPDATE events SET capacity = 2 WHERE id = ?", eventID)
+	require.NoError(t, err)
+	require.NoError(t, db.UpdatePriceGroupCapacity(priceGroupID, 2))
+
+	_, err = checkoutServer.StartTicketPayment(context.Background(), connect.NewRequest(&zenaov1.StartTicketPaymentRequest{
+		EventId: eventID,
+		LineItems: []*zenaov1.StartTicketPaymentLineItem{
+			{PriceId: priceID, AttendeeEmail: "buyer@example.com"},
+		},
+		SuccessPath: "/ok",
+		CancelPath:  "/cancel",
+	}))
+	require.ErrorContains(t, err, "active checkout reservation")
+
+	paidAttendee, err := db.GetUserByEmail("buyer@example.com")
+	require.NoError(t, err)
+	require.NotNil(t, paidAttendee)
+	dupTicket, err := zeni.NewTicket()
+	require.NoError(t, err)
+	err = db.Participate(eventID, paidAttendee.ID, paidAttendee.ID, dupTicket.Secret(), "", false)
+	require.ErrorContains(t, err, "active checkout reservation")
+
+	secondOrderResp, err := checkoutServer.StartTicketPayment(context.Background(), connect.NewRequest(&zenaov1.StartTicketPaymentRequest{
+		EventId: eventID,
+		LineItems: []*zenaov1.StartTicketPaymentLineItem{
+			{PriceId: priceID, AttendeeEmail: "second-seat@example.com"},
+		},
+		SuccessPath: "/ok",
+		CancelPath:  "/cancel",
+	}))
+	require.NoError(t, err)
+	_, err = orgServer.EditEvent(context.Background(), connect.NewRequest(&zenaov1.EditEventRequest{
+		EventId:     eventID,
+		Title:       "Paid event",
+		Description: "test description",
+		ImageUri:    "ipfs://image",
+		StartDate:   startUnix,
+		EndDate:     endUnix,
+		Capacity:    1,
+		CommunityId: cmt.ID,
+		Location: &zenaov1.EventLocation{
+			Address: &zenaov1.EventLocation_Virtual{
+				Virtual: &zenaov1.AddressVirtual{Uri: "https://example.com"},
+			},
+		},
+	}))
+	require.Error(t, err)
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+
+	// Release the second checkout hold and restore capacity=1 before recovering the original order.
+	require.NoError(t, db.UpdateOrderSetStatus(secondOrderResp.Msg.OrderId, zeni.OrderStatusFailed))
+	require.NoError(t, db.DeleteTicketHoldsByOrderID(secondOrderResp.Msg.OrderId))
+	_, err = sqlDB.Exec("UPDATE events SET capacity = 1 WHERE id = ?", eventID)
+	require.NoError(t, err)
+	require.NoError(t, db.UpdatePriceGroupCapacity(priceGroupID, 1))
+
+	// 7. Original paid order recovery succeeds cleanly and issues the sole ticket.
+	healthyServer := &ZenaoServer{
+		Logger:           zap.NewNop(),
+		Auth:             checkoutAuth,
+		DB:               db,
+		StripeSecretKey:  "sk_test_123",
+		PaymentProviders: map[string]payment.Payment{zeni.PaymentPlatformStripeConnect: zpstripe.NewStripe("sk_test_123")},
+	}
+	resp, err := healthyServer.ConfirmTicketPayment(context.Background(), connect.NewRequest(&zenaov1.ConfirmTicketPaymentRequest{
+		OrderId:           orderID,
+		CheckoutSessionId: sessionID,
+	}))
+	require.NoError(t, err)
+	require.Equal(t, string(zeni.OrderStatusSuccess), resp.Msg.Status)
+
+	tickets, err := db.GetOrderTickets(orderID)
+	require.NoError(t, err)
+	require.Len(t, tickets, 1)
+
+	reservedAfterIssue, err := db.CountReservedTickets(eventID, "", time.Now().Unix(), "")
+	require.NoError(t, err)
+	require.Zero(t, reservedAfterIssue)
+}
+
+func TestCancelEventIgnoresExpiredAbandonedPendingOrders(t *testing.T) {
+	futureStart := time.Now().Add(72 * time.Hour).UTC()
+
+	// 1. Unresolved pending order MUST stay fail-closed and block CancelEvent
+	//    both while its hold is active AND after its local hold has expired.
+	db, sqlDB, orderID, _, auth := setupPaymentConfirmationFixture(t)
+	eventID := fetchEventIDForOrder(t, sqlDB, orderID)
 	_, err := sqlDB.Exec("UPDATE events SET start_date = ?, end_date = ? WHERE id = ?", futureStart, futureStart.Add(time.Hour), eventID)
 	require.NoError(t, err)
 
 	orgs, err := db.GetOrgUsersWithRoles(zeni.EntityTypeEvent, eventID, []string{zeni.RoleOrganizer})
 	require.NoError(t, err)
 	require.NotEmpty(t, orgs)
-	orgAuth := &zeni.AuthUser{ID: orgs[0].AuthID, Email: "org@example.com"}
 	orgServer := &ZenaoServer{
 		Logger: zap.NewNop(),
-		Auth:   &ticketPaymentStubAuth{user: orgAuth, knownAuth: auth.knownAuth},
+		Auth:   &ticketPaymentStubAuth{user: &zeni.AuthUser{ID: orgs[0].AuthID, Email: "org@example.com"}, knownAuth: auth.knownAuth},
 		DB:     db,
 	}
 
-	// 1. Active unexpired hold on a pending order blocks CancelEvent.
 	_, err = orgServer.CancelEvent(context.Background(), connect.NewRequest(&zenaov1.CancelEventRequest{EventId: eventID}))
 	require.Error(t, err)
 	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
 
-	// 2. Expire the hold while leaving the abandoned order in status='pending' -> CancelEvent MUST now succeed!
-	_, err = sqlDB.Exec("UPDATE ticket_holds SET expires_at = ? WHERE order_id = ?", time.Now().Add(-time.Minute).Unix(), orderID)
+	// Expire local hold while order remains status='pending' -> STILL blocked (fail-closed).
+	_, err = sqlDB.Exec("UPDATE ticket_holds SET expires_at = ? WHERE order_id = ?", time.Now().Add(-time.Hour).Unix(), orderID)
+	require.NoError(t, err)
+	_, err = orgServer.CancelEvent(context.Background(), connect.NewRequest(&zenaov1.CancelEventRequest{EventId: eventID}))
+	require.Error(t, err)
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+
+	// Once resolved to terminal status='expired', CancelEvent MUST succeed.
+	_, err = sqlDB.Exec("UPDATE orders SET status = 'expired' WHERE id = ?", orderID)
 	require.NoError(t, err)
 	_, err = orgServer.CancelEvent(context.Background(), connect.NewRequest(&zenaov1.CancelEventRequest{EventId: eventID}))
 	require.NoError(t, err)
 
-	// 3. Separate event with a confirmed paid order (status='success') and NO holds STILL blocks CancelEvent!
+	// 2. Terminal status='failed' order ALSO allows CancelEvent.
+	dbFailed, sqlDBFailed, orderIDFailed, _, authFailed := setupPaymentConfirmationFixture(t)
+	eventIDFailed := fetchEventIDForOrder(t, sqlDBFailed, orderIDFailed)
+	_, err = sqlDBFailed.Exec("UPDATE events SET start_date = ?, end_date = ? WHERE id = ?", futureStart, futureStart.Add(time.Hour), eventIDFailed)
+	require.NoError(t, err)
+	require.NoError(t, dbFailed.UpdateOrderSetStatus(orderIDFailed, zeni.OrderStatusFailed))
+
+	orgsFailed, err := dbFailed.GetOrgUsersWithRoles(zeni.EntityTypeEvent, eventIDFailed, []string{zeni.RoleOrganizer})
+	require.NoError(t, err)
+	orgServerFailed := &ZenaoServer{
+		Logger: zap.NewNop(),
+		Auth:   &ticketPaymentStubAuth{user: &zeni.AuthUser{ID: orgsFailed[0].AuthID, Email: "org@example.com"}, knownAuth: authFailed.knownAuth},
+		DB:     dbFailed,
+	}
+	_, err = orgServerFailed.CancelEvent(context.Background(), connect.NewRequest(&zenaov1.CancelEventRequest{EventId: eventIDFailed}))
+	require.NoError(t, err)
+
+	// 3. Confirmed paid order (status='success') with NO holds STILL blocks CancelEvent.
 	db2, sqlDB2, orderID2, _, auth2 := setupPaymentConfirmationFixture(t)
 	eventID2 := fetchEventIDForOrder(t, sqlDB2, orderID2)
 	_, err = sqlDB2.Exec("UPDATE events SET start_date = ?, end_date = ? WHERE id = ?", futureStart, futureStart.Add(time.Hour), eventID2)
@@ -929,4 +1192,11 @@ func TestCreateAndEditEventPrecomputeArgon2OutsideWriteTx(t *testing.T) {
 	}))
 	require.NoError(t, err)
 	require.True(t, valResp.Msg.Valid)
+}
+
+func TestValidateProfileDetailsCountsBioRunesNotBytes(t *testing.T) {
+	// 50,000 two-byte UTF-8 runes = 100,000 bytes, still within 50,000 characters.
+	require.NoError(t, validateProfileDetails("Alice", strings.Repeat("é", maxProfileBioLen), ""))
+	// 50,001 runes exceeds the character limit.
+	require.ErrorContains(t, validateProfileDetails("Alice", strings.Repeat("é", maxProfileBioLen+1), ""), "at most 50000 characters")
 }

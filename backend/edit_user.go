@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	zenaov1 "github.com/samouraiworld/zenao/backend/zenao/v1"
@@ -65,7 +66,7 @@ func validateProfileDetails(displayName, bio, avatarURI string) error {
 	if err := validateProfile(displayName); err != nil {
 		return err
 	}
-	if len(bio) > maxProfileBioLen {
+	if utf8.RuneCountInString(bio) > maxProfileBioLen {
 		return errors.New("bio must be at most 50000 characters")
 	}
 	if len(avatarURI) > maxProfileAvatarURILen {

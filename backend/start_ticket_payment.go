@@ -155,7 +155,7 @@ func (s *ZenaoServer) StartTicketPayment(
 		for _, row := range cart.rows {
 			quantityByGroup[row.priceGroup.ID] += int(row.quantity)
 		}
-		if err := ensureTicketCapacity(tx, evt, priceGroupsMap, quantityByGroup, nowUnix); err != nil {
+		if err := ensureTicketCapacity(tx, evt, priceGroupsMap, quantityByGroup, nowUnix, "", true); err != nil {
 			return err
 		}
 
@@ -180,11 +180,11 @@ func (s *ZenaoServer) StartTicketPayment(
 		if hasTickets {
 			return errors.New("attendee already has a ticket for this event")
 		}
-		hasActiveHolds, err := tx.EventHasActiveHoldsForUsers(evt.ID, userIDs, nowUnix)
+		hasActiveReservations, err := tx.EventHasActiveReservationsForUsers(evt.ID, userIDs, nowUnix, "")
 		if err != nil {
 			return err
 		}
-		if hasActiveHolds {
+		if hasActiveReservations {
 			return errors.New("attendee already has an active checkout reservation for this event")
 		}
 
@@ -391,17 +391,30 @@ func buildCheckoutCart(items []*zenaov1.StartTicketPaymentLineItem, prices map[s
 	return result, nil
 }
 
-func ensureTicketCapacity(tx zeni.DB, event *zeni.Event, groups map[string]*zeni.PriceGroup, quantities map[string]int, now int64) error {
+func ensureTicketCapacity(
+	tx zeni.DB,
+	event *zeni.Event,
+	groups map[string]*zeni.PriceGroup,
+	quantities map[string]int,
+	now int64,
+	excludeOrderID string,
+	includeUnissuedPaid bool,
+) error {
 	check := func(groupID string, capacity uint32, quantity int) error {
 		sold, err := tx.CountEventSoldTickets(event.ID, groupID)
 		if err != nil {
 			return err
 		}
-		held, err := tx.CountActiveTicketHolds(event.ID, groupID, now)
+		var reserved uint32
+		if includeUnissuedPaid {
+			reserved, err = tx.CountReservedTickets(event.ID, groupID, now, excludeOrderID)
+		} else {
+			reserved, err = tx.CountActiveTicketHoldsExcludingOrder(event.ID, groupID, now, excludeOrderID)
+		}
 		if err != nil {
 			return err
 		}
-		if int64(sold)+int64(held)+int64(quantity) > int64(capacity) {
+		if int64(sold)+int64(reserved)+int64(quantity) > int64(capacity) {
 			return errors.New("sold out")
 		}
 		return nil

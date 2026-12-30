@@ -459,10 +459,14 @@ type DB interface {
 	DeleteTicketHoldsByOrderID(orderID string) error
 	DeleteExpiredTicketHolds(eventID string, nowUnix int64) error
 	EventHasTicketsForUsers(eventID string, userIDs []string) (bool, error)
-	EventHasActiveHoldsForUsers(eventID string, userIDs []string, nowUnix int64) (bool, error)
+	EventHasActiveHoldsForUsers(eventID string, userIDs []string, nowUnix int64, excludeOrderID string) (bool, error)
+	EventHasActiveReservationsForUsers(eventID string, userIDs []string, nowUnix int64, excludeOrderID string) (bool, error)
 	EventHasPaidTicketsOrOrders(eventID string) (bool, error)
 	CountEventSoldTickets(eventID string, priceGroupID string) (uint32, error)
 	CountActiveTicketHolds(eventID string, priceGroupID string, nowUnix int64) (uint32, error)
+	CountActiveTicketHoldsExcludingOrder(eventID string, priceGroupID string, nowUnix int64, excludeOrderID string) (uint32, error)
+	CountReservedTickets(eventID string, priceGroupID string, nowUnix int64, excludeOrderID string) (uint32, error)
+	OrderHasActiveTicketHolds(orderID string, quantitiesByGroup map[string]int, nowUnix int64) (bool, error)
 	ListOrderAttendeeTicketIDs(orderID string) ([]string, error)
 	CreateSoldTickets(tickets []*SoldTicket) error
 	GetEventCommunity(eventID string) (*Community, error)

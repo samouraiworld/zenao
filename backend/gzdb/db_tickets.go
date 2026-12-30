@@ -79,16 +79,34 @@ func (g *gormZenaoDB) participate(
 			return err
 		}
 
-		holdCountQuery := tx.Model(&TicketHold{}).Where("event_id = ? AND expires_at > ?", evt.ID, nowUnix)
+		excludeOrderID := ""
+		hasActiveOwnHold := false
 		if orderID != nil && strings.TrimSpace(*orderID) != "" {
-			holdCountQuery = holdCountQuery.Where("order_id != ?", strings.TrimSpace(*orderID))
-		}
-		var activeHoldsCount int64
-		if err := holdCountQuery.Select("COALESCE(SUM(quantity), 0)").Row().Scan(&activeHoldsCount); err != nil {
-			return err
+			excludeOrderID = strings.TrimSpace(*orderID)
+			if err := tx.Raw(
+				"SELECT EXISTS (SELECT 1 FROM ticket_holds WHERE order_id = ? AND event_id = ? AND expires_at > ?)",
+				excludeOrderID, evt.ID, nowUnix,
+			).Scan(&hasActiveOwnHold).Error; err != nil {
+				return err
+			}
 		}
 
-		remaining := int64(evt.Capacity) - participantsCount - activeHoldsCount
+		var reservedCount int64
+		if hasActiveOwnHold {
+			if err := tx.Model(&TicketHold{}).
+				Where("event_id = ? AND expires_at > ? AND order_id != ?", evt.ID, nowUnix, excludeOrderID).
+				Select("COALESCE(SUM(quantity), 0)").
+				Row().Scan(&reservedCount); err != nil {
+				return err
+			}
+		} else {
+			reservedCount, err = countReservedTicketsTx(tx, evt.ID, nil, nowUnix, excludeOrderID)
+			if err != nil {
+				return err
+			}
+		}
+
+		remaining := int64(evt.Capacity) - participantsCount - reservedCount
 		if remaining <= 0 {
 			return errors.New("sold out")
 		}
@@ -101,17 +119,16 @@ func (g *gormZenaoDB) participate(
 			return errors.New("user is already participant for this event")
 		}
 
-		userHoldQuery := tx.Model(&OrderAttendee{}).
-			Joins("JOIN ticket_holds ON ticket_holds.order_id = order_attendees.order_id").
-			Where("ticket_holds.event_id = ? AND ticket_holds.expires_at > ? AND order_attendees.user_id = ?", evt.ID, nowUnix, userIDint)
-		if orderID != nil && strings.TrimSpace(*orderID) != "" {
-			userHoldQuery = userHoldQuery.Where("ticket_holds.order_id != ?", strings.TrimSpace(*orderID))
+		var hasUserReservation bool
+		if hasActiveOwnHold {
+			hasUserReservation, err = eventHasActiveHoldsForUsersTx(tx, evt.ID, []uint{uint(userIDint)}, nowUnix, excludeOrderID)
+		} else {
+			hasUserReservation, err = eventHasActiveReservationsForUsersTx(tx, evt.ID, []uint{uint(userIDint)}, nowUnix, excludeOrderID)
 		}
-		var activeUserHoldCount int64
-		if err := userHoldQuery.Count(&activeUserHoldCount).Error; err != nil {
+		if err != nil {
 			return err
 		}
-		if activeUserHoldCount > 0 {
+		if hasUserReservation {
 			return errors.New("attendee already has an active checkout reservation for this event")
 		}
 
