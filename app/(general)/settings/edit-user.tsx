@@ -32,6 +32,7 @@ import {
   tryDeserializeWithFrontMatter,
 } from "@/lib/serialization";
 import {
+  areFormValuesEqual,
   buildProfileRevision,
   canCommitEditorSave,
   getRevisionSyncAction,
@@ -123,8 +124,20 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
   const [syncedRevision, setSyncedRevision] = useState<string | null>(
     initialRevision,
   );
+  const expectedPostSaveRevisionRef = useRef<string | null>(null);
 
   useEffect(() => {
+    if (
+      decodedOk &&
+      expectedPostSaveRevisionRef.current !== null &&
+      expectedPostSaveRevisionRef.current === recordRevision
+    ) {
+      expectedPostSaveRevisionRef.current = null;
+      syncedRevisionRef.current = recordRevision;
+      setSyncedRevision(recordRevision);
+      return;
+    }
+
     const action = getRevisionSyncAction({
       decodedOk,
       syncedRevision: syncedRevisionRef.current,
@@ -236,7 +249,32 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
 
       trackEvent("UserProfileEdited");
 
-      router.push(`/profile/${userProfileId}`);
+      const ownSavedRevision = buildProfileRevision({
+        displayName: values.displayName,
+        avatarUri: values.avatarUri,
+        serializedBio: bio,
+      });
+      const hasInFlightEdits = !areFormValuesEqual(form.getValues(), values);
+      if (hasInFlightEdits) {
+        if (
+          latestRecordStateRef.current.decodedOk &&
+          latestRecordStateRef.current.recordRevision === ownSavedRevision
+        ) {
+          syncedRevisionRef.current = ownSavedRevision;
+          setSyncedRevision(ownSavedRevision);
+        } else {
+          expectedPostSaveRevisionRef.current = ownSavedRevision;
+        }
+        form.reset(values, {
+          keepValues: true,
+          keepDirty: true,
+          keepDirtyValues: true,
+          keepIsValid: true,
+        });
+      } else {
+        expectedPostSaveRevisionRef.current = null;
+        router.push(`/profile/${userProfileId}`);
+      }
       toast({
         title: t("toast-success"),
       });

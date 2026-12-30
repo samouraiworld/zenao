@@ -9,14 +9,18 @@ import {
   useTransition,
 } from "react";
 import { useAuth } from "@clerk/nextjs";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { useDebouncedCallback } from "use-debounce";
 import { useDashboardCommunityContext } from "./dashboard-community-context-provider";
 import { useToast } from "@/hooks/use-toast";
 import { useAnalyticsEvents } from "@/hooks/use-analytics-events";
 import { useEditCommunity } from "@/lib/mutations/community-edit";
-import { communityAdministrators } from "@/lib/queries/community";
+import {
+  communityAdministrators,
+  communityInfo as communityInfoQuery,
+} from "@/lib/queries/community";
+import { SafeCommunityInfo } from "@/types/schemas";
 import { captureException } from "@/lib/report";
 
 interface CommunityAdministratorsEditionContextProviderProps {
@@ -41,6 +45,7 @@ export function CommunityAdministratorsEditionContextProvider({
   const { toast } = useToast();
   const { trackEvent } = useAnalyticsEvents();
   const { getToken } = useAuth();
+  const queryClient = useQueryClient();
   const { mutateAsync: editCommunity } = useEditCommunity();
 
   const { data: administrators } = useSuspenseQuery(
@@ -52,10 +57,6 @@ export function CommunityAdministratorsEditionContextProvider({
   >(null);
   const [localAdministrators, setAdministrators] =
     useState<string[]>(administrators);
-
-  useEffect(() => {
-    setAdministrators(administrators);
-  }, [administrators]);
   const [isActionPending, startTransition] = useTransition();
 
   const [optimisticAdministrators, setOptimisticAdministrators] = useOptimistic(
@@ -74,17 +75,25 @@ export function CommunityAdministratorsEditionContextProvider({
         throw new Error("Authentication token is missing");
       }
 
+      // Read the latest community record from the query cache right before writing
+      // so administrator changes do not overwrite a newer description or portfolio.
+      const liveCommunity =
+        queryClient.getQueryData<SafeCommunityInfo>(
+          communityInfoQuery(communityId).queryKey,
+        ) ?? communityInfo;
+
       await editCommunity({
         token,
         communityId,
-        displayName: communityInfo.displayName,
-        description: communityInfo.description,
-        avatarUri: communityInfo.avatarUri,
-        bannerUri: communityInfo.bannerUri,
+        displayName: liveCommunity.displayName,
+        description: liveCommunity.description,
+        avatarUri: liveCommunity.avatarUri,
+        bannerUri: liveCommunity.bannerUri,
         administrators: newAdministrators,
       });
-      // Persist optimistic update
+      // Persist optimistic update and clear any prior rollback snapshot.
       setAdministrators(newAdministrators);
+      setPreviousAdministrators(null);
       trackEvent("CommunityEdited", {
         props: {
           communityId,
@@ -113,6 +122,12 @@ export function CommunityAdministratorsEditionContextProvider({
   };
 
   const deleteDebounced = useDebouncedCallback(startDelete, 600);
+
+  useEffect(() => {
+    deleteDebounced.cancel();
+    setPreviousAdministrators(null);
+    setAdministrators(administrators);
+  }, [administrators, deleteDebounced]);
 
   const onDelete = (email: string) => {
     const newAdministrators = localAdministrators.filter(

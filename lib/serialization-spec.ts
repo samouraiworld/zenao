@@ -10,6 +10,7 @@ import {
   userFormSchema,
 } from "../types/schemas";
 import {
+  areFormValuesEqual,
   buildCommunityRevision,
   buildProfileRevision,
   canCommitEditorSave,
@@ -1034,6 +1035,49 @@ assert.deepEqual(xssParsed, xssDefault);
     }),
     true,
   );
+
+  // Key-order-independent structural equality prevents false in-flight edit detection
+  assert.equal(
+    areFormValuesEqual(
+      {
+        displayName: "Zenao",
+        description: "Body",
+        administrators: [{ email: "a@zenao.io" }],
+      },
+      {
+        administrators: [{ email: "a@zenao.io" }],
+        description: "Body",
+        displayName: "Zenao",
+      },
+    ),
+    true,
+  );
+  assert.equal(
+    areFormValuesEqual(
+      { displayName: "Zenao", description: "Body" },
+      { displayName: "Zenao", description: "Body + in-flight typing" },
+    ),
+    false,
+  );
+
+  // Community revision distinguishes refreshed administrator IDs even if emails lag
+  const revWithTwoIds = buildCommunityRevision({
+    displayName: "Zenao",
+    avatarUri: "",
+    bannerUri: "",
+    administrators: ["a@zenao.io", "b@zenao.io"],
+    administratorIds: ["id-1", "id-2"],
+    serializedDescription: "desc-a",
+  });
+  const revWithThreeIds = buildCommunityRevision({
+    displayName: "Zenao",
+    avatarUri: "",
+    bannerUri: "",
+    administrators: ["a@zenao.io", "b@zenao.io"],
+    administratorIds: ["id-1", "id-2", "id-3"],
+    serializedDescription: "desc-a",
+  });
+  assert.notEqual(revWithTwoIds, revWithThreeIds);
 }
 
 console.log("serialization-spec: all assertions passed");

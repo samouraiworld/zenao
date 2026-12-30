@@ -27,6 +27,7 @@ import {
   tryDeserializeWithFrontMatter,
 } from "@/lib/serialization";
 import {
+  areFormValuesEqual,
   buildCommunityRevision,
   canCommitEditorSave,
   getRevisionSyncAction,
@@ -93,12 +94,14 @@ export default function DashboardCommunityEditionContextProvider({
         avatarUri: communityInfo.avatarUri,
         bannerUri: communityInfo.bannerUri,
         administrators: adminEmails,
+        administratorIds: communityInfo.administrators,
         serializedDescription: rawSerialized,
       }),
     [
       communityInfo.displayName,
       communityInfo.avatarUri,
       communityInfo.bannerUri,
+      communityInfo.administrators,
       adminEmails,
       rawSerialized,
     ],
@@ -139,8 +142,20 @@ export default function DashboardCommunityEditionContextProvider({
   const [syncedRevision, setSyncedRevision] = useState<string | null>(
     initialRevision,
   );
+  const expectedPostSaveRevisionRef = useRef<string | null>(null);
 
   useEffect(() => {
+    if (
+      decodedOk &&
+      expectedPostSaveRevisionRef.current !== null &&
+      expectedPostSaveRevisionRef.current === recordRevision
+    ) {
+      expectedPostSaveRevisionRef.current = null;
+      syncedRevisionRef.current = recordRevision;
+      setSyncedRevision(recordRevision);
+      return;
+    }
+
     const action = getRevisionSyncAction({
       decodedOk,
       syncedRevision: syncedRevisionRef.current,
@@ -212,6 +227,7 @@ export default function DashboardCommunityEditionContextProvider({
                 avatarUri: liveCommunity.avatarUri,
                 bannerUri: liveCommunity.bannerUri,
                 administrators: liveAdmins,
+                administratorIds: liveCommunity.administrators,
                 serializedDescription: liveCommunity.description || "",
               })
             : latestRecordStateRef.current.recordRevision;
@@ -257,11 +273,37 @@ export default function DashboardCommunityEditionContextProvider({
             communityId,
           },
         });
-        const hasInFlightEdits =
-          JSON.stringify(form.getValues()) !== JSON.stringify(values);
+        const postSaveCommunity = queryClient.getQueryData<SafeCommunityInfo>(
+          communityInfoQuery(communityId).queryKey,
+        );
+        const ownSavedRevision = buildCommunityRevision({
+          displayName: values.displayName,
+          avatarUri: values.avatarUri,
+          bannerUri: values.bannerUri,
+          administrators: values.administrators.map((a) => a.email),
+          administratorIds:
+            postSaveCommunity?.administrators ?? communityInfo.administrators,
+          serializedDescription: description,
+        });
+        const hasInFlightEdits = !areFormValuesEqual(form.getValues(), values);
         if (hasInFlightEdits) {
-          form.reset(values, { keepValues: true });
+          if (
+            latestRecordStateRef.current.decodedOk &&
+            latestRecordStateRef.current.recordRevision === ownSavedRevision
+          ) {
+            syncedRevisionRef.current = ownSavedRevision;
+            setSyncedRevision(ownSavedRevision);
+          } else {
+            expectedPostSaveRevisionRef.current = ownSavedRevision;
+          }
+          form.reset(values, {
+            keepValues: true,
+            keepDirty: true,
+            keepDirtyValues: true,
+            keepIsValid: true,
+          });
         } else {
+          expectedPostSaveRevisionRef.current = null;
           form.reset(values, { keepDirty: false });
         }
         toast({ title: t("update-success") });

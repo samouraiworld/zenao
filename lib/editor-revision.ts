@@ -83,12 +83,14 @@ export function buildCommunityRevision({
   avatarUri,
   bannerUri,
   administrators,
+  administratorIds,
   serializedDescription,
 }: {
   displayName?: string | null;
   avatarUri?: string | null;
   bannerUri?: string | null;
   administrators?: readonly string[] | null;
+  administratorIds?: readonly string[] | null;
   serializedDescription: string;
 }): string {
   return JSON.stringify([
@@ -96,6 +98,31 @@ export function buildCommunityRevision({
     avatarUri ?? "",
     bannerUri ?? "",
     administrators ?? [],
+    administratorIds ?? [],
     serializedDescription,
   ]);
+}
+
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (value instanceof Date) {
+    return JSON.stringify(value.toISOString());
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableStringify(item)).join(",")}]`;
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, entry]) => entry !== undefined)
+    .sort(([a], [b]) => a.localeCompare(b));
+  return `{${entries
+    .map(([key, entry]) => `${JSON.stringify(key)}:${stableStringify(entry)}`)
+    .join(",")}}`;
+}
+
+// Key-order-independent structural equality for comparing submitted form values
+// against current form values (detects in-flight typing without false positives).
+export function areFormValuesEqual(a: unknown, b: unknown): boolean {
+  return stableStringify(a) === stableStringify(b);
 }

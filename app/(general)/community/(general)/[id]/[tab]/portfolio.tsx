@@ -5,6 +5,7 @@ import { memo, useMemo, useRef } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { z } from "zod";
 import {
+  communityAdministrators,
   communityInfo as communityInfoQuery,
   communityUserRoles,
 } from "@/lib/queries/community";
@@ -21,7 +22,6 @@ import {
   storedPortfolioItemSchema,
 } from "@/types/schemas";
 import { useEditCommunity } from "@/lib/mutations/community-edit";
-import { zenaoClient } from "@/lib/zenao-client";
 import { userInfoOptions } from "@/lib/queries/user";
 import { MarkdownPreview } from "@/components/widgets/markdown-preview";
 
@@ -84,7 +84,7 @@ export default function CommunityPortfolio({
         displayName: communityInfo?.displayName,
         avatarUri: communityInfo?.avatarUri,
         bannerUri: communityInfo?.bannerUri,
-        administrators: communityInfo?.administrators,
+        administratorIds: communityInfo?.administrators,
         serializedDescription: rawSerialized,
       }),
     [
@@ -121,18 +121,15 @@ export default function CommunityPortfolio({
     const token = await getToken();
     if (!token) throw new Error("invalid clerk token");
 
-    const adminsRes = await zenaoClient.getCommunityAdministrators(
-      { communityId },
-      { headers: { Authorization: `Bearer ${token}` } },
-    );
+    // Fetch fresh administrator emails through the query cache so cache and write always agree.
+    const freshAdministrators = await queryClient.fetchQuery({
+      ...communityAdministrators(communityId, getToken),
+      staleTime: 0,
+    });
 
     const cachedCommunity = queryClient.getQueryData<SafeCommunityInfo>(
       communityInfoQuery(communityId).queryKey,
     );
-    const cachedAdmins = queryClient.getQueryData<string[]>([
-      "communityAdmins",
-      communityId,
-    ]);
     const liveDecodedOk = cachedCommunity
       ? tryDeserializeWithFrontMatter({
           serialized: cachedCommunity.description ?? "",
@@ -145,20 +142,16 @@ export default function CommunityPortfolio({
           displayName: cachedCommunity.displayName,
           avatarUri: cachedCommunity.avatarUri,
           bannerUri: cachedCommunity.bannerUri,
-          administrators: cachedCommunity.administrators,
+          administratorIds: cachedCommunity.administrators,
           serializedDescription: cachedCommunity.description ?? "",
         })
       : latestRecordStateRef.current.recordRevision;
-    const cachedAdminsMismatch =
-      cachedAdmins !== undefined &&
-      JSON.stringify(cachedAdmins) !== JSON.stringify(adminsRes.administrators);
 
     if (
       !latestRecordStateRef.current.decodedOk ||
       !liveDecodedOk ||
       latestRecordStateRef.current.recordRevision !== expectedRevision ||
-      liveRevision !== expectedRevision ||
-      cachedAdminsMismatch
+      liveRevision !== expectedRevision
     ) {
       throw new Error(
         "Refusing to overwrite community description because a newer record revision arrived while saving.",
@@ -176,7 +169,7 @@ export default function CommunityPortfolio({
     await editCommunity({
       ...communityInfo,
       communityId,
-      administrators: adminsRes.administrators,
+      administrators: freshAdministrators,
       token,
       description,
     });

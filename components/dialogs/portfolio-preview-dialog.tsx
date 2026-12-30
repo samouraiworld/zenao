@@ -20,7 +20,7 @@ interface PortfolioPreviewDialogProps {
   isAdmin?: boolean;
   onOpenChange: (open: boolean) => void;
   item: PortfolioItem;
-  onDelete?: (item: PortfolioItem) => void | Promise<void>;
+  onDelete?: (item: PortfolioItem) => boolean | void | Promise<boolean | void>;
   isDeleting?: boolean;
 }
 
@@ -36,10 +36,12 @@ export default function PortfolioPreviewDialog({
   const [confirmDialogOpen, setConfirmDialogOpen] = React.useState(false);
 
   const onConfirmDelete = async () => {
-    await onDelete?.(item);
+    const deleted = await onDelete?.(item);
 
     setConfirmDialogOpen(false);
-    onOpenChange(false);
+    if (deleted !== false) {
+      onOpenChange(false);
+    }
   };
 
   return (
