@@ -3,6 +3,7 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useOptimistic,
   useState,
   useTransition,
@@ -51,6 +52,10 @@ export function CommunityAdministratorsEditionContextProvider({
   >(null);
   const [localAdministrators, setAdministrators] =
     useState<string[]>(administrators);
+
+  useEffect(() => {
+    setAdministrators(administrators);
+  }, [administrators]);
   const [isActionPending, startTransition] = useTransition();
 
   const [optimisticAdministrators, setOptimisticAdministrators] = useOptimistic(

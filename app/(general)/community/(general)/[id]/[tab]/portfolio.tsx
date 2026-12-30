@@ -1,6 +1,6 @@
 "use client";
 
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { memo, useMemo, useRef } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { z } from "zod";
@@ -17,6 +17,7 @@ import {
   CommunityDetails,
   communityDetailsSchema,
   PortfolioItem,
+  SafeCommunityInfo,
   storedPortfolioItemSchema,
 } from "@/types/schemas";
 import { useEditCommunity } from "@/lib/mutations/community-edit";
@@ -43,6 +44,7 @@ export default function CommunityPortfolio({
   communityId,
 }: CommunityPortfolioProps) {
   const { getToken, userId } = useAuth();
+  const queryClient = useQueryClient();
   const { trackEvent } = useAnalyticsEvents();
   const { data: userInfo } = useSuspenseQuery(
     userInfoOptions(getToken, userId),
@@ -82,12 +84,14 @@ export default function CommunityPortfolio({
         displayName: communityInfo?.displayName,
         avatarUri: communityInfo?.avatarUri,
         bannerUri: communityInfo?.bannerUri,
+        administrators: communityInfo?.administrators,
         serializedDescription: rawSerialized,
       }),
     [
       communityInfo?.displayName,
       communityInfo?.avatarUri,
       communityInfo?.bannerUri,
+      communityInfo?.administrators,
       rawSerialized,
     ],
   );
@@ -122,9 +126,39 @@ export default function CommunityPortfolio({
       { headers: { Authorization: `Bearer ${token}` } },
     );
 
+    const cachedCommunity = queryClient.getQueryData<SafeCommunityInfo>(
+      communityInfoQuery(communityId).queryKey,
+    );
+    const cachedAdmins = queryClient.getQueryData<string[]>([
+      "communityAdmins",
+      communityId,
+    ]);
+    const liveDecodedOk = cachedCommunity
+      ? tryDeserializeWithFrontMatter({
+          serialized: cachedCommunity.description ?? "",
+          schema: communityDetailsSchema,
+          contentFieldName: "description",
+        }).ok
+      : latestRecordStateRef.current.decodedOk;
+    const liveRevision = cachedCommunity
+      ? buildCommunityRevision({
+          displayName: cachedCommunity.displayName,
+          avatarUri: cachedCommunity.avatarUri,
+          bannerUri: cachedCommunity.bannerUri,
+          administrators: cachedCommunity.administrators,
+          serializedDescription: cachedCommunity.description ?? "",
+        })
+      : latestRecordStateRef.current.recordRevision;
+    const cachedAdminsMismatch =
+      cachedAdmins !== undefined &&
+      JSON.stringify(cachedAdmins) !== JSON.stringify(adminsRes.administrators);
+
     if (
       !latestRecordStateRef.current.decodedOk ||
-      latestRecordStateRef.current.recordRevision !== expectedRevision
+      !liveDecodedOk ||
+      latestRecordStateRef.current.recordRevision !== expectedRevision ||
+      liveRevision !== expectedRevision ||
+      cachedAdminsMismatch
     ) {
       throw new Error(
         "Refusing to overwrite community description because a newer record revision arrived while saving.",

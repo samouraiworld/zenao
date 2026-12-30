@@ -1,6 +1,6 @@
 "use client";
 
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { memo, useMemo, useRef } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { z } from "zod";
@@ -36,6 +36,7 @@ MemoizedVideoPreview.displayName = "MemoizedVideoPreview";
 
 export default function ProfilePortfolio({ userId }: ProfilePortfolioProps) {
   const { getToken, userId: authId } = useAuth();
+  const queryClient = useQueryClient();
   const { data: authUserInfo } = useSuspenseQuery(
     userInfoOptions(getToken, authId),
   );
@@ -98,9 +99,29 @@ export default function ProfilePortfolio({ userId }: ProfilePortfolioProps) {
     const token = await getToken();
     if (!token) throw new Error("invalid clerk token");
 
+    const cachedProfile = queryClient.getQueryData(
+      profileOptions(userId).queryKey,
+    );
+    const liveDecodedOk = cachedProfile
+      ? tryDeserializeWithFrontMatter({
+          serialized: cachedProfile.bio ?? "",
+          schema: profileDetailsSchema,
+          contentFieldName: "bio",
+        }).ok
+      : latestRecordStateRef.current.decodedOk;
+    const liveRevision = cachedProfile
+      ? buildProfileRevision({
+          displayName: cachedProfile.displayName,
+          avatarUri: cachedProfile.avatarUri,
+          serializedBio: cachedProfile.bio ?? "",
+        })
+      : latestRecordStateRef.current.recordRevision;
+
     if (
       !latestRecordStateRef.current.decodedOk ||
-      latestRecordStateRef.current.recordRevision !== expectedRevision
+      !liveDecodedOk ||
+      latestRecordStateRef.current.recordRevision !== expectedRevision ||
+      liveRevision !== expectedRevision
     ) {
       throw new Error(
         "Refusing to overwrite profile bio because a newer record revision arrived while saving.",

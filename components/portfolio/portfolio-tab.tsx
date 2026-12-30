@@ -106,7 +106,7 @@ export function PortfolioTab({
     newPortfolio: PortfolioItem[],
     itemType: "image" | "video" | "audio",
     expectedRevision: string | null = effectiveRevision,
-  ) => {
+  ): Promise<boolean> => {
     try {
       if (
         !canSave ||
@@ -133,9 +133,11 @@ export function PortfolioTab({
         setLocalPortfolio(newPortfolio);
       }
       toast({ title: t("upload-file-success") });
+      return true;
     } catch (error) {
       captureException(error);
       toast({ title: t("error-saving-portfolio"), variant: "destructive" });
+      return false;
     }
   };
 
@@ -145,10 +147,12 @@ export function PortfolioTab({
     try {
       setIsDeleting(true);
       const updated = localPortfolio.filter((p) => p.id !== item.id);
-      await handleSave(updated, item.type);
+      const saved = await handleSave(updated, item.type);
 
-      toast({ title: t("delete-file-success") });
-      setPreviewDialogState({ isOpen: false, item: {} as never });
+      if (saved) {
+        toast({ title: t("delete-file-success") });
+        setPreviewDialogState({ isOpen: false, item: {} as never });
+      }
     } catch (err) {
       captureException(err);
       toast({ title: t("error-file-deleting"), variant: "destructive" });

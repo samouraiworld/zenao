@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useAuth } from "@clerk/nextjs";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { useDashboardCommunityContext } from "./dashboard-community-context-provider";
 import { Form } from "@/components/shadcn/form";
@@ -13,6 +13,7 @@ import {
   communityDetailsSchema,
   communityFormSchema,
   CommunityFormSchemaType,
+  SafeCommunityInfo,
 } from "@/types/schemas";
 import {
   serializeWithFrontMatter,
@@ -25,7 +26,10 @@ import {
 } from "@/lib/editor-revision";
 import { useAnalyticsEvents } from "@/hooks/use-analytics-events";
 import { useToast } from "@/hooks/use-toast";
-import { communityAdministrators } from "@/lib/queries/community";
+import {
+  communityAdministrators,
+  communityInfo as communityInfoQuery,
+} from "@/lib/queries/community";
 import { useEditCommunity } from "@/lib/mutations/community-edit";
 import { captureException } from "@/lib/report";
 
@@ -45,6 +49,7 @@ export default function DashboardCommunityEditionProvider({
   children,
 }: DashboardCommunityEditionProviderProps) {
   const { getToken } = useAuth();
+  const queryClient = useQueryClient();
   const formRef = useRef<HTMLFormElement>(null);
   const { communityId, communityInfo } = useDashboardCommunityContext();
   const { trackEvent } = useAnalyticsEvents();
@@ -115,8 +120,6 @@ export default function DashboardCommunityEditionProvider({
   });
 
   const { isDirty, isValid } = form.formState;
-  const isDirtyRef = useRef(isDirty);
-  isDirtyRef.current = isDirty;
 
   const latestRecordStateRef = useRef({ decodedOk, recordRevision });
   latestRecordStateRef.current = { decodedOk, recordRevision };
@@ -132,7 +135,7 @@ export default function DashboardCommunityEditionProvider({
       decodedOk,
       syncedRevision: syncedRevisionRef.current,
       recordRevision,
-      isDirty: isDirtyRef.current,
+      isDirty,
     });
     if (action === "invalidate") {
       syncedRevisionRef.current = null;
@@ -144,7 +147,7 @@ export default function DashboardCommunityEditionProvider({
       syncedRevisionRef.current = recordRevision;
       setSyncedRevision(recordRevision);
     }
-  }, [decodedOk, recordRevision, defaultValues, form]);
+  }, [decodedOk, recordRevision, defaultValues, form, isDirty]);
 
   const isSubmittable = useMemo(
     () => decodedOk && syncedRevision === recordRevision && isValid && isDirty,
@@ -176,14 +179,45 @@ export default function DashboardCommunityEditionProvider({
         const token = await getToken();
         if (!token) throw new Error("invalid clerk token");
 
+        const cachedCommunity = queryClient.getQueryData<SafeCommunityInfo>(
+          communityInfoQuery(communityId).queryKey,
+        );
+        const cachedAdmins = queryClient.getQueryData<string[]>([
+          "communityAdmins",
+          communityId,
+        ]);
+        const liveCommunity = cachedCommunity ?? communityInfo;
+        const liveAdmins = cachedAdmins ?? adminEmails;
+        const liveDecodedOk = cachedCommunity
+          ? tryDeserializeWithFrontMatter({
+              serialized: cachedCommunity.description || "",
+              schema: communityDetailsSchema,
+              contentFieldName: "description",
+            }).ok
+          : latestRecordStateRef.current.decodedOk;
+        const liveRevision =
+          cachedCommunity !== undefined || cachedAdmins !== undefined
+            ? buildCommunityRevision({
+                displayName: liveCommunity.displayName,
+                avatarUri: liveCommunity.avatarUri,
+                bannerUri: liveCommunity.bannerUri,
+                administrators: liveAdmins,
+                serializedDescription: liveCommunity.description || "",
+              })
+            : latestRecordStateRef.current.recordRevision;
+
         if (
           !canCommitEditorSave({
             decodedOk,
             syncedRevision,
             syncedRevisionRef: syncedRevisionRef.current,
             expectedRevision,
-            latestDecodedOk: latestRecordStateRef.current.decodedOk,
-            latestRevision: latestRecordStateRef.current.recordRevision,
+            latestDecodedOk:
+              latestRecordStateRef.current.decodedOk && liveDecodedOk,
+            latestRevision:
+              latestRecordStateRef.current.recordRevision === expectedRevision
+                ? liveRevision
+                : latestRecordStateRef.current.recordRevision,
           })
         ) {
           throw new Error(
@@ -213,7 +247,13 @@ export default function DashboardCommunityEditionProvider({
             communityId,
           },
         });
-        form.reset(values, { keepDirty: false });
+        const hasInFlightEdits =
+          JSON.stringify(form.getValues()) !== JSON.stringify(values);
+        if (hasInFlightEdits) {
+          form.reset(values, { keepValues: true });
+        } else {
+          form.reset(values, { keepDirty: false });
+        }
         toast({ title: t("update-success") });
       } catch (err) {
         captureException(err);

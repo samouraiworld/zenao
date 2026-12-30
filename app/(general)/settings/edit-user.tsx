@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { useAuth } from "@clerk/nextjs";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
 import { IMAGE_FILE_SIZE_LIMIT } from "../../../components/features/event/constants";
@@ -48,6 +48,7 @@ import { useAnalyticsEvents } from "@/hooks/use-analytics-events";
 
 export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
   const router = useRouter();
+  const queryClient = useQueryClient();
 
   const { getToken } = useAuth();
   const { trackEvent } = useAnalyticsEvents();
@@ -113,8 +114,6 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
 
   // Subscribe to isDirty during render so react-hook-form tracks draft edits.
   const { isDirty } = form.formState;
-  const isDirtyRef = useRef(isDirty);
-  isDirtyRef.current = isDirty;
 
   const latestRecordStateRef = useRef({ decodedOk, recordRevision });
   latestRecordStateRef.current = { decodedOk, recordRevision };
@@ -130,7 +129,7 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
       decodedOk,
       syncedRevision: syncedRevisionRef.current,
       recordRevision,
-      isDirty: isDirtyRef.current,
+      isDirty,
     });
     if (action === "invalidate") {
       syncedRevisionRef.current = null;
@@ -142,7 +141,7 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
       syncedRevisionRef.current = recordRevision;
       setSyncedRevision(recordRevision);
     }
-  }, [decodedOk, recordRevision, defaultValues, form]);
+  }, [decodedOk, recordRevision, defaultValues, form, isDirty]);
 
   const { toast } = useToast();
   const t = useTranslations("settings");
@@ -177,14 +176,36 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
         throw new Error("no user profile id");
       }
 
+      const cachedProfile = queryClient.getQueryData(
+        profileOptions(userProfileId).queryKey,
+      );
+      const liveDecodedOk = cachedProfile
+        ? tryDeserializeWithFrontMatter({
+            serialized: cachedProfile.bio ?? "",
+            schema: profileDetailsSchema,
+            contentFieldName: "bio",
+          }).ok
+        : latestRecordStateRef.current.decodedOk;
+      const liveRevision = cachedProfile
+        ? buildProfileRevision({
+            displayName: cachedProfile.displayName,
+            avatarUri: cachedProfile.avatarUri,
+            serializedBio: cachedProfile.bio ?? "",
+          })
+        : latestRecordStateRef.current.recordRevision;
+
       if (
         !canCommitEditorSave({
           decodedOk,
           syncedRevision,
           syncedRevisionRef: syncedRevisionRef.current,
           expectedRevision,
-          latestDecodedOk: latestRecordStateRef.current.decodedOk,
-          latestRevision: latestRecordStateRef.current.recordRevision,
+          latestDecodedOk:
+            latestRecordStateRef.current.decodedOk && liveDecodedOk,
+          latestRevision:
+            latestRecordStateRef.current.recordRevision === expectedRevision
+              ? liveRevision
+              : latestRecordStateRef.current.recordRevision,
         })
       ) {
         throw new Error(
