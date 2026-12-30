@@ -258,4 +258,80 @@ func TestEditEventPreservesVenueNameAndInstructionsWhileClearingCover(t *testing
 			require.Equal(t, tc.location.Instructions, updated.Location.Instructions, "instructions must be preserved on unrelated edits")
 		})
 	}
+
+	t.Run("zero_coordinates_unlisting_and_password_removal_persist", func(t *testing.T) {
+		createResp, err := server.CreateEvent(context.Background(), connect.NewRequest(&zenaov1.CreateEventRequest{
+			Title:        "Paris To Greenwich And Equator",
+			Description:  "Testing zero-valued coordinates, discoverable=false, and password clearing.",
+			ImageUri:     "https://zenao.io/zenao-logo.png",
+			StartDate:    startUTC,
+			EndDate:      endUTC,
+			Capacity:     30,
+			Discoverable: true,
+			Password:     "secret-123",
+			Location: &zenaov1.EventLocation{
+				VenueName:    "Observatory",
+				Instructions: "North entrance",
+				Address: &zenaov1.EventLocation_Geo{
+					Geo: &zenaov1.AddressGeo{Address: "Paris", Lat: 48.8566, Lng: 2.3522},
+				},
+			},
+		}))
+		require.NoError(t, err)
+
+		// Transition longitude to 0 (Greenwich), unlist event, clear password, clear cover.
+		_, err = server.EditEvent(context.Background(), connect.NewRequest(&zenaov1.EditEventRequest{
+			EventId:        createResp.Msg.Id,
+			Title:          "Greenwich Event",
+			Description:    "Longitude zero must persist.",
+			ImageUri:       "",
+			StartDate:      startUTC,
+			EndDate:        endUTC,
+			Capacity:       30,
+			Discoverable:   false,
+			UpdatePassword: true,
+			Password:       "",
+			Location: &zenaov1.EventLocation{
+				Address: &zenaov1.EventLocation_Geo{
+					Geo: &zenaov1.AddressGeo{Address: "Greenwich", Lat: 51.48, Lng: 0},
+				},
+			},
+		}))
+		require.NoError(t, err)
+
+		afterGreenwich, err := db.GetEvent(createResp.Msg.Id)
+		require.NoError(t, err)
+		require.InDelta(t, 51.48, float64(afterGreenwich.Location.GetGeo().Lat), 1e-4)
+		require.Equal(t, float32(0), afterGreenwich.Location.GetGeo().Lng)
+		require.False(t, afterGreenwich.Discoverable)
+		require.Equal(t, "", afterGreenwich.PasswordHash)
+		require.Equal(t, "", afterGreenwich.ImageURI)
+		require.Equal(t, "Observatory", afterGreenwich.Location.VenueName)
+		require.Equal(t, "North entrance", afterGreenwich.Location.Instructions)
+
+		// Transition latitude to 0 (Equator).
+		_, err = server.EditEvent(context.Background(), connect.NewRequest(&zenaov1.EditEventRequest{
+			EventId:      createResp.Msg.Id,
+			Title:        "Equator Event",
+			Description:  "Latitude zero must persist.",
+			ImageUri:     "",
+			StartDate:    startUTC,
+			EndDate:      endUTC,
+			Capacity:     30,
+			Discoverable: false,
+			Location: &zenaov1.EventLocation{
+				Address: &zenaov1.EventLocation_Geo{
+					Geo: &zenaov1.AddressGeo{Address: "Equator", Lat: 0, Lng: 36.1},
+				},
+			},
+		}))
+		require.NoError(t, err)
+
+		afterEquator, err := db.GetEvent(createResp.Msg.Id)
+		require.NoError(t, err)
+		require.Equal(t, float32(0), afterEquator.Location.GetGeo().Lat)
+		require.InDelta(t, 36.1, float64(afterEquator.Location.GetGeo().Lng), 1e-4)
+		require.Equal(t, "Observatory", afterEquator.Location.VenueName)
+		require.Equal(t, "North entrance", afterEquator.Location.Instructions)
+	})
 }

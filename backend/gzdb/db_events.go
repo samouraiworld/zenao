@@ -200,6 +200,9 @@ func (g *gormZenaoDB) EditEventWithPasswordHash(eventID string, organizersIDs []
 	// Explicitly persist zero-value fields that GORM struct Updates omits
 	// (while preserving omitted optional metadata like loc_venue_name and loc_instructions).
 	zeroUpdates := map[string]any{
+		"loc_lat":             evt.LocLat,
+		"loc_lng":             evt.LocLng,
+		"loc_timezone":        evt.LocTimezone,
 		"ics_sequence_number": gorm.Expr("ics_sequence_number + ?", 1),
 	}
 	if evt.ImageURI == "" {
