@@ -1,0 +1,932 @@
+package main
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/samouraiworld/zenao/backend/payment"
+	"github.com/samouraiworld/zenao/backend/payment/zpstripe"
+	zenaov1 "github.com/samouraiworld/zenao/backend/zenao/v1"
+	"github.com/samouraiworld/zenao/backend/zeni"
+	"github.com/samouraiworld/zenao/backend/ztesting"
+	"github.com/stretchr/testify/require"
+	"github.com/stripe/stripe-go/v84"
+	"go.uber.org/zap"
+)
+
+func TestPasswordRateLimitChargesOnlyFailures(t *testing.T) {
+	db, _ := ztesting.SetupTestDB(t)
+	srv := &ZenaoServer{Logger: zap.NewNop(), DB: db}
+
+	orgUser, err := db.CreateUser("p5-pw-org")
+	require.NoError(t, err)
+
+	// Create 7 events so target event has ID "7" to exercise "7" / "07" / "007".
+	var evt *zeni.Event
+	for i := 1; i <= 7; i++ {
+		evt, err = db.CreateEvent(orgUser.ID, []string{orgUser.ID}, nil, &zenaov1.CreateEventRequest{
+			Title:       "Guarded Event",
+			Description: "Secret schedule and location details",
+			StartDate:   1_900_000_000,
+			EndDate:     1_900_003_600,
+			Capacity:    20,
+			Location: &zenaov1.EventLocation{
+				Address: &zenaov1.EventLocation_Virtual{
+					Virtual: &zenaov1.AddressVirtual{Uri: "https://zenao.io"},
+				},
+			},
+			Password: "correct-horse-battery",
+		})
+		require.NoError(t, err)
+	}
+	require.Equal(t, "7", evt.ID)
+
+	// 1. 20 consecutive requests with the CORRECT password from the same IP all succeed
+	//    across GetEvent and ValidatePassword (never locked out!).
+	for i := range 20 {
+		if i%2 == 0 {
+			resp, err := srv.GetEvent(context.Background(), connect.NewRequest(&zenaov1.GetEventRequest{
+				EventId:  "7",
+				Password: "correct-horse-battery",
+			}))
+			require.NoError(t, err, "valid GetEvent attempt %d must succeed", i+1)
+			require.Equal(t, "Secret schedule and location details", resp.Msg.Event.Description)
+		} else {
+			resp, err := srv.ValidatePassword(context.Background(), connect.NewRequest(&zenaov1.ValidatePasswordRequest{
+				EventId:  "07",
+				Password: "correct-horse-battery",
+			}))
+			require.NoError(t, err, "valid ValidatePassword attempt %d must succeed", i+1)
+			require.True(t, resp.Msg.Valid)
+		}
+	}
+
+	// 2. 10 wrong attempts across "7", "07", "007" on GetEvent & ValidatePassword exhaust the failure burst,
+	//    and the 11th request returns CodeResourceExhausted.
+	for range 4 {
+		resp, err := srv.ValidatePassword(context.Background(), connect.NewRequest(&zenaov1.ValidatePasswordRequest{
+			EventId:  "07",
+			Password: "wrong-password",
+		}))
+		require.NoError(t, err)
+		require.False(t, resp.Msg.Valid)
+	}
+	for range 3 {
+		resp, err := srv.GetEvent(context.Background(), connect.NewRequest(&zenaov1.GetEventRequest{
+			EventId:  "007",
+			Password: "wrong-password",
+		}))
+		require.NoError(t, err)
+		require.Empty(t, resp.Msg.Event.Description)
+	}
+	for range 3 {
+		resp, err := srv.ValidatePassword(context.Background(), connect.NewRequest(&zenaov1.ValidatePasswordRequest{
+			EventId:  "7",
+			Password: "wrong-password",
+		}))
+		require.NoError(t, err)
+		require.False(t, resp.Msg.Valid)
+	}
+
+	// 11th attempt must hit ResourceExhausted on both GetEvent and ValidatePassword.
+	_, err = srv.GetEvent(context.Background(), connect.NewRequest(&zenaov1.GetEventRequest{
+		EventId:  "7",
+		Password: "wrong-password",
+	}))
+	require.Error(t, err)
+	require.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err))
+
+	_, err = srv.ValidatePassword(context.Background(), connect.NewRequest(&zenaov1.ValidatePasswordRequest{
+		EventId:  "07",
+		Password: "correct-horse-battery",
+	}))
+	require.Error(t, err)
+	require.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err))
+}
+
+func TestFreeRegistrationCannotStealActivePaidHoldSeat(t *testing.T) {
+	db, sqlDB := ztesting.SetupTestDB(t)
+	auth := &ticketPaymentStubAuth{}
+	orgAuth := auth.ensureAuthUser("hold-org@example.com")
+	auth.user = orgAuth
+
+	orgUser, err := db.CreateUser(orgAuth.ID)
+	require.NoError(t, err)
+
+	cmt, err := db.CreateCommunity(orgUser.ID, []string{orgUser.ID}, nil, nil, &zenaov1.CreateCommunityRequest{DisplayName: "Hold Community"})
+	require.NoError(t, err)
+
+	now := time.Now().UTC()
+	_, err = db.UpsertPaymentAccount(&zeni.PaymentAccount{
+		CommunityID:       cmt.ID,
+		PlatformType:      zeni.PaymentPlatformStripeConnect,
+		PlatformAccountID: "acct_hold_1",
+		OnboardingState:   zeni.PaymentOnboardingStateCompleted,
+		StartedAt:         now,
+		VerificationState: zeni.PaymentVerificationStateVerified,
+		LastVerifiedAt:    &now,
+	})
+	require.NoError(t, err)
+
+	prevNew := zpstripe.CheckoutSessionNew
+	zpstripe.CheckoutSessionNew = func(params *stripe.CheckoutSessionParams) (*stripe.CheckoutSession, error) {
+		return &stripe.CheckoutSession{ID: "cs_hold_1", URL: "https://checkout.test/hold"}, nil
+	}
+	t.Cleanup(func() { zpstripe.CheckoutSessionNew = prevNew })
+
+	srv := &ZenaoServer{
+		PaidEventsEnabled: true,
+		Logger:            zap.NewNop(),
+		Auth:              auth,
+		DB:                db,
+		AppBaseURL:        "https://zenao.test",
+		StripeSecretKey:   "sk_test",
+		PaymentProviders:  testPaymentProviders("sk_test"),
+	}
+
+	futureStart := uint64(time.Now().Add(72 * time.Hour).Unix())
+	futureEnd := futureStart + 3600
+	createResp, err := srv.CreateEvent(context.Background(), connect.NewRequest(&zenaov1.CreateEventRequest{
+		Title:       "Single Seat Paid Event",
+		Description: "Capacity is strictly 1 seat.",
+		ImageUri:    "ipfs://image",
+		StartDate:   futureStart,
+		EndDate:     futureEnd,
+		Capacity:    1,
+		CommunityId: cmt.ID,
+		Location: &zenaov1.EventLocation{
+			Address: &zenaov1.EventLocation_Virtual{
+				Virtual: &zenaov1.AddressVirtual{Uri: "https://zenao.io"},
+			},
+		},
+		PricesGroups: []*zenaov1.EventPriceGroup{
+			{
+				Prices: []*zenaov1.EventPrice{
+					{AmountMinor: 1500, CurrencyCode: "EUR"},
+				},
+			},
+		},
+	}))
+	require.NoError(t, err)
+	eventID := createResp.Msg.Id
+
+	groups, err := db.GetPriceGroupsByEvent(eventID)
+	require.NoError(t, err)
+	require.Len(t, groups, 1)
+	priceGroupID := groups[0].ID
+	priceID := groups[0].Prices[0].ID
+
+	// Buyer creates an active hold on the sole seat (capacity = 1).
+	orderResp, err := srv.StartTicketPayment(context.Background(), connect.NewRequest(&zenaov1.StartTicketPaymentRequest{
+		EventId: eventID,
+		LineItems: []*zenaov1.StartTicketPaymentLineItem{
+			{PriceId: priceID, AttendeeEmail: "paying-guest@example.com"},
+		},
+		SuccessPath: "/ok",
+		CancelPath:  "/cancel",
+	}))
+	require.NoError(t, err)
+	require.NotEmpty(t, orderResp.Msg.OrderId)
+
+	// 1. Converting the paid event / price group to free while an active hold exists MUST be rejected.
+	_, err = srv.EditEvent(context.Background(), connect.NewRequest(&zenaov1.EditEventRequest{
+		EventId:     eventID,
+		Title:       "Single Seat Paid Event",
+		Description: "Capacity is strictly 1 seat.",
+		ImageUri:    "ipfs://image",
+		StartDate:   futureStart,
+		EndDate:     futureEnd,
+		Capacity:    1,
+		CommunityId: cmt.ID,
+		Location: &zenaov1.EventLocation{
+			Address: &zenaov1.EventLocation_Virtual{
+				Virtual: &zenaov1.AddressVirtual{Uri: "https://zenao.io"},
+			},
+		},
+		PricesGroups: []*zenaov1.EventPriceGroup{
+			{
+				Id: priceGroupID,
+				Prices: []*zenaov1.EventPrice{
+					{Id: priceID, AmountMinor: 0, CurrencyCode: ""},
+				},
+			},
+		},
+	}))
+	require.Error(t, err)
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+
+	// 2. Direct transactional Participate cannot steal the held seat while the hold is active.
+	freeGuest, err := db.CreateGuestUser("free-stealer@example.com")
+	require.NoError(t, err)
+	tkt, err := zeni.NewTicket()
+	require.NoError(t, err)
+	err = db.Participate(eventID, freeGuest.ID, freeGuest.ID, tkt.Secret(), "", false)
+	require.ErrorContains(t, err, "sold out")
+
+	// 3. Even if capacity increases to 2, the attendee who holds the active checkout reservation
+	//    cannot double-book via free Participate while their hold is active.
+	_, err = sqlDB.Exec("UPDATE events SET capacity = 2 WHERE id = ?", eventID)
+	require.NoError(t, err)
+	payingGuest, err := db.GetUserByEmail("paying-guest@example.com")
+	require.NoError(t, err)
+	require.NotNil(t, payingGuest)
+	tkt2, err := zeni.NewTicket()
+	require.NoError(t, err)
+	err = db.Participate(eventID, payingGuest.ID, payingGuest.ID, tkt2.Secret(), "", false)
+	require.ErrorContains(t, err, "active checkout reservation")
+
+	// 4. Once the hold expires, free conversion and free registration succeed cleanly.
+	_, err = sqlDB.Exec("UPDATE ticket_holds SET expires_at = ? WHERE order_id = ?", time.Now().Add(-time.Minute).Unix(), orderResp.Msg.OrderId)
+	require.NoError(t, err)
+	_, err = srv.EditEvent(context.Background(), connect.NewRequest(&zenaov1.EditEventRequest{
+		EventId:     eventID,
+		Title:       "Single Seat Now Free",
+		Description: "Capacity is strictly 1 seat.",
+		ImageUri:    "ipfs://image",
+		StartDate:   futureStart,
+		EndDate:     futureEnd,
+		Capacity:    2,
+		CommunityId: cmt.ID,
+		Location: &zenaov1.EventLocation{
+			Address: &zenaov1.EventLocation_Virtual{
+				Virtual: &zenaov1.AddressVirtual{Uri: "https://zenao.io"},
+			},
+		},
+		PricesGroups: []*zenaov1.EventPriceGroup{
+			{
+				Id: priceGroupID,
+				Prices: []*zenaov1.EventPrice{
+					{Id: priceID, AmountMinor: 0, CurrencyCode: ""},
+				},
+			},
+		},
+	}))
+	require.NoError(t, err)
+	require.NoError(t, db.Participate(eventID, freeGuest.ID, freeGuest.ID, tkt.Secret(), "", false))
+}
+
+func TestPaidButUnissuedOrderProtectsPriceGroupAndRecoversAfterSoftDelete(t *testing.T) {
+	t.Run("EditEvent refuses removing price group referenced by paid-but-unissued order and recovery enqueues both emails", func(t *testing.T) {
+		db, sqlDB, orderID, sessionID, checkoutAuth := setupPaymentConfirmationFixture(t)
+		eventID := fetchEventIDForOrder(t, sqlDB, orderID)
+
+		orgs, err := db.GetOrgUsersWithRoles(zeni.EntityTypeEvent, eventID, []string{zeni.RoleOrganizer})
+		require.NoError(t, err)
+		require.NotEmpty(t, orgs)
+		orgAuth := &zeni.AuthUser{ID: orgs[0].AuthID, Email: "org@example.com"}
+
+		cmt, err := db.GetEventCommunity(eventID)
+		require.NoError(t, err)
+		require.NotNil(t, cmt)
+
+		groups, err := db.GetPriceGroupsByEvent(eventID)
+		require.NoError(t, err)
+		require.Len(t, groups, 1)
+		origGroupID := groups[0].ID
+		origPriceID := groups[0].Prices[0].ID
+
+		originalStripeGet := zpstripe.CheckoutSessionGet
+		zpstripe.CheckoutSessionGet = func(id string, params *stripe.CheckoutSessionParams) (*stripe.CheckoutSession, error) {
+			return &stripe.CheckoutSession{
+				ID:                id,
+				Metadata:          map[string]string{"order_id": orderID},
+				ClientReferenceID: orderID,
+				AmountTotal:       2500,
+				Currency:          stripe.CurrencyEUR,
+				PaymentStatus:     stripe.CheckoutSessionPaymentStatusPaid,
+				PaymentIntent:     &stripe.PaymentIntent{ID: "pi_unissued_protect"},
+			}, nil
+		}
+		t.Cleanup(func() { zpstripe.CheckoutSessionGet = originalStripeGet })
+
+		mailClient, sendCount := newTestResendClient()
+
+		// Step 1: Payment succeeds on Stripe, but ticket issuance fails.
+		failingServer := &ZenaoServer{
+			Logger:           zap.NewNop(),
+			Auth:             checkoutAuth,
+			DB:               &ticketIssueFailingDB{DB: db},
+			MailClient:       mailClient,
+			MailSender:       "contact@mail.zenao.io",
+			StripeSecretKey:  "sk_test_123",
+			PaymentProviders: map[string]payment.Payment{zeni.PaymentPlatformStripeConnect: zpstripe.NewStripe("sk_test_123")},
+		}
+		_, err = failingServer.ConfirmTicketPayment(context.Background(), connect.NewRequest(&zenaov1.ConfirmTicketPaymentRequest{
+			OrderId:           orderID,
+			CheckoutSessionId: sessionID,
+		}))
+		require.ErrorIs(t, err, errTestTicketIssueFailure)
+
+		// Step 2: Hold expires.
+		_, err = sqlDB.Exec("UPDATE ticket_holds SET expires_at = ? WHERE order_id = ?", time.Now().Add(-time.Hour).Unix(), orderID)
+		require.NoError(t, err)
+
+		orgServer := &ZenaoServer{
+			PaidEventsEnabled: true,
+			Logger:            zap.NewNop(),
+			Auth:              &ticketPaymentStubAuth{user: orgAuth, knownAuth: checkoutAuth.knownAuth},
+			DB:                db,
+		}
+
+		// Step 3: Organizer tries to remove the price group or price via EditEvent -> REJECTED!
+		futureStart := uint64(time.Now().Add(72 * time.Hour).Unix())
+		futureEnd := futureStart + 3600
+
+		// First add a second group so removing the first group passes non-empty PricesGroups check.
+		_, err = orgServer.EditEvent(context.Background(), connect.NewRequest(&zenaov1.EditEventRequest{
+			EventId:     eventID,
+			Title:       "Paid event",
+			Description: "test description",
+			ImageUri:    "ipfs://image",
+			StartDate:   futureStart,
+			EndDate:     futureEnd,
+			Capacity:    100,
+			CommunityId: cmt.ID,
+			Location: &zenaov1.EventLocation{
+				Address: &zenaov1.EventLocation_Virtual{
+					Virtual: &zenaov1.AddressVirtual{Uri: "https://example.com"},
+				},
+			},
+			PricesGroups: []*zenaov1.EventPriceGroup{
+				{
+					Id:     origGroupID,
+					Prices: []*zenaov1.EventPrice{{Id: origPriceID, AmountMinor: 2500, CurrencyCode: "EUR"}},
+				},
+				{
+					Prices: []*zenaov1.EventPrice{{AmountMinor: 4000, CurrencyCode: "EUR"}},
+				},
+			},
+		}))
+		require.NoError(t, err)
+
+		allGroups, err := db.GetPriceGroupsByEvent(eventID)
+		require.NoError(t, err)
+		require.Len(t, allGroups, 2)
+		secondGroup := allGroups[1]
+
+		// Attempting to omit origGroupID must fail with FailedPrecondition.
+		_, err = orgServer.EditEvent(context.Background(), connect.NewRequest(&zenaov1.EditEventRequest{
+			EventId:     eventID,
+			Title:       "Paid event",
+			Description: "test description",
+			ImageUri:    "ipfs://image",
+			StartDate:   futureStart,
+			EndDate:     futureEnd,
+			Capacity:    100,
+			CommunityId: cmt.ID,
+			Location: &zenaov1.EventLocation{
+				Address: &zenaov1.EventLocation_Virtual{
+					Virtual: &zenaov1.AddressVirtual{Uri: "https://example.com"},
+				},
+			},
+			PricesGroups: []*zenaov1.EventPriceGroup{
+				{
+					Id:     secondGroup.ID,
+					Prices: []*zenaov1.EventPrice{{Id: secondGroup.Prices[0].ID, AmountMinor: 4000, CurrencyCode: "EUR"}},
+				},
+			},
+		}))
+		require.Error(t, err)
+		require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+
+		// Even if the historical price group was already soft-deleted (e.g., deleted before payment confirmation
+		// arrived after hold expiry), ConfirmTicketPayment recovery STILL succeeds via Unscoped() and sends both emails!
+		require.NoError(t, db.DeletePriceGroup(origGroupID))
+
+		healthyServer := &ZenaoServer{
+			Logger:           zap.NewNop(),
+			Auth:             checkoutAuth,
+			DB:               db,
+			MailClient:       mailClient,
+			MailSender:       "contact@mail.zenao.io",
+			StripeSecretKey:  "sk_test_123",
+			PaymentProviders: map[string]payment.Payment{zeni.PaymentPlatformStripeConnect: zpstripe.NewStripe("sk_test_123")},
+		}
+		resp, err := healthyServer.ConfirmTicketPayment(context.Background(), connect.NewRequest(&zenaov1.ConfirmTicketPaymentRequest{
+			OrderId:           orderID,
+			CheckoutSessionId: sessionID,
+		}))
+		require.NoError(t, err)
+		require.Equal(t, string(zeni.OrderStatusSuccess), resp.Msg.Status)
+
+		var ticketCount int64
+		require.NoError(t, sqlDB.QueryRow("SELECT COUNT(*) FROM sold_tickets WHERE order_id = ?", orderID).Scan(&ticketCount))
+		require.Equal(t, int64(1), ticketCount)
+
+		var outboxCount int64
+		require.NoError(t, sqlDB.QueryRow("SELECT COUNT(*) FROM order_email_outbox WHERE order_id = ?", orderID).Scan(&outboxCount))
+		require.Equal(t, int64(2), outboxCount)
+		require.Eventually(t, func() bool {
+			return sendCount.purchases.Load() == 1 && sendCount.tickets.Load() == 1
+		}, 3*time.Second, 10*time.Millisecond)
+	})
+}
+
+func TestCommunityPaymentAccountIntegrityAcrossRPCs(t *testing.T) {
+	db, _ := ztesting.SetupTestDB(t)
+	auth := &ticketPaymentStubAuth{}
+	adminAuth := auth.ensureAuthUser("integrity-admin@example.com")
+	coOrgAuth := auth.ensureAuthUser("integrity-coorg@example.com")
+
+	adminUser, err := db.CreateUser(adminAuth.ID)
+	require.NoError(t, err)
+	coOrgUser, err := db.CreateUser(coOrgAuth.ID)
+	require.NoError(t, err)
+
+	// Admin owns both commA and commB; co-org owns commB only.
+	commA, err := db.CreateCommunity(adminUser.ID, []string{adminUser.ID}, nil, nil, &zenaov1.CreateCommunityRequest{DisplayName: "Comm A"})
+	require.NoError(t, err)
+	commB, err := db.CreateCommunity(adminUser.ID, []string{adminUser.ID, coOrgUser.ID}, nil, nil, &zenaov1.CreateCommunityRequest{DisplayName: "Comm B"})
+	require.NoError(t, err)
+
+	now := time.Now().UTC()
+	acctA, err := db.UpsertPaymentAccount(&zeni.PaymentAccount{
+		CommunityID:       commA.ID,
+		PlatformType:      zeni.PaymentPlatformStripeConnect,
+		PlatformAccountID: "acct_int_a",
+		OnboardingState:   zeni.PaymentOnboardingStateCompleted,
+		StartedAt:         now,
+		VerificationState: zeni.PaymentVerificationStateVerified,
+		LastVerifiedAt:    &now,
+	})
+	require.NoError(t, err)
+	acctB, err := db.UpsertPaymentAccount(&zeni.PaymentAccount{
+		CommunityID:       commB.ID,
+		PlatformType:      zeni.PaymentPlatformStripeConnect,
+		PlatformAccountID: "acct_int_b",
+		OnboardingState:   zeni.PaymentOnboardingStateCompleted,
+		StartedAt:         now,
+		VerificationState: zeni.PaymentVerificationStateVerified,
+		LastVerifiedAt:    &now,
+	})
+	require.NoError(t, err)
+
+	adminServer := &ZenaoServer{
+		PaidEventsEnabled: true,
+		Logger:            zap.NewNop(),
+		Auth:              &ticketPaymentStubAuth{user: adminAuth, knownAuth: auth.knownAuth},
+		DB:                db,
+	}
+	coOrgServer := &ZenaoServer{
+		PaidEventsEnabled: true,
+		Logger:            zap.NewNop(),
+		Auth:              &ticketPaymentStubAuth{user: coOrgAuth, knownAuth: auth.knownAuth},
+		DB:                db,
+	}
+
+	futureStart := uint64(time.Now().Add(72 * time.Hour).Unix())
+	futureEnd := futureStart + 3600
+
+	paidResp, err := adminServer.CreateEvent(context.Background(), connect.NewRequest(&zenaov1.CreateEventRequest{
+		Title:       "Paid Integrity Event",
+		Description: "Testing community payment integrity.",
+		ImageUri:    "ipfs://image",
+		StartDate:   futureStart,
+		EndDate:     futureEnd,
+		Capacity:    20,
+		CommunityId: commA.ID,
+		Organizers:  []string{"integrity-coorg@example.com"},
+		Location: &zenaov1.EventLocation{
+			Address: &zenaov1.EventLocation_Virtual{
+				Virtual: &zenaov1.AddressVirtual{Uri: "https://zenao.io"},
+			},
+		},
+		PricesGroups: []*zenaov1.EventPriceGroup{
+			{Prices: []*zenaov1.EventPrice{{AmountMinor: 2000, CurrencyCode: "EUR"}}},
+		},
+	}))
+	require.NoError(t, err)
+	paidEventID := paidResp.Msg.Id
+
+	freeResp, err := adminServer.CreateEvent(context.Background(), connect.NewRequest(&zenaov1.CreateEventRequest{
+		Title:       "Free Integrity Event",
+		Description: "Free event for community attach/detach.",
+		ImageUri:    "ipfs://image",
+		StartDate:   futureStart,
+		EndDate:     futureEnd,
+		Capacity:    20,
+		CommunityId: commA.ID,
+		Location: &zenaov1.EventLocation{
+			Address: &zenaov1.EventLocation_Virtual{
+				Virtual: &zenaov1.AddressVirtual{Uri: "https://zenao.io"},
+			},
+		},
+	}))
+	require.NoError(t, err)
+	freeEventID := freeResp.Msg.Id
+
+	// 1. EditEvent: changing community_id of a paid event while omitting PricesGroups MUST fail with FailedPrecondition.
+	_, err = adminServer.EditEvent(context.Background(), connect.NewRequest(&zenaov1.EditEventRequest{
+		EventId:     paidEventID,
+		Title:       "Paid Integrity Event",
+		Description: "Testing community payment integrity.",
+		ImageUri:    "ipfs://image",
+		StartDate:   futureStart,
+		EndDate:     futureEnd,
+		Capacity:    20,
+		CommunityId: commB.ID,
+		Location: &zenaov1.EventLocation{
+			Address: &zenaov1.EventLocation_Virtual{
+				Virtual: &zenaov1.AddressVirtual{Uri: "https://zenao.io"},
+			},
+		},
+	}))
+	require.Error(t, err)
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+
+	// Confirm event stayed in commA with acctA intact.
+	curCmt, err := db.GetEventCommunity(paidEventID)
+	require.NoError(t, err)
+	require.Equal(t, commA.ID, curCmt.ID)
+	groups, err := db.GetPriceGroupsByEvent(paidEventID)
+	require.NoError(t, err)
+	require.Equal(t, acctA.ID, groups[0].Prices[0].PaymentAccountID)
+
+	// 2. RemoveEventFromCommunity:
+	//    - non-admin co-organizer gets PermissionDenied on paid event.
+	_, err = coOrgServer.RemoveEventFromCommunity(context.Background(), connect.NewRequest(&zenaov1.RemoveEventFromCommunityRequest{
+		CommunityId: commA.ID,
+		EventId:     paidEventID,
+	}))
+	require.Error(t, err)
+	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+
+	//    - community admin gets FailedPrecondition while active paid prices exist.
+	_, err = adminServer.RemoveEventFromCommunity(context.Background(), connect.NewRequest(&zenaov1.RemoveEventFromCommunityRequest{
+		CommunityId: commA.ID,
+		EventId:     paidEventID,
+	}))
+	require.Error(t, err)
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+
+	//    - removing a free event still succeeds cleanly.
+	_, err = adminServer.RemoveEventFromCommunity(context.Background(), connect.NewRequest(&zenaov1.RemoveEventFromCommunityRequest{
+		CommunityId: commA.ID,
+		EventId:     freeEventID,
+	}))
+	require.NoError(t, err)
+
+	// 3. AddEventToCommunity:
+	//    - attaching a paid event already in commA to commB MUST fail with FailedPrecondition.
+	_, err = coOrgServer.AddEventToCommunity(context.Background(), connect.NewRequest(&zenaov1.AddEventToCommunityRequest{
+		CommunityId: commB.ID,
+		EventId:     paidEventID,
+	}))
+	require.Error(t, err)
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+
+	//    - even if detached at the DB layer, attaching a paid event whose PaymentAccount belongs to commA
+	//      into commB MUST fail with FailedPrecondition.
+	require.NoError(t, db.RemoveEventFromCommunity(paidEventID, commA.ID))
+	_, err = adminServer.AddEventToCommunity(context.Background(), connect.NewRequest(&zenaov1.AddEventToCommunityRequest{
+		CommunityId: commB.ID,
+		EventId:     paidEventID,
+	}))
+	require.Error(t, err)
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+	// Re-attach to commA (its matching payment account) succeeds.
+	_, err = adminServer.AddEventToCommunity(context.Background(), connect.NewRequest(&zenaov1.AddEventToCommunityRequest{
+		CommunityId: commA.ID,
+		EventId:     paidEventID,
+	}))
+	require.NoError(t, err)
+
+	//    - attaching a free event to commB succeeds cleanly.
+	_, err = adminServer.AddEventToCommunity(context.Background(), connect.NewRequest(&zenaov1.AddEventToCommunityRequest{
+		CommunityId: commB.ID,
+		EventId:     freeEventID,
+	}))
+	require.NoError(t, err)
+
+	// 4. EditEvent WITH explicit PricesGroups rebinds prices to commB's verified Stripe account cleanly.
+	_, err = adminServer.EditEvent(context.Background(), connect.NewRequest(&zenaov1.EditEventRequest{
+		EventId:     paidEventID,
+		Title:       "Paid Integrity Event",
+		Description: "Testing community payment integrity.",
+		ImageUri:    "ipfs://image",
+		StartDate:   futureStart,
+		EndDate:     futureEnd,
+		Capacity:    20,
+		CommunityId: commB.ID,
+		Location: &zenaov1.EventLocation{
+			Address: &zenaov1.EventLocation_Virtual{
+				Virtual: &zenaov1.AddressVirtual{Uri: "https://zenao.io"},
+			},
+		},
+		PricesGroups: []*zenaov1.EventPriceGroup{
+			{
+				Id: groups[0].ID,
+				Prices: []*zenaov1.EventPrice{
+					{Id: groups[0].Prices[0].ID, AmountMinor: 2000, CurrencyCode: "EUR"},
+				},
+			},
+		},
+	}))
+	require.NoError(t, err)
+	reboundGroups, err := db.GetPriceGroupsByEvent(paidEventID)
+	require.NoError(t, err)
+	require.Equal(t, acctB.ID, reboundGroups[0].Prices[0].PaymentAccountID)
+}
+
+func TestListEventsByUserRolesPaginationFiltersGuardedInSQL(t *testing.T) {
+	db, _ := ztesting.SetupTestDB(t)
+	auth := &ticketPaymentStubAuth{}
+	orgAuth := auth.ensureAuthUser("page-org@example.com")
+	gkpAuth := auth.ensureAuthUser("page-gkp@example.com")
+	outAuth := auth.ensureAuthUser("page-out@example.com")
+
+	orgUser, err := db.CreateUser(orgAuth.ID)
+	require.NoError(t, err)
+	gkpUser, err := db.CreateUser(gkpAuth.ID)
+	require.NoError(t, err)
+	_, err = db.CreateUser(outAuth.ID)
+	require.NoError(t, err)
+
+	// Create 5 older public events, then 5 newer guarded events (so guarded events
+	// sort FIRST in default end_date DESC order and would starve page 1 if filtered in Go).
+	publicIDs := make([]string, 0, 5)
+	for i := range 5 {
+		evt, err := db.CreateEvent(orgUser.ID, []string{orgUser.ID}, nil, &zenaov1.CreateEventRequest{
+			Title:        "Public Event",
+			Description:  "Public event description.",
+			ImageUri:     "ipfs://image",
+			StartDate:    uint64(1_900_000_000 + i*1000),
+			EndDate:      uint64(1_900_000_500 + i*1000),
+			Capacity:     10,
+			Discoverable: true,
+			Location: &zenaov1.EventLocation{
+				Address: &zenaov1.EventLocation_Virtual{
+					Virtual: &zenaov1.AddressVirtual{Uri: "https://zenao.io"},
+				},
+			},
+		})
+		require.NoError(t, err)
+		publicIDs = append(publicIDs, evt.ID)
+	}
+
+	var gkpGuardedID string
+	for i := range 5 {
+		var gkps []string
+		if i == 2 {
+			gkps = []string{gkpUser.ID}
+		}
+		evt, err := db.CreateEvent(orgUser.ID, []string{orgUser.ID}, gkps, &zenaov1.CreateEventRequest{
+			Title:        "Guarded Event",
+			Description:  "Secret guarded details",
+			ImageUri:     "ipfs://image",
+			StartDate:    uint64(1_910_000_000 + i*1000),
+			EndDate:      uint64(1_910_000_500 + i*1000),
+			Capacity:     10,
+			Discoverable: true,
+			Password:     "top-secret",
+			Location: &zenaov1.EventLocation{
+				Address: &zenaov1.EventLocation_Virtual{
+					Virtual: &zenaov1.AddressVirtual{Uri: "https://zenao.io"},
+				},
+			},
+		})
+		require.NoError(t, err)
+		if i == 2 {
+			gkpGuardedID = evt.ID
+		}
+	}
+
+	anonSrv := &ZenaoServer{Logger: zap.NewNop(), DB: db}
+	outSrv := &ZenaoServer{Logger: zap.NewNop(), Auth: &ticketPaymentStubAuth{user: outAuth, knownAuth: auth.knownAuth}, DB: db}
+	gkpSrv := &ZenaoServer{Logger: zap.NewNop(), Auth: &ticketPaymentStubAuth{user: gkpAuth, knownAuth: auth.knownAuth}, DB: db}
+	selfSrv := &ZenaoServer{Logger: zap.NewNop(), Auth: &ticketPaymentStubAuth{user: orgAuth, knownAuth: auth.knownAuth}, DB: db}
+
+	paginateAll := func(srv *ZenaoServer, pageSize uint32) []*zenaov1.EventUser {
+		var collected []*zenaov1.EventUser
+		for offset := uint32(0); ; offset += pageSize {
+			resp, err := srv.ListEventsByUserRoles(context.Background(), connect.NewRequest(&zenaov1.ListEventsByUserRolesRequest{
+				UserId:             orgUser.ID,
+				Roles:              []string{zeni.RoleOrganizer},
+				DiscoverableFilter: zenaov1.DiscoverableFilter_DISCOVERABLE_FILTER_DISCOVERABLE,
+				Limit:              pageSize,
+				Offset:             offset,
+			}))
+			require.NoError(t, err)
+			collected = append(collected, resp.Msg.Events...)
+			if uint32(len(resp.Msg.Events)) < pageSize {
+				break
+			}
+		}
+		return collected
+	}
+
+	// Anonymous & outsider: page size 2 must return all 5 public events (pages of 2, 2, 1) without early truncation!
+	for _, srv := range []*ZenaoServer{anonSrv, outSrv} {
+		got := paginateAll(srv, 2)
+		require.Len(t, got, 5)
+		gotIDs := make([]string, len(got))
+		for i, eu := range got {
+			gotIDs[i] = eu.Event.Id
+		}
+		require.ElementsMatch(t, publicIDs, gotIDs)
+	}
+
+	// Gatekeeper sees their 1 authorized guarded event (unlocked) + all 5 public events across full pages of 2.
+	gkpGot := paginateAll(gkpSrv, 2)
+	require.Len(t, gkpGot, 6)
+	foundGkpGuarded := false
+	for _, eu := range gkpGot {
+		if eu.Event.Id == gkpGuardedID {
+			foundGkpGuarded = true
+			require.Equal(t, "Secret guarded details", eu.Event.Description)
+		}
+	}
+	require.True(t, foundGkpGuarded)
+
+	// Self sees all 10 events.
+	selfGot := paginateAll(selfSrv, 3)
+	require.Len(t, selfGot, 10)
+}
+
+func TestCancelEventIgnoresExpiredAbandonedPendingOrders(t *testing.T) {
+	db, sqlDB, orderID, _, auth := setupPaymentConfirmationFixture(t)
+	eventID := fetchEventIDForOrder(t, sqlDB, orderID)
+
+	futureStart := time.Now().Add(72 * time.Hour).UTC()
+	_, err := sqlDB.Exec("UPDATE events SET start_date = ?, end_date = ? WHERE id = ?", futureStart, futureStart.Add(time.Hour), eventID)
+	require.NoError(t, err)
+
+	orgs, err := db.GetOrgUsersWithRoles(zeni.EntityTypeEvent, eventID, []string{zeni.RoleOrganizer})
+	require.NoError(t, err)
+	require.NotEmpty(t, orgs)
+	orgAuth := &zeni.AuthUser{ID: orgs[0].AuthID, Email: "org@example.com"}
+	orgServer := &ZenaoServer{
+		Logger: zap.NewNop(),
+		Auth:   &ticketPaymentStubAuth{user: orgAuth, knownAuth: auth.knownAuth},
+		DB:     db,
+	}
+
+	// 1. Active unexpired hold on a pending order blocks CancelEvent.
+	_, err = orgServer.CancelEvent(context.Background(), connect.NewRequest(&zenaov1.CancelEventRequest{EventId: eventID}))
+	require.Error(t, err)
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+
+	// 2. Expire the hold while leaving the abandoned order in status='pending' -> CancelEvent MUST now succeed!
+	_, err = sqlDB.Exec("UPDATE ticket_holds SET expires_at = ? WHERE order_id = ?", time.Now().Add(-time.Minute).Unix(), orderID)
+	require.NoError(t, err)
+	_, err = orgServer.CancelEvent(context.Background(), connect.NewRequest(&zenaov1.CancelEventRequest{EventId: eventID}))
+	require.NoError(t, err)
+
+	// 3. Separate event with a confirmed paid order (status='success') and NO holds STILL blocks CancelEvent!
+	db2, sqlDB2, orderID2, _, auth2 := setupPaymentConfirmationFixture(t)
+	eventID2 := fetchEventIDForOrder(t, sqlDB2, orderID2)
+	_, err = sqlDB2.Exec("UPDATE events SET start_date = ?, end_date = ? WHERE id = ?", futureStart, futureStart.Add(time.Hour), eventID2)
+	require.NoError(t, err)
+	require.NoError(t, db2.DeleteTicketHoldsByOrderID(orderID2))
+	require.NoError(t, db2.UpdateOrderConfirmation(orderID2, zeni.OrderStatusSuccess, "pi_confirmed_1", time.Now().Unix()))
+
+	orgs2, err := db2.GetOrgUsersWithRoles(zeni.EntityTypeEvent, eventID2, []string{zeni.RoleOrganizer})
+	require.NoError(t, err)
+	orgServer2 := &ZenaoServer{
+		Logger: zap.NewNop(),
+		Auth:   &ticketPaymentStubAuth{user: &zeni.AuthUser{ID: orgs2[0].AuthID, Email: "org@example.com"}, knownAuth: auth2.knownAuth},
+		DB:     db2,
+	}
+	_, err = orgServer2.CancelEvent(context.Background(), connect.NewRequest(&zenaov1.CancelEventRequest{EventId: eventID2}))
+	require.Error(t, err)
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+}
+
+type prehashSpyDB struct {
+	zeni.DB
+	createHashCalled bool
+	createHashValue  string
+	editHashCalled   bool
+	editHashValue    string
+	directCreate     bool
+	directEdit       bool
+}
+
+func (s *prehashSpyDB) WithContext(ctx context.Context) zeni.DB {
+	return &prehashSpyDB{
+		DB:               s.DB.WithContext(ctx),
+		createHashCalled: s.createHashCalled,
+		createHashValue:  s.createHashValue,
+		editHashCalled:   s.editHashCalled,
+		editHashValue:    s.editHashValue,
+	}
+}
+
+func (s *prehashSpyDB) TxWithSpan(ctx context.Context, label string, cb func(db zeni.DB) error) error {
+	return s.DB.TxWithSpan(ctx, label, func(tx zeni.DB) error {
+		child := &prehashSpyDB{DB: tx}
+		err := cb(child)
+		if child.createHashCalled {
+			s.createHashCalled = true
+			s.createHashValue = child.createHashValue
+		}
+		if child.editHashCalled {
+			s.editHashCalled = true
+			s.editHashValue = child.editHashValue
+		}
+		if child.directCreate {
+			s.directCreate = true
+		}
+		if child.directEdit {
+			s.directEdit = true
+		}
+		return err
+	})
+}
+
+func (s *prehashSpyDB) CreateEvent(creatorID string, organizersIDs []string, gatekeepersIDs []string, req *zenaov1.CreateEventRequest) (*zeni.Event, error) {
+	s.directCreate = true
+	return s.DB.CreateEvent(creatorID, organizersIDs, gatekeepersIDs, req)
+}
+
+func (s *prehashSpyDB) CreateEventWithPasswordHash(creatorID string, organizersIDs []string, gatekeepersIDs []string, req *zenaov1.CreateEventRequest, passwordHash string) (*zeni.Event, error) {
+	s.createHashCalled = true
+	s.createHashValue = passwordHash
+	return s.DB.CreateEventWithPasswordHash(creatorID, organizersIDs, gatekeepersIDs, req, passwordHash)
+}
+
+func (s *prehashSpyDB) EditEvent(eventID string, organizersIDs []string, gatekeepersIDs []string, req *zenaov1.EditEventRequest) (*zeni.Event, error) {
+	s.directEdit = true
+	return s.DB.EditEvent(eventID, organizersIDs, gatekeepersIDs, req)
+}
+
+func (s *prehashSpyDB) EditEventWithPasswordHash(eventID string, organizersIDs []string, gatekeepersIDs []string, req *zenaov1.EditEventRequest, passwordHash string) (*zeni.Event, error) {
+	s.editHashCalled = true
+	s.editHashValue = passwordHash
+	return s.DB.EditEventWithPasswordHash(eventID, organizersIDs, gatekeepersIDs, req, passwordHash)
+}
+
+func TestCreateAndEditEventPrecomputeArgon2OutsideWriteTx(t *testing.T) {
+	db, _ := ztesting.SetupTestDB(t)
+	auth := &ticketPaymentStubAuth{}
+	orgAuth := auth.ensureAuthUser("prehash-org@example.com")
+	auth.user = orgAuth
+	_, err := db.CreateUser(orgAuth.ID)
+	require.NoError(t, err)
+
+	spy := &prehashSpyDB{DB: db}
+	srv := &ZenaoServer{
+		Logger: zap.NewNop(),
+		Auth:   auth,
+		DB:     spy,
+	}
+
+	futureStart := uint64(time.Now().Add(48 * time.Hour).Unix())
+	futureEnd := futureStart + 3600
+	createResp, err := srv.CreateEvent(context.Background(), connect.NewRequest(&zenaov1.CreateEventRequest{
+		Title:       "Prehashed Event",
+		Description: "Argon2id runs before DB write tx.",
+		ImageUri:    "ipfs://image",
+		StartDate:   futureStart,
+		EndDate:     futureEnd,
+		Capacity:    10,
+		Password:    "initial-secret",
+		Location: &zenaov1.EventLocation{
+			Address: &zenaov1.EventLocation_Virtual{
+				Virtual: &zenaov1.AddressVirtual{Uri: "https://zenao.io"},
+			},
+		},
+	}))
+	require.NoError(t, err)
+	require.True(t, spy.createHashCalled)
+	require.False(t, spy.directCreate)
+	require.True(t, strings.HasPrefix(spy.createHashValue, "$argon2id$"))
+
+	valResp, err := srv.ValidatePassword(context.Background(), connect.NewRequest(&zenaov1.ValidatePasswordRequest{
+		EventId:  createResp.Msg.Id,
+		Password: "initial-secret",
+	}))
+	require.NoError(t, err)
+	require.True(t, valResp.Msg.Valid)
+
+	_, err = srv.EditEvent(context.Background(), connect.NewRequest(&zenaov1.EditEventRequest{
+		EventId:        createResp.Msg.Id,
+		Title:          "Prehashed Event Updated",
+		Description:    "Argon2id runs before DB write tx.",
+		ImageUri:       "ipfs://image",
+		StartDate:      futureStart,
+		EndDate:        futureEnd,
+		Capacity:       10,
+		UpdatePassword: true,
+		Password:       "rotated-secret",
+		Location: &zenaov1.EventLocation{
+			Address: &zenaov1.EventLocation_Virtual{
+				Virtual: &zenaov1.AddressVirtual{Uri: "https://zenao.io"},
+			},
+		},
+	}))
+	require.NoError(t, err)
+	require.True(t, spy.editHashCalled)
+	require.False(t, spy.directEdit)
+	require.True(t, strings.HasPrefix(spy.editHashValue, "$argon2id$"))
+
+	valResp, err = srv.ValidatePassword(context.Background(), connect.NewRequest(&zenaov1.ValidatePasswordRequest{
+		EventId:  createResp.Msg.Id,
+		Password: "rotated-secret",
+	}))
+	require.NoError(t, err)
+	require.True(t, valResp.Msg.Valid)
+}

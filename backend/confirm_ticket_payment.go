@@ -395,7 +395,7 @@ func issueOrderTickets(tx zeni.DB, order *zeni.Order, attendees []*zeni.OrderAtt
 	if event == nil {
 		return errors.New("order event not found")
 	}
-	groups, err := tx.GetPriceGroupsByEvent(event.ID)
+	groups, err := tx.GetPriceGroupsByEventUnscoped(event.ID)
 	if err != nil {
 		return err
 	}

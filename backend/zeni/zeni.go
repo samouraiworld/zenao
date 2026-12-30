@@ -414,12 +414,14 @@ type DB interface {
 	GetAllUsers() ([]*User, error)
 
 	CreateEvent(creatorID string, organizersIDs []string, gatekeepersIDs []string, req *zenaov1.CreateEventRequest) (*Event, error)
+	CreateEventWithPasswordHash(creatorID string, organizersIDs []string, gatekeepersIDs []string, req *zenaov1.CreateEventRequest, passwordHash string) (*Event, error)
 	CancelEvent(eventID string) error
 	EditEvent(eventID string, organizersIDs []string, gatekeepersIDs []string, req *zenaov1.EditEventRequest) (*Event, error)
+	EditEventWithPasswordHash(eventID string, organizersIDs []string, gatekeepersIDs []string, req *zenaov1.EditEventRequest, passwordHash string) (*Event, error)
 	ValidatePassword(req *zenaov1.ValidatePasswordRequest) (bool, error)
 	GetEvent(eventID string) (*Event, error)
 	ListEvents(limit int, offset int, from int64, to int64, discoverable zenaov1.DiscoverableFilter, locationFilter *LocationFilter) ([]*Event, error)
-	ListEventsByUserRoles(userID string, roles []string, limit int, offset int, from int64, to int64, discoverable zenaov1.DiscoverableFilter) ([]*EventWithRoles, error)
+	ListEventsByUserRoles(userID string, roles []string, limit int, offset int, from int64, to int64, discoverable zenaov1.DiscoverableFilter, viewerID string) ([]*EventWithRoles, error)
 	CountCheckedIn(eventID string) (uint32, error)
 	Participate(eventID string, buyerID string, userID string, ticketSecret string, password string, needPassword bool) error
 	CancelParticipation(eventID string, userID string) error
@@ -427,6 +429,9 @@ type DB interface {
 	GetEventTickets(eventID string) ([]*SoldTicket, error)
 	CreatePriceGroup(eventID string, capacity uint32) (*PriceGroup, error)
 	GetPriceGroupsByEvent(eventID string) ([]*PriceGroup, error)
+	GetPriceGroupsByEventUnscoped(eventID string) ([]*PriceGroup, error)
+	PriceGroupHasUnissuedPaidOrders(priceGroupID string) (bool, error)
+	PriceHasUnissuedPaidOrders(priceID string) (bool, error)
 	UpdatePriceGroupCapacity(priceGroupID string, capacity uint32) error
 	DeletePriceGroup(priceGroupID string) error
 	CreatePrice(paymentAccount *PaymentAccount, price *Price) (*Price, error)

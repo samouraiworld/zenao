@@ -24,6 +24,13 @@ func newPasswordHash(password string) (string, error) {
 	return newPasswordHashContext(context.Background(), password)
 }
 
+// NewPasswordHashContext hashes a plaintext event password with Argon2id outside
+// any database transaction while respecting context cancellation on the hashing
+// semaphore. An empty password returns an empty string without hashing.
+func NewPasswordHashContext(ctx context.Context, password string) (string, error) {
+	return newPasswordHashContext(ctx, password)
+}
+
 func newPasswordHashContext(ctx context.Context, password string) (string, error) {
 	if password == "" {
 		return "", nil

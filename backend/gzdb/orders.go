@@ -540,7 +540,9 @@ func (g *gormZenaoDB) EventHasActiveHoldsForUsers(eventID string, userIDs []stri
 }
 
 // EventHasPaidTicketsOrOrders reports whether an event has any live sold paid
-// tickets or any non-failed paid orders (pending or success).
+// tickets, confirmed paid orders (status = success), or active unexpired
+// checkout holds for non-failed orders. Abandoned pending orders whose hold
+// already expired do not block event cancellation.
 func (g *gormZenaoDB) EventHasPaidTicketsOrOrders(eventID string) (bool, error) {
 	eventIDInt, err := strconv.ParseUint(eventID, 10, 64)
 	if err != nil {
@@ -557,13 +559,25 @@ func (g *gormZenaoDB) EventHasPaidTicketsOrOrders(eventID string) (bool, error) 
 		return true, nil
 	}
 
-	var nonFailedOrderCount int64
+	var paidOrderCount int64
 	if err := g.db.Model(&Order{}).
-		Where("event_id = ? AND amount_minor > 0 AND status != ?", eventIDInt, zeni.OrderStatusFailed).
-		Count(&nonFailedOrderCount).Error; err != nil {
+		Where("event_id = ? AND amount_minor > 0 AND status = ?", eventIDInt, zeni.OrderStatusSuccess).
+		Count(&paidOrderCount).Error; err != nil {
 		return false, err
 	}
-	return nonFailedOrderCount > 0, nil
+	if paidOrderCount > 0 {
+		return true, nil
+	}
+
+	var activeHoldCount int64
+	if err := g.db.Model(&TicketHold{}).
+		Joins("JOIN orders ON orders.id = ticket_holds.order_id").
+		Where("ticket_holds.event_id = ? AND ticket_holds.expires_at > ? AND orders.status != ?",
+			eventIDInt, time.Now().Unix(), zeni.OrderStatusFailed).
+		Count(&activeHoldCount).Error; err != nil {
+		return false, err
+	}
+	return activeHoldCount > 0, nil
 }
 
 // CountEventSoldTickets implements zeni.DB.

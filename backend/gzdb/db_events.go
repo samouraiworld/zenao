@@ -13,6 +13,16 @@ import (
 
 // CreateEvent implements zeni.DB.
 func (g *gormZenaoDB) CreateEvent(creatorID string, organizersIDs []string, gatekeepersIDs []string, req *zenaov1.CreateEventRequest) (*zeni.Event, error) {
+	passwordHash, err := newPasswordHashContext(g.db.Statement.Context, req.Password)
+	if err != nil {
+		return nil, errors.New("failed to hash password")
+	}
+	return g.CreateEventWithPasswordHash(creatorID, organizersIDs, gatekeepersIDs, req, passwordHash)
+}
+
+// CreateEventWithPasswordHash implements zeni.DB using a pre-computed Argon2id
+// hash so callers can hash outside SQLite write transactions.
+func (g *gormZenaoDB) CreateEventWithPasswordHash(creatorID string, organizersIDs []string, gatekeepersIDs []string, req *zenaov1.CreateEventRequest, passwordHash string) (*zeni.Event, error) {
 	g, span := g.trace("gzdb.CreateEvent")
 	defer span.End()
 
@@ -21,11 +31,6 @@ func (g *gormZenaoDB) CreateEvent(creatorID string, organizersIDs []string, gate
 	creatorIDInt, err := strconv.ParseUint(creatorID, 10, 64)
 	if err != nil {
 		return nil, fmt.Errorf("parse creator id: %w", err)
-	}
-
-	passwordHash, err := newPasswordHashContext(g.db.Statement.Context, req.Password)
-	if err != nil {
-		return nil, errors.New("failed to hash password")
 	}
 
 	evt := &Event{
@@ -137,6 +142,20 @@ func (g *gormZenaoDB) CancelEvent(eventID string) error {
 
 // EditEvent implements zeni.DB.
 func (g *gormZenaoDB) EditEvent(eventID string, organizersIDs []string, gatekeepersIDs []string, req *zenaov1.EditEventRequest) (*zeni.Event, error) {
+	passwordHash := ""
+	if req.UpdatePassword {
+		var err error
+		passwordHash, err = newPasswordHashContext(g.db.Statement.Context, req.Password)
+		if err != nil {
+			return nil, errors.New("failed to hash password")
+		}
+	}
+	return g.EditEventWithPasswordHash(eventID, organizersIDs, gatekeepersIDs, req, passwordHash)
+}
+
+// EditEventWithPasswordHash implements zeni.DB using a pre-computed Argon2id
+// hash when req.UpdatePassword is true so callers can hash outside SQLite write transactions.
+func (g *gormZenaoDB) EditEventWithPasswordHash(eventID string, organizersIDs []string, gatekeepersIDs []string, req *zenaov1.EditEventRequest, passwordHash string) (*zeni.Event, error) {
 	g, span := g.trace("gzdb.EditEvent")
 	defer span.End()
 
@@ -146,12 +165,8 @@ func (g *gormZenaoDB) EditEvent(eventID string, organizersIDs []string, gatekeep
 		return nil, err
 	}
 
-	passwordHash := ""
-	if req.UpdatePassword {
-		passwordHash, err = newPasswordHashContext(g.db.Statement.Context, req.Password)
-		if err != nil {
-			return nil, errors.New("failed to hash password")
-		}
+	if !req.UpdatePassword {
+		passwordHash = ""
 	}
 
 	evt := Event{
@@ -289,7 +304,11 @@ func (g *gormZenaoDB) ListEvents(limit int, offset int, from int64, to int64, di
 }
 
 // ListEventsByUserRoles implements zeni.DB.
-func (g *gormZenaoDB) ListEventsByUserRoles(userID string, roles []string, limit int, offset int, from int64, to int64, discoverable zenaov1.DiscoverableFilter) ([]*zeni.EventWithRoles, error) {
+// When viewerID is empty (anonymous), password-guarded events are filtered out in
+// SQL before LIMIT/OFFSET so pagination never truncates public pages early.
+// When viewerID differs from userID, guarded events are only included when
+// viewerID holds an organizer or gatekeeper role on that event.
+func (g *gormZenaoDB) ListEventsByUserRoles(userID string, roles []string, limit int, offset int, from int64, to int64, discoverable zenaov1.DiscoverableFilter, viewerID string) ([]*zeni.EventWithRoles, error) {
 	g, span := g.trace("gzdb.ListEventsByUserRoles")
 	defer span.End()
 
@@ -307,6 +326,32 @@ func (g *gormZenaoDB) ListEventsByUserRoles(userID string, roles []string, limit
 		Joins("INNER JOIN entity_roles ON entity_roles.org_id = events.id AND entity_roles.deleted_at IS NULL").
 		Where("entity_roles.entity_type = ? AND entity_roles.entity_id = ? AND entity_roles.org_type = ? AND entity_roles.role IN ?",
 			zeni.EntityTypeUser, userIDInt, zeni.EntityTypeEvent, roles)
+
+	if viewerID == "" {
+		query = query.Where("COALESCE(events.password_hash, '') = ''")
+	} else {
+		viewerIDInt, err := strconv.ParseUint(viewerID, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("parse viewer id: %w", err)
+		}
+		if viewerIDInt != userIDInt {
+			query = query.Where(
+				`(COALESCE(events.password_hash, '') = '' OR EXISTS (
+					SELECT 1 FROM entity_roles AS viewer_roles
+					WHERE viewer_roles.deleted_at IS NULL
+					  AND viewer_roles.entity_type = ?
+					  AND viewer_roles.entity_id = ?
+					  AND viewer_roles.org_type = ?
+					  AND viewer_roles.org_id = events.id
+					  AND viewer_roles.role IN ?
+				))`,
+				zeni.EntityTypeUser,
+				viewerIDInt,
+				zeni.EntityTypeEvent,
+				[]string{zeni.RoleOrganizer, zeni.RoleGatekeeper},
+			)
+		}
+	}
 
 	if from != 0 || to != 0 {
 		fromTime := time.Unix(from, 0)

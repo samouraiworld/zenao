@@ -178,6 +178,77 @@ func (g *gormZenaoDB) GetPriceGroupsByEvent(eventID string) ([]*zeni.PriceGroup,
 	return result, nil
 }
 
+// GetPriceGroupsByEventUnscoped implements zeni.DB.
+// Includes soft-deleted historical price groups and prices so paid-but-unissued
+// orders can always recover and issue tickets even if a tier was removed later.
+func (g *gormZenaoDB) GetPriceGroupsByEventUnscoped(eventID string) ([]*zeni.PriceGroup, error) {
+	g, span := g.trace("gzdb.GetPriceGroupsByEventUnscoped")
+	defer span.End()
+
+	eventIDInt, err := strconv.ParseUint(eventID, 10, 64)
+	if err != nil {
+		return nil, fmt.Errorf("parse event id: %w", err)
+	}
+
+	var groups []PriceGroup
+	if err := g.db.Unscoped().
+		Where("event_id = ?", eventIDInt).
+		Preload("Prices", func(db *gorm.DB) *gorm.DB {
+			return db.Unscoped().Order("id ASC")
+		}).
+		Preload("Prices.PaymentAccount", func(db *gorm.DB) *gorm.DB {
+			return db.Unscoped()
+		}).
+		Order("id ASC").
+		Find(&groups).Error; err != nil {
+		return nil, fmt.Errorf("query unscoped price groups: %w", err)
+	}
+
+	result := make([]*zeni.PriceGroup, 0, len(groups))
+	for _, group := range groups {
+		result = append(result, dbPriceGroupToZeniPriceGroup(&group))
+	}
+	return result, nil
+}
+
+// PriceGroupHasUnissuedPaidOrders reports whether any paid order whose tickets
+// have not yet finished issuing references the given price group.
+func (g *gormZenaoDB) PriceGroupHasUnissuedPaidOrders(priceGroupID string) (bool, error) {
+	priceGroupIDInt, err := strconv.ParseUint(priceGroupID, 10, 64)
+	if err != nil {
+		return false, fmt.Errorf("parse price group id: %w", err)
+	}
+
+	var count int64
+	if err := g.db.Model(&OrderAttendee{}).
+		Joins("JOIN orders ON orders.id = order_attendees.order_id").
+		Where("order_attendees.price_group_id = ? AND orders.status = ? AND COALESCE(orders.ticket_issue_status, '') != ?",
+			priceGroupIDInt, zeni.OrderStatusSuccess, zeni.TicketIssueStatusIssued).
+		Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
+// PriceHasUnissuedPaidOrders reports whether any paid order whose tickets
+// have not yet finished issuing references the given price.
+func (g *gormZenaoDB) PriceHasUnissuedPaidOrders(priceID string) (bool, error) {
+	priceIDInt, err := strconv.ParseUint(priceID, 10, 64)
+	if err != nil {
+		return false, fmt.Errorf("parse price id: %w", err)
+	}
+
+	var count int64
+	if err := g.db.Model(&OrderAttendee{}).
+		Joins("JOIN orders ON orders.id = order_attendees.order_id").
+		Where("order_attendees.price_id = ? AND orders.status = ? AND COALESCE(orders.ticket_issue_status, '') != ?",
+			priceIDInt, zeni.OrderStatusSuccess, zeni.TicketIssueStatusIssued).
+		Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
 // UpdatePriceGroupCapacity implements zeni.DB.
 // Enforces the transactional capacity floor: newCapacity >= sold + activeHolds.
 func (g *gormZenaoDB) UpdatePriceGroupCapacity(priceGroupID string, capacity uint32) error {

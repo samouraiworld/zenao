@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/samouraiworld/zenao/backend/zeni"
 	"gorm.io/gorm"
@@ -71,12 +72,23 @@ func (g *gormZenaoDB) participate(
 	// within a transaction, which serializes concurrent Participate calls
 	// and prevents the TOCTOU race on the capacity check.
 	return g.db.Transaction(func(tx *gorm.DB) error {
+		nowUnix := time.Now().Unix()
+
 		var participantsCount int64
 		if err := tx.Model(&SoldTicket{}).Where("event_id = ?", evt.ID).Count(&participantsCount).Error; err != nil {
 			return err
 		}
 
-		remaining := int64(evt.Capacity) - participantsCount
+		holdCountQuery := tx.Model(&TicketHold{}).Where("event_id = ? AND expires_at > ?", evt.ID, nowUnix)
+		if orderID != nil && strings.TrimSpace(*orderID) != "" {
+			holdCountQuery = holdCountQuery.Where("order_id != ?", strings.TrimSpace(*orderID))
+		}
+		var activeHoldsCount int64
+		if err := holdCountQuery.Select("COALESCE(SUM(quantity), 0)").Row().Scan(&activeHoldsCount); err != nil {
+			return err
+		}
+
+		remaining := int64(evt.Capacity) - participantsCount - activeHoldsCount
 		if remaining <= 0 {
 			return errors.New("sold out")
 		}
@@ -87,6 +99,20 @@ func (g *gormZenaoDB) participate(
 		}
 		if count != 0 {
 			return errors.New("user is already participant for this event")
+		}
+
+		userHoldQuery := tx.Model(&OrderAttendee{}).
+			Joins("JOIN ticket_holds ON ticket_holds.order_id = order_attendees.order_id").
+			Where("ticket_holds.event_id = ? AND ticket_holds.expires_at > ? AND order_attendees.user_id = ?", evt.ID, nowUnix, userIDint)
+		if orderID != nil && strings.TrimSpace(*orderID) != "" {
+			userHoldQuery = userHoldQuery.Where("ticket_holds.order_id != ?", strings.TrimSpace(*orderID))
+		}
+		var activeUserHoldCount int64
+		if err := userHoldQuery.Count(&activeUserHoldCount).Error; err != nil {
+			return err
+		}
+		if activeUserHoldCount > 0 {
+			return errors.New("attendee already has an active checkout reservation for this event")
 		}
 
 		if strings.TrimSpace(currencyCode) != "" {

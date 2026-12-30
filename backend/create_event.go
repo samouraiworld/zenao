@@ -11,6 +11,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/resend/resend-go/v2"
+	"github.com/samouraiworld/zenao/backend/gzdb"
 	"github.com/samouraiworld/zenao/backend/webhook"
 	zenaov1 "github.com/samouraiworld/zenao/backend/zenao/v1"
 	"github.com/samouraiworld/zenao/backend/zeni"
@@ -113,11 +114,18 @@ func (s *ZenaoServer) CreateEvent(
 		gatekeepersIDs = append(gatekeepersIDs, zGkp.ID)
 	}
 
+	// Compute Argon2id password hash before opening the SQLite write transaction
+	// so the database write lock is never held during CPU-bound hashing.
+	passwordHash, err := gzdb.NewPasswordHashContext(ctx, req.Msg.Password)
+	if err != nil {
+		return nil, errors.New("failed to hash password")
+	}
+
 	evt := (*zeni.Event)(nil)
 	cmt := (*zeni.Community)(nil)
 	targets := []*zeni.User{}
 	if err := s.DB.TxWithSpan(ctx, "db.CreateEvent", func(db zeni.DB) error {
-		if evt, err = db.CreateEvent(actor.ID(), organizersIDs, gatekeepersIDs, req.Msg); err != nil {
+		if evt, err = db.CreateEventWithPasswordHash(actor.ID(), organizersIDs, gatekeepersIDs, req.Msg, passwordHash); err != nil {
 			return err
 		}
 

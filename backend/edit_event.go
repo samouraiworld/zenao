@@ -10,17 +10,40 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/resend/resend-go/v2"
+	"github.com/samouraiworld/zenao/backend/gzdb"
 	zenaov1 "github.com/samouraiworld/zenao/backend/zenao/v1"
 	"github.com/samouraiworld/zenao/backend/zeni"
 	"go.uber.org/zap"
 )
 
+func priceGroupHasPaidPrices(group *zeni.PriceGroup) bool {
+	if group == nil {
+		return false
+	}
+	for _, price := range group.Prices {
+		if price.AmountMinor > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func eventPriceGroupHasPaidPrices(group *zenaov1.EventPriceGroup) bool {
+	if group == nil {
+		return false
+	}
+	for _, price := range group.Prices {
+		if price.AmountMinor > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func existingPriceGroupsHavePaidPrices(groups []*zeni.PriceGroup) bool {
 	for _, group := range groups {
-		for _, price := range group.Prices {
-			if price.AmountMinor > 0 {
-				return true
-			}
+		if priceGroupHasPaidPrices(group) {
+			return true
 		}
 	}
 	return false
@@ -160,7 +183,19 @@ func authorizeEditEventCommunityAndPricing(
 	// Detaching a paid event from its community without clearing prices would leave
 	// paid tiers pointing to an orphaned payment account.
 	if req.CommunityId == "" && len(req.PricesGroups) == 0 && existingPriceGroupsHavePaidPrices(existingGroups) {
-		return nil, nil, false, false, errors.New("community is required for paid events")
+		return nil, nil, false, false, connect.NewError(
+			connect.CodeFailedPrecondition,
+			errors.New("community is required for paid events"),
+		)
+	}
+
+	// Transferring a paid event to another community while omitting PricesGroups
+	// would leave existing paid prices bound to the old community's Stripe account.
+	if communityChanging && len(req.PricesGroups) == 0 && existingPriceGroupsHavePaidPrices(existingGroups) {
+		return nil, nil, false, false, connect.NewError(
+			connect.CodeFailedPrecondition,
+			errors.New("cannot change community of a paid event without explicitly rebinding prices"),
+		)
 	}
 
 	return currentCmt, existingGroups, isCurrentCmtAdmin, pricesModifyingPaid, nil
@@ -257,6 +292,15 @@ func (s *ZenaoServer) EditEvent(
 		gatekeepersIDs = append(gatekeepersIDs, zGkp.ID)
 	}
 
+	// Pre-compute Argon2id password hash outside the SQLite write transaction.
+	var passwordHash string
+	if req.Msg.UpdatePassword {
+		passwordHash, err = gzdb.NewPasswordHashContext(ctx, req.Msg.Password)
+		if err != nil {
+			return nil, errors.New("failed to hash password")
+		}
+	}
+
 	var (
 		targets      []*zeni.User
 		participants []*zeni.User
@@ -350,7 +394,7 @@ func (s *ZenaoServer) EditEvent(
 			}
 		}
 
-		if evt, err = db.EditEvent(req.Msg.EventId, organizersIDs, gatekeepersIDs, req.Msg); err != nil {
+		if evt, err = db.EditEventWithPasswordHash(req.Msg.EventId, organizersIDs, gatekeepersIDs, req.Msg, passwordHash); err != nil {
 			return err
 		}
 
@@ -363,6 +407,15 @@ func (s *ZenaoServer) EditEvent(
 		shouldUpdatePrices := len(req.Msg.PricesGroups) > 0 && !unchangedCoOrgPaidEdit
 
 		if shouldUpdatePrices {
+			// Refuse converting a paid event to free while active checkout holds exist
+			// so free registration cannot steal held seats before checkout completes.
+			if existingPriceGroupsHavePaidPrices(priceGroups) && !paid && eventHeld > 0 {
+				return connect.NewError(
+					connect.CodeFailedPrecondition,
+					errors.New("cannot convert paid event to free while active checkout holds exist"),
+				)
+			}
+
 			var (
 				paymentAccount   *zeni.PaymentAccount
 				paymentAccountID string
@@ -400,6 +453,20 @@ func (s *ZenaoServer) EditEvent(
 					priceGroupsByID[targetGroup.ID] = targetGroup
 				}
 				keptGroupIDs[targetGroup.ID] = struct{}{}
+
+				// Refuse converting a paid price group to free while active holds exist for that group.
+				if priceGroupHasPaidPrices(targetGroup) && !eventPriceGroupHasPaidPrices(group) {
+					groupHeld, err := db.CountActiveTicketHolds(req.Msg.EventId, targetGroup.ID, nowUnix)
+					if err != nil {
+						return err
+					}
+					if groupHeld > 0 {
+						return connect.NewError(
+							connect.CodeFailedPrecondition,
+							errors.New("cannot convert paid price group to free while active checkout holds exist"),
+						)
+					}
+				}
 
 				// Enforce transactional per-group capacity floor on kept groups.
 				if err := db.UpdatePriceGroupCapacity(targetGroup.ID, req.Msg.Capacity); err != nil {
@@ -472,6 +539,16 @@ func (s *ZenaoServer) EditEvent(
 				// Soft-delete omitted prices in this group so stale lower-price tiers cannot be purchased.
 				for _, existingPrice := range existingPrices {
 					if _, kept := keptPriceIDs[existingPrice.ID]; !kept {
+						hasUnissued, err := db.PriceHasUnissuedPaidOrders(existingPrice.ID)
+						if err != nil {
+							return err
+						}
+						if hasUnissued {
+							return connect.NewError(
+								connect.CodeFailedPrecondition,
+								errors.New("cannot remove price with paid orders pending ticket issuance"),
+							)
+						}
 						if err := db.DeletePrice(existingPrice.ID); err != nil {
 							return err
 						}
@@ -479,7 +556,7 @@ func (s *ZenaoServer) EditEvent(
 				}
 			}
 
-			// Soft-delete omitted price groups (refusing while active holds exist so in-flight checkouts stay consistent).
+			// Soft-delete omitted price groups (refusing while active holds or paid-but-unissued orders exist).
 			for _, existingGroup := range priceGroups {
 				if _, kept := keptGroupIDs[existingGroup.ID]; kept {
 					continue
@@ -492,6 +569,16 @@ func (s *ZenaoServer) EditEvent(
 					return connect.NewError(
 						connect.CodeFailedPrecondition,
 						errors.New("cannot remove price group with active checkout holds"),
+					)
+				}
+				hasUnissued, err := db.PriceGroupHasUnissuedPaidOrders(existingGroup.ID)
+				if err != nil {
+					return err
+				}
+				if hasUnissued {
+					return connect.NewError(
+						connect.CodeFailedPrecondition,
+						errors.New("cannot remove price group with paid orders pending ticket issuance"),
 					)
 				}
 				if err := db.DeletePriceGroup(existingGroup.ID); err != nil {
