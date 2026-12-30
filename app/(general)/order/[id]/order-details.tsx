@@ -48,7 +48,16 @@ export function OrderDetails({ orderId, initialUserId }: OrderDetailsProps) {
   const tickets = orderData.tickets ?? [];
   const attendees = orderData.attendees ?? [];
   const hasTickets = tickets.length > 0;
-  const isPaid = order?.status === "success" || hasTickets;
+  const normalizedStatus = (order?.status ?? "").trim().toLowerCase();
+  const isPaid = normalizedStatus === "success" || hasTickets;
+  const isExplicitlyUnpaid =
+    !isPaid &&
+    (normalizedStatus === "pending" ||
+      normalizedStatus === "failed" ||
+      normalizedStatus === "expired" ||
+      normalizedStatus === "cancelled" ||
+      normalizedStatus === "canceled");
+  const isStatusUnknown = !isPaid && !isExplicitlyUnpaid;
   const ticketQuantity = hasTickets ? tickets.length : attendees.length;
 
   const { data: event } = useSuspenseQuery(
@@ -105,12 +114,42 @@ export function OrderDetails({ orderId, initialUserId }: OrderDetailsProps) {
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Text className="font-semibold">{t("status-label")}</Text>
-            <OrderStatusBadge isPaid={isPaid} eventStarted={eventStarted} />
+            <OrderStatusBadge
+              isPaid={isPaid}
+              eventStarted={eventStarted}
+              isStatusUnknown={isStatusUnknown}
+            />
           </div>
         </div>
       </div>
 
-      {!isPaid ? (
+      {isStatusUnknown ? (
+        <div className="rounded-lg border border-border bg-card p-6">
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-1">
+              <Heading level={2} size="lg">
+                {t("status-reconciling-title")}
+              </Heading>
+              <Text variant="secondary">
+                {t("status-reconciling-description")}
+              </Text>
+            </div>
+            <div className="flex flex-wrap gap-3">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isFetching}
+                onClick={() => void refetch()}
+              >
+                {t("check-tickets-again")}
+              </Button>
+              <Link href={`/event/${order?.eventId ?? ""}`}>
+                <Button variant="outline">{t("view-event")}</Button>
+              </Link>
+            </div>
+          </div>
+        </div>
+      ) : !isPaid ? (
         eventStarted ? (
           <div className="rounded-lg border border-border bg-card p-6">
             <div className="flex flex-col gap-4">

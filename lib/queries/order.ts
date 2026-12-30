@@ -40,7 +40,7 @@ export const orderDetails = (
 
         const data = await zenaoClient.getOrderDetails(
           { orderId },
-          { headers: buildQueryHeaders(token, opts?.teamId) },
+          { headers: buildQueryHeaders(token, opts?.teamId ?? null) },
         );
 
         return data;
@@ -61,7 +61,7 @@ export const userOrders = (getToken?: GetToken, opts?: OrderQueryAuthOpts) =>
 
         const data = await zenaoClient.getUserOrders(
           {},
-          { headers: buildQueryHeaders(token, opts?.teamId) },
+          { headers: buildQueryHeaders(token, opts?.teamId ?? null) },
         );
 
         return data;
