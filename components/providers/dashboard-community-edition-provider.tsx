@@ -33,6 +33,7 @@ import {
 } from "@/lib/queries/community";
 import { useEditCommunity } from "@/lib/mutations/community-edit";
 import { captureException } from "@/lib/report";
+import { zenaoClient } from "@/lib/zenao-client";
 
 export interface DashboardCommunityEditionProps {
   communityId: string;
@@ -174,6 +175,7 @@ export default function DashboardCommunityEditionProvider({
   const t = useTranslations("community-edit-form");
 
   const save = (values: CommunityFormSchemaType) => {
+    const submittedRawValues = structuredClone(form.getValues());
     startTransition(async () => {
       try {
         const expectedRevision = recordRevision;
@@ -194,15 +196,18 @@ export default function DashboardCommunityEditionProvider({
         const token = await getToken();
         if (!token) throw new Error("invalid clerk token");
 
+        // Fetch fresh administrator emails directly so stale cached emails
+        // cannot overwrite newly added administrators.
+        const freshAdminsRes = await zenaoClient.getCommunityAdministrators(
+          { communityId },
+          { headers: { Authorization: `Bearer ${token}` } },
+        );
+        const freshAdministrators = freshAdminsRes.administrators;
+
         const cachedCommunity = queryClient.getQueryData<SafeCommunityInfo>(
           communityInfoQuery(communityId).queryKey,
         );
-        const cachedAdmins = queryClient.getQueryData<string[]>([
-          "communityAdmins",
-          communityId,
-        ]);
         const liveCommunity = cachedCommunity ?? communityInfo;
-        const liveAdmins = cachedAdmins ?? adminEmails;
         const liveDecodedOk = cachedCommunity
           ? tryDeserializeWithFrontMatter({
               serialized: cachedCommunity.description || "",
@@ -211,12 +216,12 @@ export default function DashboardCommunityEditionProvider({
             }).ok
           : latestRecordStateRef.current.decodedOk;
         const liveRevision =
-          cachedCommunity !== undefined || cachedAdmins !== undefined
+          cachedCommunity !== undefined
             ? buildCommunityRevision({
                 displayName: liveCommunity.displayName,
                 avatarUri: liveCommunity.avatarUri,
                 bannerUri: liveCommunity.bannerUri,
-                administrators: liveAdmins,
+                administrators: adminEmails,
                 administratorIds: liveCommunity.administrators,
                 serializedDescription: liveCommunity.description || "",
               })
@@ -256,26 +261,34 @@ export default function DashboardCommunityEditionProvider({
           description: description,
           avatarUri: values.avatarUri,
           bannerUri: values.bannerUri,
-          administrators: values.administrators.map((a) => a.email),
+          administrators: freshAdministrators,
         });
+        queryClient.setQueryData(
+          ["communityAdmins", communityId],
+          freshAdministrators,
+        );
         trackEvent("CommunityEdited", {
           props: {
             communityId,
           },
         });
-        const postSaveCommunity = queryClient.getQueryData<SafeCommunityInfo>(
-          communityInfoQuery(communityId).queryKey,
-        );
+        const savedValues: CommunityFormSchemaType = {
+          ...values,
+          administrators: freshAdministrators.map((email) => ({ email })),
+        };
         const ownSavedRevision = buildCommunityRevision({
-          displayName: values.displayName,
-          avatarUri: values.avatarUri,
-          bannerUri: values.bannerUri,
-          administrators: values.administrators.map((a) => a.email),
-          administratorIds:
-            postSaveCommunity?.administrators ?? communityInfo.administrators,
+          displayName: savedValues.displayName,
+          avatarUri: savedValues.avatarUri,
+          bannerUri: savedValues.bannerUri,
+          administrators: freshAdministrators,
+          administratorIds: communityInfo.administrators,
           serializedDescription: description,
         });
-        const hasInFlightEdits = !areFormValuesEqual(form.getValues(), values);
+        const currentRawValues = form.getValues();
+        const hasInFlightEdits = !areFormValuesEqual(
+          currentRawValues,
+          submittedRawValues,
+        );
         if (hasInFlightEdits) {
           if (
             latestRecordStateRef.current.decodedOk &&
@@ -286,15 +299,23 @@ export default function DashboardCommunityEditionProvider({
           } else {
             expectedPostSaveRevisionRef.current = ownSavedRevision;
           }
-          form.reset(values, {
-            keepValues: true,
-            keepDirty: true,
-            keepDirtyValues: true,
-            keepIsValid: true,
-          });
+          const draftSnapshot = structuredClone(currentRawValues);
+          form.reset(savedValues, { keepDirty: false });
+          for (const key of Object.keys(
+            draftSnapshot,
+          ) as (keyof CommunityFormSchemaType)[]) {
+            if (
+              !areFormValuesEqual(draftSnapshot[key], submittedRawValues[key])
+            ) {
+              form.setValue(key, draftSnapshot[key] as never, {
+                shouldDirty: true,
+                shouldValidate: true,
+              });
+            }
+          }
         } else {
           expectedPostSaveRevisionRef.current = null;
-          form.reset(values, { keepDirty: false });
+          form.reset(savedValues, { keepDirty: false });
         }
         toast({ title: t("update-success") });
       } catch (err) {

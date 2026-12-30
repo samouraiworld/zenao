@@ -5,7 +5,6 @@ import { memo, useMemo, useRef } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { z } from "zod";
 import {
-  communityAdministrators,
   communityInfo as communityInfoQuery,
   communityUserRoles,
 } from "@/lib/queries/community";
@@ -22,6 +21,7 @@ import {
   storedPortfolioItemSchema,
 } from "@/types/schemas";
 import { useEditCommunity } from "@/lib/mutations/community-edit";
+import { zenaoClient } from "@/lib/zenao-client";
 import { userInfoOptions } from "@/lib/queries/user";
 import { MarkdownPreview } from "@/components/widgets/markdown-preview";
 
@@ -121,11 +121,13 @@ export default function CommunityPortfolio({
     const token = await getToken();
     if (!token) throw new Error("invalid clerk token");
 
-    // Fetch fresh administrator emails through the query cache so cache and write always agree.
-    const freshAdministrators = await queryClient.fetchQuery({
-      ...communityAdministrators(communityId, getToken),
-      staleTime: 0,
-    });
+    // Fetch fresh administrator emails directly (never deduplicated with an older
+    // in-flight query) so stale cached emails cannot overwrite newer administrators.
+    const adminsRes = await zenaoClient.getCommunityAdministrators(
+      { communityId },
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    const freshAdministrators = adminsRes.administrators;
 
     const cachedCommunity = queryClient.getQueryData<SafeCommunityInfo>(
       communityInfoQuery(communityId).queryKey,
@@ -173,6 +175,10 @@ export default function CommunityPortfolio({
       token,
       description,
     });
+    queryClient.setQueryData(
+      ["communityAdmins", communityId],
+      freshAdministrators,
+    );
 
     trackEvent("PortfolioUpdated", {
       props: {

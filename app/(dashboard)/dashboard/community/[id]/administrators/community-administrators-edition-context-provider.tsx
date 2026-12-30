@@ -2,9 +2,11 @@
 
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useOptimistic,
+  useRef,
   useState,
   useTransition,
 } from "react";
@@ -22,6 +24,7 @@ import {
 import { SafeCommunityInfo } from "@/types/schemas";
 import { captureException } from "@/lib/report";
 import { useDashboardCommunityContext } from "@/components/providers/dashboard-community-context-provider";
+import { zenaoClient } from "@/lib/zenao-client";
 
 interface CommunityAdministratorsEditionContextProviderProps {
   children: React.ReactNode;
@@ -52,9 +55,22 @@ export function CommunityAdministratorsEditionContextProvider({
     communityAdministrators(communityId, getToken),
   );
 
-  const [previousAdministrators, setPreviousAdministrators] = useState<
-    string[] | null
-  >(null);
+  const pendingDeletesRef = useRef<Set<string>>(new Set());
+  const pendingAddsRef = useRef<Set<string>>(new Set());
+  const mutationChainRef = useRef<Promise<void>>(Promise.resolve());
+
+  const applyPendingChanges = useCallback((base: readonly string[]) => {
+    const filtered = base.filter(
+      (email) => !pendingDeletesRef.current.has(email),
+    );
+    for (const added of pendingAddsRef.current) {
+      if (!filtered.includes(added)) {
+        filtered.push(added);
+      }
+    }
+    return filtered;
+  }, []);
+
   const [localAdministrators, setAdministrators] =
     useState<string[]>(administrators);
   const [isActionPending, startTransition] = useTransition();
@@ -64,92 +80,183 @@ export function CommunityAdministratorsEditionContextProvider({
     (_, newAdministrators: string[]) => newAdministrators,
   );
 
-  const edit = async (
-    previousAdministrators: string[],
-    newAdministrators: string[],
-  ) => {
-    try {
-      const token = await getToken();
+  const enqueueMutation = useCallback((task: () => Promise<void>) => {
+    const run = mutationChainRef.current.then(task, task);
+    mutationChainRef.current = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }, []);
 
-      if (!token) {
-        throw new Error("Authentication token is missing");
+  const flushPendingDeletes = useCallback(() => {
+    return enqueueMutation(async () => {
+      const toDelete = new Set(pendingDeletesRef.current);
+      if (toDelete.size === 0) {
+        return;
       }
+      try {
+        const token = await getToken();
+        if (!token) {
+          throw new Error("Authentication token is missing");
+        }
 
-      // Read the latest community record from the query cache right before writing
-      // so administrator changes do not overwrite a newer description or portfolio.
-      const liveCommunity =
-        queryClient.getQueryData<SafeCommunityInfo>(
-          communityInfoQuery(communityId).queryKey,
-        ) ?? communityInfo;
+        // Fetch fresh administrator emails directly, then subtract pending revocations
+        // so concurrent additions by other admins are preserved and queued revocations
+        // are never cancelled by prior refetches.
+        const adminsRes = await zenaoClient.getCommunityAdministrators(
+          { communityId },
+          { headers: { Authorization: `Bearer ${token}` } },
+        );
+        const nextAdministrators = adminsRes.administrators.filter(
+          (email) => !toDelete.has(email),
+        );
 
-      await editCommunity({
-        token,
-        communityId,
-        displayName: liveCommunity.displayName,
-        description: liveCommunity.description,
-        avatarUri: liveCommunity.avatarUri,
-        bannerUri: liveCommunity.bannerUri,
-        administrators: newAdministrators,
-      });
-      // Persist optimistic update and clear any prior rollback snapshot.
-      setAdministrators(newAdministrators);
-      setPreviousAdministrators(null);
-      trackEvent("CommunityEdited", {
-        props: {
+        const liveCommunity =
+          queryClient.getQueryData<SafeCommunityInfo>(
+            communityInfoQuery(communityId).queryKey,
+          ) ?? communityInfo;
+
+        await editCommunity({
+          token,
           communityId,
-        },
-      });
-      toast({
-        title: t("toast-administrator-management-success"),
-      });
-    } catch (err) {
-      // Revert optimistic update
-      setAdministrators(previousAdministrators);
-      setPreviousAdministrators(null);
-      captureException(err);
-      toast({
-        variant: "destructive",
-        title: t("toast-administrator-management-error"),
-      });
-    }
-  };
+          displayName: liveCommunity.displayName,
+          description: liveCommunity.description,
+          avatarUri: liveCommunity.avatarUri,
+          bannerUri: liveCommunity.bannerUri,
+          administrators: nextAdministrators,
+        });
 
-  const startDelete = async (
-    previousAdministrators: string[],
-    newAdministrators: string[],
-  ) => {
-    await edit(previousAdministrators, newAdministrators);
-  };
+        for (const email of toDelete) {
+          pendingDeletesRef.current.delete(email);
+        }
+        queryClient.setQueryData(
+          ["communityAdmins", communityId],
+          nextAdministrators,
+        );
+        setAdministrators(applyPendingChanges(nextAdministrators));
+        trackEvent("CommunityEdited", {
+          props: {
+            communityId,
+          },
+        });
+        toast({
+          title: t("toast-administrator-management-success"),
+        });
+      } catch (err) {
+        for (const email of toDelete) {
+          pendingDeletesRef.current.delete(email);
+        }
+        const fallback =
+          queryClient.getQueryData<string[]>([
+            "communityAdmins",
+            communityId,
+          ]) ?? administrators;
+        setAdministrators(applyPendingChanges(fallback));
+        captureException(err);
+        toast({
+          variant: "destructive",
+          title: t("toast-administrator-management-error"),
+        });
+      }
+    });
+  }, [
+    administrators,
+    applyPendingChanges,
+    communityId,
+    communityInfo,
+    editCommunity,
+    enqueueMutation,
+    getToken,
+    queryClient,
+    t,
+    toast,
+    trackEvent,
+  ]);
 
-  const deleteDebounced = useDebouncedCallback(startDelete, 600);
+  const deleteDebounced = useDebouncedCallback(() => {
+    void flushPendingDeletes();
+  }, 600);
 
   useEffect(() => {
-    deleteDebounced.cancel();
-    setPreviousAdministrators(null);
-    setAdministrators(administrators);
-  }, [administrators, deleteDebounced]);
+    setAdministrators(applyPendingChanges(administrators));
+  }, [administrators, applyPendingChanges]);
 
   const onDelete = (email: string) => {
-    const newAdministrators = localAdministrators.filter(
-      (administratorEmail) => administratorEmail !== email,
-    );
-
-    const previous =
-      previousAdministrators !== null
-        ? previousAdministrators
-        : [...localAdministrators];
-    if (previousAdministrators === null) {
-      setPreviousAdministrators([...localAdministrators]);
-    }
-    setAdministrators(newAdministrators);
-    deleteDebounced(previous, newAdministrators);
+    pendingAddsRef.current.delete(email);
+    pendingDeletesRef.current.add(email);
+    setAdministrators((prev) => prev.filter((admin) => admin !== email));
+    deleteDebounced();
   };
 
   const onAdd = async (email: string) => {
+    pendingDeletesRef.current.delete(email);
+    pendingAddsRef.current.add(email);
     startTransition(async () => {
-      setOptimisticAdministrators([...localAdministrators, email]);
-      // No debounce on add to provide better UX
-      await edit(localAdministrators, [...localAdministrators, email]);
+      setOptimisticAdministrators(
+        localAdministrators.includes(email)
+          ? localAdministrators
+          : [...localAdministrators, email],
+      );
+      await enqueueMutation(async () => {
+        try {
+          const token = await getToken();
+          if (!token) {
+            throw new Error("Authentication token is missing");
+          }
+
+          const adminsRes = await zenaoClient.getCommunityAdministrators(
+            { communityId },
+            { headers: { Authorization: `Bearer ${token}` } },
+          );
+          const nextAdministrators = adminsRes.administrators.includes(email)
+            ? adminsRes.administrators
+            : [...adminsRes.administrators, email];
+
+          const liveCommunity =
+            queryClient.getQueryData<SafeCommunityInfo>(
+              communityInfoQuery(communityId).queryKey,
+            ) ?? communityInfo;
+
+          await editCommunity({
+            token,
+            communityId,
+            displayName: liveCommunity.displayName,
+            description: liveCommunity.description,
+            avatarUri: liveCommunity.avatarUri,
+            bannerUri: liveCommunity.bannerUri,
+            administrators: nextAdministrators,
+          });
+
+          pendingAddsRef.current.delete(email);
+          queryClient.setQueryData(
+            ["communityAdmins", communityId],
+            nextAdministrators,
+          );
+          setAdministrators(applyPendingChanges(nextAdministrators));
+          trackEvent("CommunityEdited", {
+            props: {
+              communityId,
+            },
+          });
+          toast({
+            title: t("toast-administrator-management-success"),
+          });
+        } catch (err) {
+          pendingAddsRef.current.delete(email);
+          const fallback =
+            queryClient.getQueryData<string[]>([
+              "communityAdmins",
+              communityId,
+            ]) ?? administrators;
+          setAdministrators(applyPendingChanges(fallback));
+          captureException(err);
+          toast({
+            variant: "destructive",
+            title: t("toast-administrator-management-error"),
+          });
+        }
+      });
     });
   };
 

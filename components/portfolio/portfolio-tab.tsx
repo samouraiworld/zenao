@@ -93,6 +93,7 @@ export function PortfolioTab({
 
   const [isUploading, setIsUploading] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const isMutationInFlightRef = useRef(false);
 
   const [videoDialogOpen, setVideoDialogOpen] = useState(false);
   const [previewDialogState, setPreviewDialogState] = useState<{
@@ -146,7 +147,12 @@ export function PortfolioTab({
 
   const onDelete = async (item: PortfolioItem): Promise<boolean> => {
     if (!isOwner) return false;
+    if (isMutationInFlightRef.current) {
+      toast({ title: t("error-saving-portfolio"), variant: "destructive" });
+      return false;
+    }
 
+    isMutationInFlightRef.current = true;
     try {
       setIsDeleting(true);
       const updated = localPortfolio.filter((p) => p.id !== item.id);
@@ -168,6 +174,7 @@ export function PortfolioTab({
       return false;
     } finally {
       setIsDeleting(false);
+      isMutationInFlightRef.current = false;
     }
   };
 
@@ -177,7 +184,14 @@ export function PortfolioTab({
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (isMutationInFlightRef.current) {
+      toast({ title: t("error-saving-portfolio"), variant: "destructive" });
+      if (imageFileInputRef.current) imageFileInputRef.current.value = "";
+      if (audioFileInputRef.current) audioFileInputRef.current.value = "";
+      return;
+    }
     const expectedRevision = effectiveRevision;
+    isMutationInFlightRef.current = true;
     try {
       setIsUploading(true);
 
@@ -219,21 +233,31 @@ export function PortfolioTab({
       }
     } finally {
       setIsUploading(false);
+      isMutationInFlightRef.current = false;
       if (imageFileInputRef.current) imageFileInputRef.current.value = "";
       if (audioFileInputRef.current) audioFileInputRef.current.value = "";
     }
   };
 
   const handleVideoAdded = async (data: PortfolioUploadVideoSchemaType) => {
-    const newItem: PortfolioItem = portfolioItemSchema.parse({
-      id: crypto.randomUUID(),
-      type: "video",
-      name: normalizePortfolioItemName(data.uri, "video"),
-      uri: data.uri,
-      uploadedAt: new Date(),
-    });
+    if (isMutationInFlightRef.current) {
+      toast({ title: t("error-saving-portfolio"), variant: "destructive" });
+      return;
+    }
+    isMutationInFlightRef.current = true;
+    try {
+      const newItem: PortfolioItem = portfolioItemSchema.parse({
+        id: crypto.randomUUID(),
+        type: "video",
+        name: normalizePortfolioItemName(data.uri, "video"),
+        uri: data.uri,
+        uploadedAt: new Date(),
+      });
 
-    await handleSave([newItem, ...localPortfolio], "video");
+      await handleSave([newItem, ...localPortfolio], "video");
+    } finally {
+      isMutationInFlightRef.current = false;
+    }
   };
 
   return (

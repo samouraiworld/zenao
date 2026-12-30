@@ -162,6 +162,7 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
   const bio = form.watch("bio");
 
   const onSubmit = async (values: UserFormSchemaType) => {
+    const submittedRawValues = structuredClone(form.getValues());
     try {
       const expectedRevision = recordRevision;
       if (
@@ -254,7 +255,11 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
         avatarUri: values.avatarUri,
         serializedBio: bio,
       });
-      const hasInFlightEdits = !areFormValuesEqual(form.getValues(), values);
+      const currentRawValues = form.getValues();
+      const hasInFlightEdits = !areFormValuesEqual(
+        currentRawValues,
+        submittedRawValues,
+      );
       if (hasInFlightEdits) {
         if (
           latestRecordStateRef.current.decodedOk &&
@@ -265,12 +270,20 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
         } else {
           expectedPostSaveRevisionRef.current = ownSavedRevision;
         }
-        form.reset(values, {
-          keepValues: true,
-          keepDirty: true,
-          keepDirtyValues: true,
-          keepIsValid: true,
-        });
+        const draftSnapshot = structuredClone(currentRawValues);
+        form.reset(values, { keepDirty: false });
+        for (const key of Object.keys(
+          draftSnapshot,
+        ) as (keyof UserFormSchemaType)[]) {
+          if (
+            !areFormValuesEqual(draftSnapshot[key], submittedRawValues[key])
+          ) {
+            form.setValue(key, draftSnapshot[key] as never, {
+              shouldDirty: true,
+              shouldValidate: true,
+            });
+          }
+        }
       } else {
         expectedPostSaveRevisionRef.current = null;
         router.push(`/profile/${userProfileId}`);
