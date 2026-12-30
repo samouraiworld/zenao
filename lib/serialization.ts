@@ -141,22 +141,250 @@ function splitKeyValue(line: string): { key: string; rest: string } | null {
   return { key, rest: after.trim() };
 }
 
-interface IndentedLine {
+interface RawYamlLine {
+  raw: string;
   indent: number;
   text: string;
+  isBlank: boolean;
+  isComment: boolean;
+}
+
+interface BlockScalarHeader {
+  style: "|" | ">";
+  chomp: "" | "-" | "+";
+  explicitIndent: number;
+}
+
+function parseBlockScalarHeader(raw: string): BlockScalarHeader | null {
+  const trimmed = raw.trim();
+  const match = /^([>|])(?:([+-])([1-9])?|([1-9])([+-])?)?(?:\s+#.*)?$/.exec(
+    trimmed,
+  );
+  if (!match) {
+    return null;
+  }
+  const style = match[1] as "|" | ">";
+  const chomp = (match[2] || match[5] || "") as "" | "-" | "+";
+  const indentStr = match[3] || match[4] || "";
+  const explicitIndent = indentStr ? Number(indentStr) : 0;
+  return { style, chomp, explicitIndent };
+}
+
+function nextSignificantIndex(lines: RawYamlLine[], idx: number): number {
+  let i = idx;
+  while (i < lines.length && (lines[i].isBlank || lines[i].isComment)) {
+    i++;
+  }
+  return i;
+}
+
+function parseYamlBlockScalar(
+  lines: RawYamlLine[],
+  startIdx: number,
+  parentIndent: number,
+  header: BlockScalarHeader,
+): { value: string; nextIdx: number } | null {
+  let contentIndent =
+    header.explicitIndent > 0 ? parentIndent + header.explicitIndent : -1;
+
+  if (contentIndent === -1) {
+    for (let k = startIdx; k < lines.length; k++) {
+      if (lines[k].isBlank) {
+        continue;
+      }
+      if (lines[k].indent <= parentIndent) {
+        // Empty block scalar (next non-blank line is at or shallower than parent).
+        return {
+          value: header.chomp === "+" ? "\n".repeat(k - startIdx) : "",
+          nextIdx: k,
+        };
+      }
+      contentIndent = lines[k].indent;
+      break;
+    }
+    if (contentIndent === -1) {
+      return {
+        value: header.chomp === "+" ? "\n".repeat(lines.length - startIdx) : "",
+        nextIdx: lines.length,
+      };
+    }
+  }
+
+  const captured: { content: string; isBlank: boolean }[] = [];
+  let i = startIdx;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (line.isBlank) {
+      // Blank lines with more spaces than contentIndent carry those spaces in literal mode,
+      // otherwise they are empty separator lines.
+      const extra =
+        line.raw.length > contentIndent ? line.raw.slice(contentIndent) : "";
+      captured.push({ content: extra, isBlank: extra === "" });
+      i++;
+      continue;
+    }
+    if (line.indent < contentIndent) {
+      break;
+    }
+    captured.push({ content: line.raw.slice(contentIndent), isBlank: false });
+    i++;
+  }
+
+  let trailingBlanks = 0;
+  while (captured.length > 0 && captured[captured.length - 1].isBlank) {
+    captured.pop();
+    trailingBlanks++;
+  }
+
+  if (captured.length === 0) {
+    return {
+      value: header.chomp === "+" ? "\n".repeat(trailingBlanks) : "",
+      nextIdx: i,
+    };
+  }
+
+  let body: string;
+  if (header.style === "|") {
+    body = captured.map((c) => c.content).join("\n");
+  } else {
+    // YAML 1.2 folded scalar (>): fold single line breaks between normal lines into
+    // spaces, preserve blank-line paragraph breaks, and keep more-indented lines literal.
+    let out = "";
+    let idx = 0;
+    while (idx < captured.length) {
+      const cur = captured[idx];
+      if (cur.isBlank) {
+        let blankRun = 0;
+        while (idx < captured.length && captured[idx].isBlank) {
+          blankRun++;
+          idx++;
+        }
+        // In folded scalars, N empty lines between normal lines emit N newlines.
+        // If adjacent to a more-indented line, the preceding/following newline is also preserved.
+        const prevMoreIndented =
+          out.length > 0 &&
+          idx - blankRun - 1 >= 0 &&
+          /^[ \t]/.test(captured[idx - blankRun - 1].content);
+        const nextMoreIndented =
+          idx < captured.length && /^[ \t]/.test(captured[idx].content);
+        const nlCount =
+          blankRun + (prevMoreIndented || nextMoreIndented ? 1 : 0);
+        out += "\n".repeat(nlCount);
+        continue;
+      }
+
+      const curMoreIndented = /^[ \t]/.test(cur.content);
+      if (out.length > 0 && !out.endsWith("\n")) {
+        const prevMoreIndented =
+          idx > 0 &&
+          !captured[idx - 1].isBlank &&
+          /^[ \t]/.test(captured[idx - 1].content);
+        out += curMoreIndented || prevMoreIndented ? "\n" : " ";
+      }
+      out += cur.content;
+      idx++;
+    }
+    body = out;
+  }
+
+  if (header.chomp === "-") {
+    return { value: body, nextIdx: i };
+  }
+  if (header.chomp === "+") {
+    return { value: body + "\n" + "\n".repeat(trailingBlanks), nextIdx: i };
+  }
+  // Default clip chomping: single trailing newline for non-empty content.
+  return { value: body + "\n", nextIdx: i };
+}
+
+function consumePlainScalarContinuations(
+  lines: RawYamlLine[],
+  startIdx: number,
+  keyIndent: number,
+  initialValue: string,
+): { value: string; nextIdx: number } {
+  let out = initialValue;
+  let i = startIdx;
+  while (i < lines.length) {
+    let blankRun = 0;
+    let k = i;
+    while (k < lines.length && lines[k].isBlank) {
+      blankRun++;
+      k++;
+    }
+    if (
+      k >= lines.length ||
+      lines[k].isComment ||
+      lines[k].indent <= keyIndent
+    ) {
+      break;
+    }
+    const text = lines[k].text;
+    if (text.startsWith("- ") || text === "-" || splitKeyValue(text) !== null) {
+      break;
+    }
+    out += blankRun > 0 ? "\n".repeat(blankRun) + text : " " + text;
+    i = k + 1;
+  }
+  return { value: out, nextIdx: i };
+}
+
+function parseYamlValueFromRest(
+  lines: RawYamlLine[],
+  nextLineIdx: number,
+  parentIndent: number,
+  rest: string,
+  depth: number,
+): { value: unknown; nextIdx: number } | null {
+  if (rest === "") {
+    const sig = nextSignificantIndex(lines, nextLineIdx);
+    if (sig < lines.length && lines[sig].indent > parentIndent) {
+      return parseSafeYamlBlock(lines, sig, parentIndent + 1, depth + 1);
+    }
+    return { value: "", nextIdx: sig };
+  }
+
+  const blockHeader = parseBlockScalarHeader(rest);
+  if (blockHeader) {
+    return parseYamlBlockScalar(lines, nextLineIdx, parentIndent, blockHeader);
+  }
+
+  const scalar = parseYamlScalar(rest);
+  if (!scalar.ok) {
+    return null;
+  }
+
+  // Support multi-line wrapped plain scalars emitted by legacy js-yaml dumps.
+  const trimmed = rest.trim();
+  const isPlainString =
+    typeof scalar.value === "string" &&
+    !trimmed.startsWith('"') &&
+    !trimmed.startsWith("'");
+  if (isPlainString) {
+    const folded = consumePlainScalarContinuations(
+      lines,
+      nextLineIdx,
+      parentIndent,
+      scalar.value as string,
+    );
+    return { value: folded.value, nextIdx: folded.nextIdx };
+  }
+
+  return { value: scalar.value, nextIdx: nextLineIdx };
 }
 
 function parseSafeYamlBlock(
-  lines: IndentedLine[],
+  lines: RawYamlLine[],
   startIdx: number,
   baseIndent: number,
   depth: number,
 ): { value: unknown; nextIdx: number } | null {
-  if (depth > 8 || startIdx >= lines.length) {
+  const firstIdx = nextSignificantIndex(lines, startIdx);
+  if (depth > 8 || firstIdx >= lines.length) {
     return null;
   }
 
-  const first = lines[startIdx];
+  const first = lines[firstIdx];
   if (first.indent < baseIndent) {
     return null;
   }
@@ -164,8 +392,12 @@ function parseSafeYamlBlock(
 
   if (first.text.startsWith("- ") || first.text === "-") {
     const arr: unknown[] = [];
-    let i = startIdx;
-    while (i < lines.length && lines[i].indent === blockIndent) {
+    let i = firstIdx;
+    while (true) {
+      i = nextSignificantIndex(lines, i);
+      if (i >= lines.length || lines[i].indent !== blockIndent) {
+        break;
+      }
       const text = lines[i].text;
       if (!text.startsWith("- ") && text !== "-") {
         return null;
@@ -174,10 +406,11 @@ function parseSafeYamlBlock(
       i++;
 
       if (itemText === "") {
-        if (i < lines.length && lines[i].indent > blockIndent) {
+        const sig = nextSignificantIndex(lines, i);
+        if (sig < lines.length && lines[sig].indent > blockIndent) {
           const nested = parseSafeYamlBlock(
             lines,
-            i,
+            sig,
             blockIndent + 1,
             depth + 1,
           );
@@ -188,131 +421,138 @@ function parseSafeYamlBlock(
           i = nested.nextIdx;
         } else {
           arr.push(null);
+          i = sig;
         }
+        continue;
+      }
+
+      const itemBlockHeader = parseBlockScalarHeader(itemText);
+      if (itemBlockHeader) {
+        const scalar = parseYamlBlockScalar(
+          lines,
+          i,
+          blockIndent,
+          itemBlockHeader,
+        );
+        if (!scalar) {
+          return null;
+        }
+        arr.push(scalar.value);
+        i = scalar.nextIdx;
         continue;
       }
 
       const inlineKV = splitKeyValue(itemText);
       if (inlineKV) {
         const obj: Record<string, unknown> = {};
-        if (inlineKV.rest === "") {
-          if (i < lines.length && lines[i].indent > blockIndent + 2) {
-            const nested = parseSafeYamlBlock(
-              lines,
-              i,
-              blockIndent + 3,
-              depth + 1,
-            );
-            if (!nested) {
-              return null;
-            }
-            if (!FORBIDDEN_KEYS.has(inlineKV.key)) {
-              obj[inlineKV.key] = nested.value;
-            }
-            i = nested.nextIdx;
-          } else if (!FORBIDDEN_KEYS.has(inlineKV.key)) {
-            obj[inlineKV.key] = "";
-          }
-        } else {
-          const scalar = parseYamlScalar(inlineKV.rest);
-          if (!scalar.ok) {
-            return null;
-          }
-          if (!FORBIDDEN_KEYS.has(inlineKV.key)) {
-            obj[inlineKV.key] = scalar.value;
-          }
+        const parsedFirstVal = parseYamlValueFromRest(
+          lines,
+          i,
+          blockIndent + 2,
+          inlineKV.rest,
+          depth,
+        );
+        if (!parsedFirstVal) {
+          return null;
         }
+        if (!FORBIDDEN_KEYS.has(inlineKV.key)) {
+          obj[inlineKV.key] = parsedFirstVal.value;
+        }
+        i = parsedFirstVal.nextIdx;
 
         // Consume sibling keys belonging to the same list-item object.
-        if (i < lines.length && lines[i].indent > blockIndent) {
-          const propIndent = lines[i].indent;
-          while (i < lines.length && lines[i].indent === propIndent) {
+        const sigProp = nextSignificantIndex(lines, i);
+        if (sigProp < lines.length && lines[sigProp].indent > blockIndent) {
+          const propIndent = lines[sigProp].indent;
+          i = sigProp;
+          while (true) {
+            i = nextSignificantIndex(lines, i);
+            if (i >= lines.length || lines[i].indent !== propIndent) {
+              break;
+            }
             const kv = splitKeyValue(lines[i].text);
             if (!kv) {
               return null;
             }
             i++;
-            if (kv.rest === "") {
-              if (i < lines.length && lines[i].indent > propIndent) {
-                const nested = parseSafeYamlBlock(
-                  lines,
-                  i,
-                  propIndent + 1,
-                  depth + 1,
-                );
-                if (!nested) {
-                  return null;
-                }
-                if (!FORBIDDEN_KEYS.has(kv.key)) {
-                  obj[kv.key] = nested.value;
-                }
-                i = nested.nextIdx;
-              } else if (!FORBIDDEN_KEYS.has(kv.key)) {
-                obj[kv.key] = "";
-              }
-            } else {
-              const scalar = parseYamlScalar(kv.rest);
-              if (!scalar.ok) {
-                return null;
-              }
-              if (!FORBIDDEN_KEYS.has(kv.key)) {
-                obj[kv.key] = scalar.value;
-              }
+            const parsedVal = parseYamlValueFromRest(
+              lines,
+              i,
+              propIndent,
+              kv.rest,
+              depth,
+            );
+            if (!parsedVal) {
+              return null;
             }
+            if (!FORBIDDEN_KEYS.has(kv.key)) {
+              obj[kv.key] = parsedVal.value;
+            }
+            i = parsedVal.nextIdx;
           }
         }
         arr.push(obj);
         continue;
       }
 
-      const scalar = parseYamlScalar(itemText);
-      if (!scalar.ok) {
+      const parsedItem = parseYamlValueFromRest(
+        lines,
+        i,
+        blockIndent,
+        itemText,
+        depth,
+      );
+      if (!parsedItem) {
         return null;
       }
-      arr.push(scalar.value);
+      arr.push(parsedItem.value);
+      i = parsedItem.nextIdx;
     }
     return { value: arr, nextIdx: i };
   }
 
   const obj: Record<string, unknown> = {};
-  let i = startIdx;
-  while (i < lines.length && lines[i].indent === blockIndent) {
+  let i = firstIdx;
+  while (true) {
+    i = nextSignificantIndex(lines, i);
+    if (i >= lines.length || lines[i].indent !== blockIndent) {
+      break;
+    }
     const kv = splitKeyValue(lines[i].text);
     if (!kv) {
       return null;
     }
     i++;
-    if (kv.rest === "") {
-      if (i < lines.length && lines[i].indent > blockIndent) {
-        const nested = parseSafeYamlBlock(lines, i, blockIndent + 1, depth + 1);
-        if (!nested) {
-          return null;
-        }
-        if (!FORBIDDEN_KEYS.has(kv.key)) {
-          obj[kv.key] = nested.value;
-        }
-        i = nested.nextIdx;
-      } else if (!FORBIDDEN_KEYS.has(kv.key)) {
-        obj[kv.key] = "";
-      }
-    } else {
-      const scalar = parseYamlScalar(kv.rest);
-      if (!scalar.ok) {
-        return null;
-      }
-      if (!FORBIDDEN_KEYS.has(kv.key)) {
-        obj[kv.key] = scalar.value;
-      }
+    const parsedVal = parseYamlValueFromRest(
+      lines,
+      i,
+      blockIndent,
+      kv.rest,
+      depth,
+    );
+    if (!parsedVal) {
+      return null;
     }
+    if (!FORBIDDEN_KEYS.has(kv.key)) {
+      obj[kv.key] = parsedVal.value;
+    }
+    i = parsedVal.nextIdx;
   }
   return { value: obj, nextIdx: i };
 }
 
 function parseSafeLegacyYaml(raw: string): Record<string, unknown> | null {
-  const indentedLines: IndentedLine[] = [];
+  const rawLines: RawYamlLine[] = [];
   for (const rawLine of raw.split(/\r?\n/)) {
     const trimmed = rawLine.trim();
-    if (trimmed === "" || trimmed.startsWith("#")) {
+    if (trimmed === "") {
+      rawLines.push({
+        raw: rawLine,
+        indent: 0,
+        text: "",
+        isBlank: true,
+        isComment: false,
+      });
       continue;
     }
     let indent = 0;
@@ -322,20 +562,30 @@ function parseSafeLegacyYaml(raw: string): Record<string, unknown> | null {
     if (indent < rawLine.length && rawLine[indent] === "\t") {
       return null;
     }
-    indentedLines.push({ indent, text: trimmed });
+    rawLines.push({
+      raw: rawLine,
+      indent,
+      text: trimmed,
+      isBlank: false,
+      isComment: trimmed.startsWith("#"),
+    });
   }
 
-  if (indentedLines.length === 0) {
+  const firstSig = nextSignificantIndex(rawLines, 0);
+  if (firstSig >= rawLines.length) {
     return {};
   }
-  if (indentedLines[0].indent !== 0) {
+  if (rawLines[firstSig].indent !== 0) {
     return null;
   }
 
-  const parsed = parseSafeYamlBlock(indentedLines, 0, 0, 0);
+  const parsed = parseSafeYamlBlock(rawLines, firstSig, 0, 0);
+  if (!parsed) {
+    return null;
+  }
+  const trailingSig = nextSignificantIndex(rawLines, parsed.nextIdx);
   if (
-    !parsed ||
-    parsed.nextIdx !== indentedLines.length ||
+    trailingSig !== rawLines.length ||
     parsed.value === null ||
     typeof parsed.value !== "object" ||
     Array.isArray(parsed.value)
@@ -362,8 +612,8 @@ function parseFrontMatterBlock(raw: string): Record<string, unknown> | null {
     }
     return sanitizeValue(parsed) as Record<string, unknown>;
   } catch {
-    // Fallback for legacy key:value/list YAML bios stored before JSON frontmatter.
-    return parseSafeLegacyYaml(trimmed);
+    // Fallback for legacy key:value/list/block-scalar YAML bios stored before JSON frontmatter.
+    return parseSafeLegacyYaml(raw);
   }
 }
 
@@ -373,6 +623,62 @@ export function serializeWithFrontMatter<T extends object>(
 ): string {
   const json = JSON.stringify(data ?? {}, null, 2);
   return `---\n${json}\n---\n${main}`;
+}
+
+export function tryDeserializeWithFrontMatter<U extends z.ZodType>({
+  serialized,
+  schema,
+  defaultValue,
+  contentFieldName = "content",
+}: {
+  serialized: string;
+  schema: U;
+  defaultValue?: z.infer<U>;
+  contentFieldName?: string;
+}): { data: z.infer<U>; ok: boolean } {
+  const fallback = (
+    splitContent: string | null,
+    ok: boolean,
+  ): { data: z.infer<U>; ok: boolean } => {
+    const plainResult = schema.safeParse({ [contentFieldName]: serialized });
+    if (plainResult.success) {
+      return { data: plainResult.data, ok };
+    }
+    if (splitContent !== null) {
+      const contentOnly = schema.safeParse({
+        [contentFieldName]: splitContent,
+      });
+      if (contentOnly.success) {
+        return { data: contentOnly.data, ok: false };
+      }
+    }
+    return { data: defaultValue ?? ({} as z.infer<U>), ok: false };
+  };
+
+  const split = splitFrontMatter(serialized);
+  if (!split) {
+    const looksLikeUnsupportedFence =
+      serialized.startsWith("---\n") ||
+      serialized.startsWith("---\r\n") ||
+      /^---[A-Za-z]/.test(serialized);
+    return fallback(null, !looksLikeUnsupportedFence);
+  }
+
+  const parsedData = parseFrontMatterBlock(split.frontMatter);
+  if (parsedData === null) {
+    return fallback(split.content, false);
+  }
+
+  const result = schema.safeParse({
+    ...parsedData,
+    [contentFieldName]: split.content,
+  });
+
+  if (!result.success) {
+    return { data: defaultValue ?? ({} as z.infer<U>), ok: false };
+  }
+
+  return { data: result.data, ok: true };
 }
 
 export function deserializeWithFrontMatter<U extends z.ZodType>({
@@ -386,32 +692,10 @@ export function deserializeWithFrontMatter<U extends z.ZodType>({
   defaultValue?: z.infer<U>;
   contentFieldName?: string;
 }): z.infer<U> {
-  const fallback = (): z.infer<U> => {
-    const plainResult = schema.safeParse({ [contentFieldName]: serialized });
-    if (plainResult.success) {
-      return plainResult.data;
-    }
-    return defaultValue ?? ({} as z.infer<U>);
-  };
-
-  const split = splitFrontMatter(serialized);
-  if (!split) {
-    return fallback();
-  }
-
-  const parsedData = parseFrontMatterBlock(split.frontMatter);
-  if (parsedData === null) {
-    return fallback();
-  }
-
-  const result = schema.safeParse({
-    ...parsedData,
-    [contentFieldName]: split.content,
-  });
-
-  if (!result.success) {
-    return defaultValue ?? ({} as z.infer<U>);
-  }
-
-  return result.data;
+  return tryDeserializeWithFrontMatter({
+    serialized,
+    schema,
+    defaultValue,
+    contentFieldName,
+  }).data;
 }

@@ -150,7 +150,7 @@ func TestEditEventClearsOptionalImageURI(t *testing.T) {
 }
 
 func TestEditEventPreservesVenueNameAndInstructionsWhileClearingCover(t *testing.T) {
-	db, _ := ztesting.SetupTestDB(t)
+	db, sqlDB := ztesting.SetupTestDB(t)
 	auth := &ticketPaymentStubAuth{}
 	orgAuth := auth.ensureAuthUser("venue-preserve@example.com")
 	auth.user = orgAuth
@@ -333,5 +333,45 @@ func TestEditEventPreservesVenueNameAndInstructionsWhileClearingCover(t *testing
 		require.InDelta(t, 36.1, float64(afterEquator.Location.GetGeo().Lng), 1e-4)
 		require.Equal(t, "Observatory", afterEquator.Location.VenueName)
 		require.Equal(t, "North entrance", afterEquator.Location.Instructions)
+
+		// Transition custom (with LocTimezone) -> geo must clear LocTimezone.
+		customResp, err := server.CreateEvent(context.Background(), connect.NewRequest(&zenaov1.CreateEventRequest{
+			Title:       "Custom To Geo",
+			Description: "Testing loc_timezone clearing on location kind change.",
+			ImageUri:    "",
+			StartDate:   startUTC,
+			EndDate:     endUTC,
+			Capacity:    20,
+			Location: &zenaov1.EventLocation{
+				Address: &zenaov1.EventLocation_Custom{
+					Custom: &zenaov1.AddressCustom{Address: "Custom Place", Timezone: "Europe/Paris"},
+				},
+			},
+		}))
+		require.NoError(t, err)
+		_, err = server.EditEvent(context.Background(), connect.NewRequest(&zenaov1.EditEventRequest{
+			EventId:     customResp.Msg.Id,
+			Title:       "Custom To Geo Updated",
+			Description: "Now using Greenwich geo coordinates.",
+			ImageUri:    "",
+			StartDate:   startUTC,
+			EndDate:     endUTC,
+			Capacity:    20,
+			Location: &zenaov1.EventLocation{
+				Address: &zenaov1.EventLocation_Geo{
+					Geo: &zenaov1.AddressGeo{Address: "Greenwich", Lat: 51.48, Lng: 0},
+				},
+			},
+		}))
+		require.NoError(t, err)
+		afterKindChange, err := db.GetEvent(customResp.Msg.Id)
+		require.NoError(t, err)
+		require.Equal(t, "Greenwich", afterKindChange.Location.GetGeo().Address)
+		require.Equal(t, float32(0), afterKindChange.Location.GetGeo().Lng)
+		require.Nil(t, afterKindChange.Location.GetCustom())
+		var persistedLocTimezone string
+		err = sqlDB.QueryRow("SELECT loc_timezone FROM events WHERE id = ?", customResp.Msg.Id).Scan(&persistedLocTimezone)
+		require.NoError(t, err)
+		require.Equal(t, "", persistedLocTimezone, "custom->geo edit must clear loc_timezone column")
 	})
 }

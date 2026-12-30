@@ -9,6 +9,7 @@ import {
 import {
   deserializeWithFrontMatter,
   serializeWithFrontMatter,
+  tryDeserializeWithFrontMatter,
 } from "./serialization";
 import { isSafeHttpUrl } from "./uris";
 
@@ -324,6 +325,151 @@ assert.deepEqual(xssParsed, xssDefault);
     }).success,
     false,
   );
+}
+
+// 9. Historical js-yaml / gray-matter folded (>-) and literal (|-) block scalars
+//    must round-trip cleanly on both community and profile records without data loss.
+{
+  const longDescription = "A".repeat(920);
+  const foldedShortDescription =
+    "A long historical community tagline wrapped across multiple lines by js-yaml when exceeding eighty columns.";
+  const historicalCommunityYaml = [
+    "---",
+    "shortDescription: >-",
+    "  A long historical community tagline wrapped across multiple lines by js-yaml",
+    "  when exceeding eighty columns.",
+    "portfolio: []",
+    "socialMediaLinks:",
+    "  - url: https://zenao.io",
+    "---",
+    longDescription,
+  ].join("\n");
+
+  const decodedCommunity = tryDeserializeWithFrontMatter({
+    serialized: historicalCommunityYaml,
+    schema: communityDetailsSchema,
+    defaultValue: {
+      description: "",
+      shortDescription: "",
+      portfolio: [],
+      socialMediaLinks: [],
+    },
+    contentFieldName: "description",
+  });
+
+  assert.equal(decodedCommunity.ok, true);
+  assert.equal(decodedCommunity.data.description.length, 920);
+  assert.equal(decodedCommunity.data.description, longDescription);
+  assert.equal(decodedCommunity.data.shortDescription, foldedShortDescription);
+  assert.deepEqual(decodedCommunity.data.socialMediaLinks, [
+    { url: "https://zenao.io" },
+  ]);
+
+  // Simulate adding one portfolio item and re-serializing (must preserve all fields).
+  const resavedCommunity = serializeWithFrontMatter(
+    decodedCommunity.data.description,
+    {
+      shortDescription: decodedCommunity.data.shortDescription,
+      portfolio: [
+        ...decodedCommunity.data.portfolio,
+        {
+          id: "11111111-1111-4111-8111-111111111111",
+          name: "New Clip",
+          type: "image" as const,
+          uri: "https://zenao.io/clip.png",
+          uploadedAt: new Date("2026-12-29T00:00:00.000Z"),
+        },
+      ],
+      socialMediaLinks: decodedCommunity.data.socialMediaLinks,
+    },
+  );
+  const reloadedCommunity = tryDeserializeWithFrontMatter({
+    serialized: resavedCommunity,
+    schema: communityDetailsSchema,
+    contentFieldName: "description",
+  });
+  assert.equal(reloadedCommunity.ok, true);
+  assert.equal(reloadedCommunity.data.description.length, 920);
+  assert.equal(reloadedCommunity.data.shortDescription, foldedShortDescription);
+  assert.equal(reloadedCommunity.data.portfolio.length, 1);
+  assert.equal(reloadedCommunity.data.socialMediaLinks.length, 1);
+
+  const longBio = "B".repeat(920);
+  const historicalProfileYaml = [
+    "---",
+    "shortBio: >-",
+    "  Building resilient open event infrastructure for autonomous communities",
+    "  across Europe and beyond.",
+    "location: Paris, France",
+    "bannerUri: https://zenao.io/banner.png",
+    "socialMediaLinks:",
+    "  - url: https://samourai.world",
+    "experiences:",
+    "  - title: Principal Architect",
+    "    description: |-",
+    "      Line one of experience.",
+    "      Line two of experience.",
+    "    current: true",
+    "    start:",
+    "      month: 1",
+    "      year: 2024",
+    "    organization: Samourai Coop",
+    "skills:",
+    "  - name: Systems",
+    "portfolio: []",
+    "---",
+    longBio,
+  ].join("\n");
+
+  const decodedProfile = tryDeserializeWithFrontMatter({
+    serialized: historicalProfileYaml,
+    schema: profileDetailsSchema,
+    defaultValue: {
+      bio: "",
+      socialMediaLinks: [],
+      location: "",
+      shortBio: "",
+      bannerUri: "",
+      experiences: [],
+      skills: [],
+      portfolio: [],
+    },
+    contentFieldName: "bio",
+  });
+
+  assert.equal(decodedProfile.ok, true);
+  assert.equal(decodedProfile.data.bio.length, 920);
+  assert.equal(
+    decodedProfile.data.shortBio,
+    "Building resilient open event infrastructure for autonomous communities across Europe and beyond.",
+  );
+  assert.equal(decodedProfile.data.socialMediaLinks.length, 1);
+  assert.equal(
+    decodedProfile.data.experiences[0].description,
+    "Line one of experience.\nLine two of experience.",
+  );
+
+  // Unparseable frontmatter exceeding the 1,000-char bio limit MUST report ok: false
+  // so destructive portfolio saves abort, while still preserving the body for display.
+  const corruptedFrontMatter = `---\n!!js/function >\n  function() { return "${"x".repeat(120)}"; }\n---\n${longBio}`;
+  const failedDecode = tryDeserializeWithFrontMatter({
+    serialized: corruptedFrontMatter,
+    schema: profileDetailsSchema,
+    defaultValue: {
+      bio: "",
+      socialMediaLinks: [],
+      location: "",
+      shortBio: "",
+      bannerUri: "",
+      experiences: [],
+      skills: [],
+      portfolio: [],
+    },
+    contentFieldName: "bio",
+  });
+  assert.equal(failedDecode.ok, false);
+  // Even on failure, plain content body is preserved safely for read display.
+  assert.equal(failedDecode.data.bio, longBio);
 }
 
 console.log("serialization-spec: all assertions passed");

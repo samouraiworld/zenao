@@ -8,8 +8,8 @@ import {
   communityUserRoles,
 } from "@/lib/queries/community";
 import {
-  deserializeWithFrontMatter,
   serializeWithFrontMatter,
+  tryDeserializeWithFrontMatter,
 } from "@/lib/serialization";
 import {
   CommunityDetails,
@@ -53,7 +53,10 @@ export default function CommunityPortfolio({
   );
   const isAdmin = userRoles.includes("administrator");
 
-  const { portfolio, ...otherDetails } = deserializeWithFrontMatter({
+  const {
+    data: { portfolio, ...otherDetails },
+    ok: decodedOk,
+  } = tryDeserializeWithFrontMatter({
     contentFieldName: "description",
     schema: communityDetailsSchema,
     serialized: communityInfo?.description ?? "",
@@ -71,6 +74,11 @@ export default function CommunityPortfolio({
     newPortfolio: PortfolioItem[],
     itemType: "image" | "audio" | "video",
   ) => {
+    if (!decodedOk) {
+      throw new Error(
+        "Refusing to overwrite community description because existing metadata could not be decoded safely.",
+      );
+    }
     const token = await getToken();
     if (!token) throw new Error("invalid clerk token");
 

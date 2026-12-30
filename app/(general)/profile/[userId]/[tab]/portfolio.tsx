@@ -7,8 +7,8 @@ import { useEditUserProfile } from "@/lib/mutations/profile";
 import { profileOptions } from "@/lib/queries/profile";
 import { userInfoOptions } from "@/lib/queries/user";
 import {
-  deserializeWithFrontMatter,
   serializeWithFrontMatter,
+  tryDeserializeWithFrontMatter,
 } from "@/lib/serialization";
 import {
   PortfolioItem,
@@ -40,7 +40,7 @@ export default function ProfilePortfolio({ userId }: ProfilePortfolioProps) {
 
   const { data: consultedProfile } = useSuspenseQuery(profileOptions(userId));
 
-  const profile = deserializeWithFrontMatter({
+  const { data: profile, ok: decodedOk } = tryDeserializeWithFrontMatter({
     serialized: consultedProfile?.bio ?? "",
     schema: profileDetailsSchema,
     defaultValue: {
@@ -61,6 +61,11 @@ export default function ProfilePortfolio({ userId }: ProfilePortfolioProps) {
   const { editUser } = useEditUserProfile();
 
   const onSave = async (newPortfolio: PortfolioItem[]) => {
+    if (!decodedOk) {
+      throw new Error(
+        "Refusing to overwrite profile bio because existing metadata could not be decoded safely.",
+      );
+    }
     const token = await getToken();
     if (!token) throw new Error("invalid clerk token");
 
