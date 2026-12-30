@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { z } from "zod";
 import {
-  deserializeWithFrontMatter,
-  serializeWithFrontMatter,
-} from "./serialization";
-import {
   communityDetailsSchema,
   communityFormSchema,
   profileDetailsSchema,
   userFormSchema,
 } from "../types/schemas";
+import {
+  deserializeWithFrontMatter,
+  serializeWithFrontMatter,
+} from "./serialization";
 import { isSafeHttpUrl } from "./uris";
 
 const testProfileSchema = z.object({
