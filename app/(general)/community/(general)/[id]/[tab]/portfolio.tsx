@@ -8,6 +8,8 @@ import {
   communityInfo as communityInfoQuery,
   communityUserRoles,
 } from "@/lib/queries/community";
+import { buildQueryHeaders } from "@/lib/queries/build-query-headers";
+import { useHeaderBuilder } from "@/hooks/use-header-builder";
 import {
   serializeWithFrontMatter,
   tryDeserializeWithFrontMatter,
@@ -44,6 +46,7 @@ export default function CommunityPortfolio({
   communityId,
 }: CommunityPortfolioProps) {
   const { getToken, userId } = useAuth();
+  const { isTeamContext, activeAccount } = useHeaderBuilder();
   const queryClient = useQueryClient();
   const { trackEvent } = useAnalyticsEvents();
   const { data: userInfo } = useSuspenseQuery(
@@ -121,11 +124,13 @@ export default function CommunityPortfolio({
     const token = await getToken();
     if (!token) throw new Error("invalid clerk token");
 
-    // Fetch fresh administrator emails directly (never deduplicated with an older
-    // in-flight query) so stale cached emails cannot overwrite newer administrators.
+    // Fetch fresh administrator emails directly with team actor headers
+    // so team-run communities succeed and stale cached emails cannot overwrite newer admins.
+    const teamHeaderId =
+      isTeamContext && activeAccount?.id ? activeAccount.id : undefined;
     const adminsRes = await zenaoClient.getCommunityAdministrators(
       { communityId },
-      { headers: { Authorization: `Bearer ${token}` } },
+      { headers: buildQueryHeaders(token, teamHeaderId) },
     );
     const freshAdministrators = adminsRes.administrators;
 
@@ -175,10 +180,6 @@ export default function CommunityPortfolio({
       token,
       description,
     });
-    queryClient.setQueryData(
-      ["communityAdmins", communityId],
-      freshAdministrators,
-    );
 
     trackEvent("PortfolioUpdated", {
       props: {

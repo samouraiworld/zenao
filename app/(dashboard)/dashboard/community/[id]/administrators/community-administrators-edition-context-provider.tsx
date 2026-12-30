@@ -16,11 +16,13 @@ import { useTranslations } from "next-intl";
 import { useDebouncedCallback } from "use-debounce";
 import { useToast } from "@/hooks/use-toast";
 import { useAnalyticsEvents } from "@/hooks/use-analytics-events";
+import { useHeaderBuilder } from "@/hooks/use-header-builder";
 import { useEditCommunity } from "@/lib/mutations/community-edit";
 import {
   communityAdministrators,
   communityInfo as communityInfoQuery,
 } from "@/lib/queries/community";
+import { buildQueryHeaders } from "@/lib/queries/build-query-headers";
 import { SafeCommunityInfo } from "@/types/schemas";
 import { captureException } from "@/lib/report";
 import { useDashboardCommunityContext } from "@/components/providers/dashboard-community-context-provider";
@@ -40,6 +42,10 @@ interface CommunityAdministratorsEditionContextType {
 const CommunityAdministratorsEditionContext =
   createContext<CommunityAdministratorsEditionContextType>({} as never);
 
+function normalizeEmailKey(email: string): string {
+  return email.trim().toLowerCase();
+}
+
 export function CommunityAdministratorsEditionContextProvider({
   children,
 }: CommunityAdministratorsEditionContextProviderProps) {
@@ -48,6 +54,7 @@ export function CommunityAdministratorsEditionContextProvider({
   const { toast } = useToast();
   const { trackEvent } = useAnalyticsEvents();
   const { getToken } = useAuth();
+  const { isTeamContext, activeAccount } = useHeaderBuilder();
   const queryClient = useQueryClient();
   const { mutateAsync: editCommunity } = useEditCommunity();
 
@@ -55,17 +62,22 @@ export function CommunityAdministratorsEditionContextProvider({
     communityAdministrators(communityId, getToken),
   );
 
-  const pendingDeletesRef = useRef<Set<string>>(new Set());
-  const pendingAddsRef = useRef<Set<string>>(new Set());
+  const intentSeqRef = useRef(0);
+  const pendingDeletesRef = useRef<Map<string, number>>(new Map());
+  const pendingAddsRef = useRef<Map<string, { email: string; seq: number }>>(
+    new Map(),
+  );
   const mutationChainRef = useRef<Promise<void>>(Promise.resolve());
 
   const applyPendingChanges = useCallback((base: readonly string[]) => {
     const filtered = base.filter(
-      (email) => !pendingDeletesRef.current.has(email),
+      (email) => !pendingDeletesRef.current.has(normalizeEmailKey(email)),
     );
-    for (const added of pendingAddsRef.current) {
-      if (!filtered.includes(added)) {
-        filtered.push(added);
+    const existingKeys = new Set(filtered.map(normalizeEmailKey));
+    for (const [key, entry] of pendingAddsRef.current.entries()) {
+      if (!existingKeys.has(key)) {
+        filtered.push(entry.email);
+        existingKeys.add(key);
       }
     }
     return filtered;
@@ -89,33 +101,44 @@ export function CommunityAdministratorsEditionContextProvider({
     return run;
   }, []);
 
+  const fetchLiveCommunity = useCallback(async () => {
+    const res = await zenaoClient.getCommunity({ communityId });
+    if (res?.community) {
+      return res.community;
+    }
+    return (
+      queryClient.getQueryData<SafeCommunityInfo>(
+        communityInfoQuery(communityId).queryKey,
+      ) ?? communityInfo
+    );
+  }, [communityId, communityInfo, queryClient]);
+
   const flushPendingDeletes = useCallback(() => {
     return enqueueMutation(async () => {
-      const toDelete = new Set(pendingDeletesRef.current);
-      if (toDelete.size === 0) {
+      const snapshot = Array.from(pendingDeletesRef.current.entries());
+      if (snapshot.length === 0) {
         return;
       }
+      const deleteKeys = new Set(snapshot.map(([key]) => key));
       try {
         const token = await getToken();
         if (!token) {
           throw new Error("Authentication token is missing");
         }
 
-        // Fetch fresh administrator emails directly, then subtract pending revocations
-        // so concurrent additions by other admins are preserved and queued revocations
-        // are never cancelled by prior refetches.
-        const adminsRes = await zenaoClient.getCommunityAdministrators(
-          { communityId },
-          { headers: { Authorization: `Bearer ${token}` } },
-        );
-        const nextAdministrators = adminsRes.administrators.filter(
-          (email) => !toDelete.has(email),
-        );
+        const teamHeaderId =
+          isTeamContext && activeAccount?.id ? activeAccount.id : undefined;
+        const [adminsRes, liveCommunity] = await Promise.all([
+          zenaoClient.getCommunityAdministrators(
+            { communityId },
+            { headers: buildQueryHeaders(token, teamHeaderId) },
+          ),
+          fetchLiveCommunity(),
+        ]);
 
-        const liveCommunity =
-          queryClient.getQueryData<SafeCommunityInfo>(
-            communityInfoQuery(communityId).queryKey,
-          ) ?? communityInfo;
+        const nextAdministrators = adminsRes.administrators.filter(
+          (email) => !deleteKeys.has(normalizeEmailKey(email)),
+        );
 
         await editCommunity({
           token,
@@ -127,14 +150,17 @@ export function CommunityAdministratorsEditionContextProvider({
           administrators: nextAdministrators,
         });
 
-        for (const email of toDelete) {
-          pendingDeletesRef.current.delete(email);
+        for (const [key, seq] of snapshot) {
+          if (pendingDeletesRef.current.get(key) === seq) {
+            pendingDeletesRef.current.delete(key);
+          }
         }
-        queryClient.setQueryData(
-          ["communityAdmins", communityId],
-          nextAdministrators,
-        );
-        setAdministrators(applyPendingChanges(nextAdministrators));
+        const canonicalAdmins =
+          queryClient.getQueryData<string[]>([
+            "communityAdmins",
+            communityId,
+          ]) ?? nextAdministrators;
+        setAdministrators(applyPendingChanges(canonicalAdmins));
         trackEvent("CommunityEdited", {
           props: {
             communityId,
@@ -144,8 +170,10 @@ export function CommunityAdministratorsEditionContextProvider({
           title: t("toast-administrator-management-success"),
         });
       } catch (err) {
-        for (const email of toDelete) {
-          pendingDeletesRef.current.delete(email);
+        for (const [key, seq] of snapshot) {
+          if (pendingDeletesRef.current.get(key) === seq) {
+            pendingDeletesRef.current.delete(key);
+          }
         }
         const fallback =
           queryClient.getQueryData<string[]>([
@@ -161,13 +189,15 @@ export function CommunityAdministratorsEditionContextProvider({
       }
     });
   }, [
+    activeAccount?.id,
     administrators,
     applyPendingChanges,
     communityId,
-    communityInfo,
     editCommunity,
     enqueueMutation,
+    fetchLiveCommunity,
     getToken,
+    isTeamContext,
     queryClient,
     t,
     toast,
@@ -182,19 +212,34 @@ export function CommunityAdministratorsEditionContextProvider({
     setAdministrators(applyPendingChanges(administrators));
   }, [administrators, applyPendingChanges]);
 
+  useEffect(() => {
+    const pendingDeletes = pendingDeletesRef.current;
+    return () => {
+      if (pendingDeletes.size > 0) {
+        void deleteDebounced.flush();
+      }
+    };
+  }, [deleteDebounced]);
+
   const onDelete = (email: string) => {
-    pendingAddsRef.current.delete(email);
-    pendingDeletesRef.current.add(email);
-    setAdministrators((prev) => prev.filter((admin) => admin !== email));
+    const key = normalizeEmailKey(email);
+    const seq = ++intentSeqRef.current;
+    pendingAddsRef.current.delete(key);
+    pendingDeletesRef.current.set(key, seq);
+    setAdministrators((prev) =>
+      prev.filter((admin) => normalizeEmailKey(admin) !== key),
+    );
     deleteDebounced();
   };
 
   const onAdd = async (email: string) => {
-    pendingDeletesRef.current.delete(email);
-    pendingAddsRef.current.add(email);
+    const key = normalizeEmailKey(email);
+    const seq = ++intentSeqRef.current;
+    pendingDeletesRef.current.delete(key);
+    pendingAddsRef.current.set(key, { email, seq });
     startTransition(async () => {
       setOptimisticAdministrators(
-        localAdministrators.includes(email)
+        localAdministrators.some((admin) => normalizeEmailKey(admin) === key)
           ? localAdministrators
           : [...localAdministrators, email],
       );
@@ -205,18 +250,21 @@ export function CommunityAdministratorsEditionContextProvider({
             throw new Error("Authentication token is missing");
           }
 
-          const adminsRes = await zenaoClient.getCommunityAdministrators(
-            { communityId },
-            { headers: { Authorization: `Bearer ${token}` } },
-          );
-          const nextAdministrators = adminsRes.administrators.includes(email)
+          const teamHeaderId =
+            isTeamContext && activeAccount?.id ? activeAccount.id : undefined;
+          const [adminsRes, liveCommunity] = await Promise.all([
+            zenaoClient.getCommunityAdministrators(
+              { communityId },
+              { headers: buildQueryHeaders(token, teamHeaderId) },
+            ),
+            fetchLiveCommunity(),
+          ]);
+
+          const nextAdministrators = adminsRes.administrators.some(
+            (admin) => normalizeEmailKey(admin) === key,
+          )
             ? adminsRes.administrators
             : [...adminsRes.administrators, email];
-
-          const liveCommunity =
-            queryClient.getQueryData<SafeCommunityInfo>(
-              communityInfoQuery(communityId).queryKey,
-            ) ?? communityInfo;
 
           await editCommunity({
             token,
@@ -228,12 +276,15 @@ export function CommunityAdministratorsEditionContextProvider({
             administrators: nextAdministrators,
           });
 
-          pendingAddsRef.current.delete(email);
-          queryClient.setQueryData(
-            ["communityAdmins", communityId],
-            nextAdministrators,
-          );
-          setAdministrators(applyPendingChanges(nextAdministrators));
+          if (pendingAddsRef.current.get(key)?.seq === seq) {
+            pendingAddsRef.current.delete(key);
+          }
+          const canonicalAdmins =
+            queryClient.getQueryData<string[]>([
+              "communityAdmins",
+              communityId,
+            ]) ?? nextAdministrators;
+          setAdministrators(applyPendingChanges(canonicalAdmins));
           trackEvent("CommunityEdited", {
             props: {
               communityId,
@@ -243,7 +294,9 @@ export function CommunityAdministratorsEditionContextProvider({
             title: t("toast-administrator-management-success"),
           });
         } catch (err) {
-          pendingAddsRef.current.delete(email);
+          if (pendingAddsRef.current.get(key)?.seq === seq) {
+            pendingAddsRef.current.delete(key);
+          }
           const fallback =
             queryClient.getQueryData<string[]>([
               "communityAdmins",

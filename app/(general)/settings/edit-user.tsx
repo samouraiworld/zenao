@@ -125,8 +125,13 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
     initialRevision,
   );
   const expectedPostSaveRevisionRef = useRef<string | null>(null);
+  const isSavingRef = useRef(false);
+  const [saveCycle, setSaveCycle] = useState(0);
 
   useEffect(() => {
+    if (isSavingRef.current) {
+      return;
+    }
     if (
       decodedOk &&
       expectedPostSaveRevisionRef.current !== null &&
@@ -154,7 +159,7 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
       syncedRevisionRef.current = recordRevision;
       setSyncedRevision(recordRevision);
     }
-  }, [decodedOk, recordRevision, defaultValues, form, isDirty]);
+  }, [decodedOk, recordRevision, defaultValues, form, isDirty, saveCycle]);
 
   const { toast } = useToast();
   const t = useTranslations("settings");
@@ -163,6 +168,7 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
 
   const onSubmit = async (values: UserFormSchemaType) => {
     const submittedRawValues = structuredClone(form.getValues());
+    isSavingRef.current = true;
     try {
       const expectedRevision = recordRevision;
       if (
@@ -271,18 +277,22 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
           expectedPostSaveRevisionRef.current = ownSavedRevision;
         }
         const draftSnapshot = structuredClone(currentRawValues);
-        form.reset(values, { keepDirty: false });
+        form.reset(values, { keepValues: true, keepIsValid: true });
         for (const key of Object.keys(
           draftSnapshot,
         ) as (keyof UserFormSchemaType)[]) {
-          if (
-            !areFormValuesEqual(draftSnapshot[key], submittedRawValues[key])
-          ) {
-            form.setValue(key, draftSnapshot[key] as never, {
+          const changed = !areFormValuesEqual(
+            draftSnapshot[key],
+            submittedRawValues[key],
+          );
+          form.setValue(
+            key,
+            (changed ? draftSnapshot[key] : values[key]) as never,
+            {
               shouldDirty: true,
               shouldValidate: true,
-            });
-          }
+            },
+          );
         }
       } else {
         expectedPostSaveRevisionRef.current = null;
@@ -297,6 +307,9 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
         variant: "destructive",
         title: t("toast-error"),
       });
+    } finally {
+      isSavingRef.current = false;
+      setSaveCycle((c) => c + 1);
     }
   };
 

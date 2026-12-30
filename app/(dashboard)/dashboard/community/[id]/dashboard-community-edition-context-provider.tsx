@@ -38,7 +38,9 @@ import {
   communityAdministrators,
   communityInfo as communityInfoQuery,
 } from "@/lib/queries/community";
+import { buildQueryHeaders } from "@/lib/queries/build-query-headers";
 import { useEditCommunity } from "@/lib/mutations/community-edit";
+import { useHeaderBuilder } from "@/hooks/use-header-builder";
 import { captureException } from "@/lib/report";
 import { zenaoClient } from "@/lib/zenao-client";
 import { useDashboardCommunityContext } from "@/components/providers/dashboard-community-context-provider";
@@ -61,6 +63,7 @@ export default function DashboardCommunityEditionContextProvider({
   children,
 }: DashboardCommunityEditionContextProps) {
   const { getToken } = useAuth();
+  const { isTeamContext, activeAccount } = useHeaderBuilder();
   const queryClient = useQueryClient();
   const formRef = useRef<HTMLFormElement>(null);
   const { communityId, communityInfo } = useDashboardCommunityContext();
@@ -144,8 +147,13 @@ export default function DashboardCommunityEditionContextProvider({
     initialRevision,
   );
   const expectedPostSaveRevisionRef = useRef<string | null>(null);
+  const isSavingRef = useRef(false);
+  const [saveCycle, setSaveCycle] = useState(0);
 
   useEffect(() => {
+    if (isSavingRef.current) {
+      return;
+    }
     if (
       decodedOk &&
       expectedPostSaveRevisionRef.current !== null &&
@@ -173,7 +181,7 @@ export default function DashboardCommunityEditionContextProvider({
       syncedRevisionRef.current = recordRevision;
       setSyncedRevision(recordRevision);
     }
-  }, [decodedOk, recordRevision, defaultValues, form, isDirty]);
+  }, [decodedOk, recordRevision, defaultValues, form, isDirty, saveCycle]);
 
   const isSubmittable = useMemo(
     () => decodedOk && syncedRevision === recordRevision && isValid && isDirty,
@@ -186,6 +194,7 @@ export default function DashboardCommunityEditionContextProvider({
 
   const save = (values: CommunityFormSchemaType) => {
     const submittedRawValues = structuredClone(form.getValues());
+    isSavingRef.current = true;
     startTransition(async () => {
       try {
         const expectedRevision = recordRevision;
@@ -206,11 +215,13 @@ export default function DashboardCommunityEditionContextProvider({
         const token = await getToken();
         if (!token) throw new Error("invalid clerk token");
 
-        // Fetch fresh administrator emails directly so stale cached emails
-        // cannot overwrite newly added administrators.
+        // Fetch fresh administrator emails directly with team actor headers
+        // so team-run communities succeed and stale cached emails cannot overwrite newer admins.
+        const teamHeaderId =
+          isTeamContext && activeAccount?.id ? activeAccount.id : undefined;
         const freshAdminsRes = await zenaoClient.getCommunityAdministrators(
           { communityId },
-          { headers: { Authorization: `Bearer ${token}` } },
+          { headers: buildQueryHeaders(token, teamHeaderId) },
         );
         const freshAdministrators = freshAdminsRes.administrators;
 
@@ -273,24 +284,25 @@ export default function DashboardCommunityEditionContextProvider({
           bannerUri: values.bannerUri,
           administrators: freshAdministrators,
         });
-        queryClient.setQueryData(
-          ["communityAdmins", communityId],
-          freshAdministrators,
-        );
         trackEvent("CommunityEdited", {
           props: {
             communityId,
           },
         });
+        const canonicalAdmins =
+          queryClient.getQueryData<string[]>([
+            "communityAdmins",
+            communityId,
+          ]) ?? freshAdministrators;
         const savedValues: CommunityFormSchemaType = {
           ...values,
-          administrators: freshAdministrators.map((email) => ({ email })),
+          administrators: canonicalAdmins.map((email) => ({ email })),
         };
         const ownSavedRevision = buildCommunityRevision({
           displayName: savedValues.displayName,
           avatarUri: savedValues.avatarUri,
           bannerUri: savedValues.bannerUri,
-          administrators: freshAdministrators,
+          administrators: canonicalAdmins,
           administratorIds: communityInfo.administrators,
           serializedDescription: description,
         });
@@ -310,18 +322,22 @@ export default function DashboardCommunityEditionContextProvider({
             expectedPostSaveRevisionRef.current = ownSavedRevision;
           }
           const draftSnapshot = structuredClone(currentRawValues);
-          form.reset(savedValues, { keepDirty: false });
+          form.reset(savedValues, { keepValues: true, keepIsValid: true });
           for (const key of Object.keys(
             draftSnapshot,
           ) as (keyof CommunityFormSchemaType)[]) {
-            if (
-              !areFormValuesEqual(draftSnapshot[key], submittedRawValues[key])
-            ) {
-              form.setValue(key, draftSnapshot[key] as never, {
+            const changed = !areFormValuesEqual(
+              draftSnapshot[key],
+              submittedRawValues[key],
+            );
+            form.setValue(
+              key,
+              (changed ? draftSnapshot[key] : savedValues[key]) as never,
+              {
                 shouldDirty: true,
                 shouldValidate: true,
-              });
-            }
+              },
+            );
           }
         } else {
           expectedPostSaveRevisionRef.current = null;
@@ -334,6 +350,9 @@ export default function DashboardCommunityEditionContextProvider({
           variant: "destructive",
           title: t("update-failure"),
         });
+      } finally {
+        isSavingRef.current = false;
+        setSaveCycle((c) => c + 1);
       }
     });
   };
