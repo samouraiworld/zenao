@@ -193,32 +193,29 @@ func (g *gormZenaoDB) EditEventWithPasswordHash(eventID string, organizersIDs []
 		return nil, err
 	}
 
-	updates := map[string]any{
-		"title":               evt.Title,
-		"description":         evt.Description,
-		"image_uri":           evt.ImageURI,
-		"start_date":          evt.StartDate,
-		"end_date":            evt.EndDate,
-		"ticket_price":        evt.TicketPrice,
-		"capacity":            evt.Capacity,
-		"discoverable":        evt.Discoverable,
-		"loc_venue_name":      evt.LocVenueName,
-		"loc_kind":            evt.LocKind,
-		"loc_address":         evt.LocAddress,
-		"loc_instructions":    evt.LocInstructions,
-		"loc_timezone":        evt.LocTimezone,
-		"loc_lat":             evt.LocLat,
-		"loc_lng":             evt.LocLng,
-		"ics_sequence_number": gorm.Expr("ics_sequence_number + ?", 1),
-	}
-	if req.UpdatePassword {
-		updates["password_hash"] = passwordHash
-	}
-	if req.Timezone != nil {
-		updates["timezone"] = *req.Timezone
+	if err := g.db.Model(&Event{}).Where("id = ?", evtIDInt).Updates(evt).Error; err != nil {
+		return nil, err
 	}
 
-	if err := g.db.Model(&Event{}).Where("id = ?", evtIDInt).Updates(updates).Error; err != nil {
+	// Explicitly persist zero-value fields that GORM struct Updates omits
+	// (while preserving omitted optional metadata like loc_venue_name and loc_instructions).
+	zeroUpdates := map[string]any{
+		"ics_sequence_number": gorm.Expr("ics_sequence_number + ?", 1),
+	}
+	if evt.ImageURI == "" {
+		zeroUpdates["image_uri"] = ""
+	}
+	if !req.Discoverable {
+		zeroUpdates["discoverable"] = false
+	}
+	if req.UpdatePassword && passwordHash == "" {
+		zeroUpdates["password_hash"] = ""
+	}
+	if req.Timezone != nil && *req.Timezone == "" {
+		zeroUpdates["timezone"] = ""
+	}
+
+	if err := g.db.Model(&Event{}).Where("id = ?", evtIDInt).Updates(zeroUpdates).Error; err != nil {
 		return nil, err
 	}
 

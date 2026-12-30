@@ -148,3 +148,114 @@ func TestEditEventClearsOptionalImageURI(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "", getResp.Msg.Event.ImageUri)
 }
+
+func TestEditEventPreservesVenueNameAndInstructionsWhileClearingCover(t *testing.T) {
+	db, _ := ztesting.SetupTestDB(t)
+	auth := &ticketPaymentStubAuth{}
+	orgAuth := auth.ensureAuthUser("venue-preserve@example.com")
+	auth.user = orgAuth
+	_, err := db.CreateUser(orgAuth.ID)
+	require.NoError(t, err)
+
+	gkAuth := auth.ensureAuthUser("venue-gk@example.com")
+	_, err = db.CreateUser(gkAuth.ID)
+	require.NoError(t, err)
+
+	server := &ZenaoServer{
+		Logger: zap.NewNop(),
+		Auth:   auth,
+		DB:     db,
+	}
+
+	startUTC := uint64(time.Date(2026, 10, 15, 18, 0, 0, 0, time.UTC).Unix())
+	endUTC := uint64(time.Date(2026, 10, 15, 21, 0, 0, 0, time.UTC).Unix())
+
+	cases := []struct {
+		name     string
+		location *zenaov1.EventLocation
+		editLoc  *zenaov1.EventLocation
+	}{
+		{
+			name: "virtual",
+			location: &zenaov1.EventLocation{
+				VenueName:    "Main Auditorium Stream",
+				Instructions: "Join 10 minutes early with audio muted.",
+				Address: &zenaov1.EventLocation_Virtual{
+					Virtual: &zenaov1.AddressVirtual{Uri: "https://zenao.io/live"},
+				},
+			},
+			editLoc: &zenaov1.EventLocation{
+				Address: &zenaov1.EventLocation_Virtual{
+					Virtual: &zenaov1.AddressVirtual{Uri: "https://zenao.io/live"},
+				},
+			},
+		},
+		{
+			name: "geo",
+			location: &zenaov1.EventLocation{
+				VenueName:    "Pavillon Kodera",
+				Instructions: "Ring buzzer #4 at the courtyard gate.",
+				Address: &zenaov1.EventLocation_Geo{
+					Geo: &zenaov1.AddressGeo{Address: "10 Rue de Rivoli, Paris", Lat: 48.8566, Lng: 2.3522},
+				},
+			},
+			editLoc: &zenaov1.EventLocation{
+				Address: &zenaov1.EventLocation_Geo{
+					Geo: &zenaov1.AddressGeo{Address: "10 Rue de Rivoli, Paris", Lat: 48.8566, Lng: 2.3522},
+				},
+			},
+		},
+		{
+			name: "custom",
+			location: &zenaov1.EventLocation{
+				VenueName:    "Atelier Nord",
+				Instructions: "Enter via the rear staircase.",
+				Address: &zenaov1.EventLocation_Custom{
+					Custom: &zenaov1.AddressCustom{Address: "42 Harbor Way", Timezone: "Europe/Paris"},
+				},
+			},
+			editLoc: &zenaov1.EventLocation{
+				Address: &zenaov1.EventLocation_Custom{
+					Custom: &zenaov1.AddressCustom{Address: "42 Harbor Way", Timezone: "Europe/Paris"},
+				},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			createResp, err := server.CreateEvent(context.Background(), connect.NewRequest(&zenaov1.CreateEventRequest{
+				Title:       "Venue Metadata Event " + tc.name,
+				Description: "Testing venue metadata preservation.",
+				ImageUri:    "https://zenao.io/zenao-logo.png",
+				StartDate:   startUTC,
+				EndDate:     endUTC,
+				Capacity:    30,
+				Location:    tc.location,
+			}))
+			require.NoError(t, err)
+
+			// Title + gatekeeper + cover-clear edit omitting VenueName and Instructions
+			// (mirroring the frontend event form serializer).
+			_, err = server.EditEvent(context.Background(), connect.NewRequest(&zenaov1.EditEventRequest{
+				EventId:      createResp.Msg.Id,
+				Title:        "Venue Metadata Event Updated " + tc.name,
+				Description:  "Testing venue metadata preservation.",
+				ImageUri:     "",
+				StartDate:    startUTC,
+				EndDate:      endUTC,
+				Capacity:     30,
+				Discoverable: true,
+				Gatekeepers:  []string{"venue-gk@example.com"},
+				Location:     tc.editLoc,
+			}))
+			require.NoError(t, err)
+
+			updated, err := db.GetEvent(createResp.Msg.Id)
+			require.NoError(t, err)
+			require.Equal(t, "", updated.ImageURI, "intentional cover removal must still clear image_uri")
+			require.Equal(t, tc.location.VenueName, updated.Location.VenueName, "venueName must be preserved on unrelated edits")
+			require.Equal(t, tc.location.Instructions, updated.Location.Instructions, "instructions must be preserved on unrelated edits")
+		})
+	}
+}
