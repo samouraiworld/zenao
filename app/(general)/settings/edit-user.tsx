@@ -27,8 +27,8 @@ import {
 import SocialMediaLinks from "@/components/features/user/settings/social-media-links";
 import SkillsList from "@/components/features/user/settings/skills-list";
 import {
-  deserializeWithFrontMatter,
   serializeWithFrontMatter,
+  tryDeserializeWithFrontMatter,
 } from "@/lib/serialization";
 import { Card } from "@/components/widgets/cards/card";
 import { Tabs, TabsContent } from "@/components/shadcn/tabs";
@@ -51,21 +51,23 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
   );
   const userProfileId = userInfo?.userId || "";
   const { data: user } = useSuspenseQuery(profileOptions(userProfileId));
-  const profileDetails = deserializeWithFrontMatter({
-    serialized: user?.bio ?? "",
-    schema: profileDetailsSchema,
-    defaultValue: {
-      bio: "",
-      socialMediaLinks: [],
-      location: "",
-      shortBio: "",
-      bannerUri: "",
-      experiences: [],
-      skills: [],
-      portfolio: [],
+  const { data: profileDetails, ok: decodedOk } = tryDeserializeWithFrontMatter(
+    {
+      serialized: user?.bio ?? "",
+      schema: profileDetailsSchema,
+      defaultValue: {
+        bio: "",
+        socialMediaLinks: [],
+        location: "",
+        shortBio: "",
+        bannerUri: "",
+        experiences: [],
+        skills: [],
+        portfolio: [],
+      },
+      contentFieldName: "bio",
     },
-    contentFieldName: "bio",
-  });
+  );
 
   const defaultValues: UserFormSchemaType = {
     avatarUri: user?.avatarUri || "",
@@ -93,6 +95,11 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
 
   const onSubmit = async (values: UserFormSchemaType) => {
     try {
+      if (!decodedOk) {
+        throw new Error(
+          "Refusing to overwrite profile bio because existing metadata could not be decoded safely.",
+        );
+      }
       if (!user) {
         throw new Error("no user");
       }
@@ -237,6 +244,7 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
 
           <ButtonWithChildren
             loading={isPending}
+            disabled={isPending || !decodedOk}
             type="submit"
             className="w-full"
           >

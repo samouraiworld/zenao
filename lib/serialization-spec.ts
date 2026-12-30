@@ -450,7 +450,7 @@ assert.deepEqual(xssParsed, xssDefault);
   );
 
   // Unparseable frontmatter exceeding the 1,000-char bio limit MUST report ok: false
-  // so destructive portfolio saves abort, while still preserving the body for display.
+  // so destructive saves abort, while still preserving the body for display.
   const corruptedFrontMatter = `---\n!!js/function >\n  function() { return "${"x".repeat(120)}"; }\n---\n${longBio}`;
   const failedDecode = tryDeserializeWithFrontMatter({
     serialized: corruptedFrontMatter,
@@ -470,6 +470,280 @@ assert.deepEqual(xssParsed, xssDefault);
   assert.equal(failedDecode.ok, false);
   // Even on failure, plain content body is preserved safely for read display.
   assert.equal(failedDecode.data.bio, longBio);
+
+  // Full profile save-and-reload round trip preserves bio, metadata, and added portfolio item.
+  const resavedProfile = serializeWithFrontMatter(decodedProfile.data.bio, {
+    socialMediaLinks: decodedProfile.data.socialMediaLinks,
+    location: decodedProfile.data.location,
+    shortBio: decodedProfile.data.shortBio,
+    bannerUri: decodedProfile.data.bannerUri,
+    experiences: decodedProfile.data.experiences,
+    skills: decodedProfile.data.skills,
+    portfolio: [
+      ...decodedProfile.data.portfolio,
+      {
+        id: "22222222-2222-4222-8222-222222222222",
+        name: "Live Set",
+        type: "image" as const,
+        uri: "https://zenao.io/live.png",
+        uploadedAt: new Date("2026-12-30T00:00:00.000Z"),
+      },
+    ],
+  });
+  const reloadedProfile = tryDeserializeWithFrontMatter({
+    serialized: resavedProfile,
+    schema: profileDetailsSchema,
+    contentFieldName: "bio",
+  });
+  assert.equal(reloadedProfile.ok, true);
+  assert.equal(reloadedProfile.data.bio, longBio);
+  assert.equal(reloadedProfile.data.shortBio, decodedProfile.data.shortBio);
+  assert.equal(reloadedProfile.data.location, "Paris, France");
+  assert.equal(reloadedProfile.data.experiences.length, 1);
+  assert.equal(reloadedProfile.data.skills.length, 1);
+  assert.equal(reloadedProfile.data.socialMediaLinks.length, 1);
+  assert.equal(reloadedProfile.data.portfolio.length, 1);
+  assert.equal(reloadedProfile.data.portfolio[0].name, "Live Set");
+}
+
+// 10. Historical js-yaml 3.14.1 YAML 1.2 double-quoted escapes (\U, \x, \_, \e, \0, \a, \v, \N, \L, \P)
+//     must decode identically to js-yaml without falling back or losing metadata.
+{
+  const longBio = "C".repeat(920);
+  const emojiAndNbspProfile = [
+    "---",
+    'shortBio: "Builder \\U0001F680 Paris\\_France"',
+    'location: "Lyon\\xA0\\U0001F3B5"',
+    "bannerUri: https://zenao.io/banner.png",
+    "socialMediaLinks:",
+    "  - url: https://zenao.io",
+    "experiences: []",
+    "skills:",
+    '  - name: "Audio \\U0001F3B5 Mixing"',
+    "portfolio:",
+    "  - id: 33333333-3333-4333-8333-333333333333",
+    '    name: "Flyer\\_final \\U0001F680.png"',
+    "    type: image",
+    "    uri: https://zenao.io/flyer.png",
+    "    uploadedAt: 2025-10-01T12:00:00.000Z",
+    "---",
+    longBio,
+  ].join("\n");
+
+  const decodedProfile = tryDeserializeWithFrontMatter({
+    serialized: emojiAndNbspProfile,
+    schema: profileDetailsSchema,
+    contentFieldName: "bio",
+  });
+  assert.equal(decodedProfile.ok, true);
+  assert.equal(decodedProfile.data.shortBio, "Builder 🚀 Paris\u00A0France");
+  assert.equal(decodedProfile.data.location, "Lyon\u00A0🎵");
+  assert.deepEqual(decodedProfile.data.skills, [{ name: "Audio 🎵 Mixing" }]);
+  assert.equal(decodedProfile.data.portfolio.length, 1);
+  assert.equal(
+    decodedProfile.data.portfolio[0].name,
+    "Flyer\u00A0final 🚀.png",
+  );
+  assert.equal(decodedProfile.data.socialMediaLinks.length, 1);
+  assert.equal(decodedProfile.data.bio, longBio);
+
+  // Full YAML 1.2 escape table coverage
+  const allEscapesYaml = [
+    "---",
+    'shortBio: "\\0\\a\\b\\t\\n\\v\\f\\r\\e\\ \\"\\/\\\\\\N\\_\\L\\P\\x41\\u00E9\\U0001F680"',
+    "---",
+    "body",
+  ].join("\n");
+  const allEscapesParsed = tryDeserializeWithFrontMatter({
+    serialized: allEscapesYaml,
+    schema: testProfileSchema,
+    contentFieldName: "bio",
+  });
+  assert.equal(allEscapesParsed.ok, true);
+  assert.equal(
+    allEscapesParsed.data.shortBio,
+    '\u0000\u0007\b\t\n\v\f\r\u001B "/\\\u0085\u00A0\u2028\u2029Aé🚀',
+  );
+
+  // Invalid YAML escapes & unescaped inner quotes MUST be rejected (ok: false)
+  const invalidQuotedCases = [
+    '---\nshortBio: "bad \\q escape"\n---\nbody',
+    '---\nshortBio: "out of range \\U00110000"\n---\nbody',
+    '---\nshortBio: "lone surrogate \\U0000D800"\n---\nbody',
+    '---\nshortBio: "foo" "bar"\n---\nbody',
+    "---\nshortBio: 'foo' 'bar'\n---\nbody",
+  ];
+  for (const invalidCase of invalidQuotedCases) {
+    const res = tryDeserializeWithFrontMatter({
+      serialized: invalidCase,
+      schema: testProfileSchema,
+      contentFieldName: "bio",
+    });
+    assert.equal(res.ok, false, `Expected failure for: ${invalidCase}`);
+  }
+}
+
+// 11. Folded >2- block scalars with leading blank lines and more-indented content
+//     must NOT emit an extra leading newline, and Unicode NBSP must not be stripped.
+{
+  const longBio = "D".repeat(920);
+  // Original 200-char shortBio: "\n " + 198 "a"s -> js-yaml dumps as >2- with 1 leading blank line
+  const expected200 = "\n " + "a".repeat(198);
+  assert.equal(expected200.length, 200);
+  const foldedLeadingBlankYaml = [
+    "---",
+    "shortBio: >2-",
+    "",
+    `   ${"a".repeat(198)}`,
+    "socialMediaLinks:",
+    "  - url: https://zenao.io",
+    "---",
+    longBio,
+  ].join("\n");
+
+  const decoded200 = tryDeserializeWithFrontMatter({
+    serialized: foldedLeadingBlankYaml,
+    schema: profileDetailsSchema,
+    contentFieldName: "bio",
+  });
+  assert.equal(decoded200.ok, true);
+  assert.equal(decoded200.data.shortBio.length, 200);
+  assert.equal(decoded200.data.shortBio, expected200);
+  assert.equal(decoded200.data.bio, longBio);
+  assert.equal(decoded200.data.socialMediaLinks.length, 1);
+
+  // Two leading blank lines before a more-indented line -> exactly 2 leading newlines
+  const twoLeadingBlanksYaml = [
+    "---",
+    "shortBio: >2-",
+    "",
+    "",
+    "   indented",
+    "---",
+    "body",
+  ].join("\n");
+  const decodedTwoBlanks = tryDeserializeWithFrontMatter({
+    serialized: twoLeadingBlanksYaml,
+    schema: testProfileSchema,
+    contentFieldName: "bio",
+  });
+  assert.equal(decodedTwoBlanks.ok, true);
+  assert.equal(decodedTwoBlanks.data.shortBio, "\n\n indented");
+
+  // Blank line between normal line and more-indented line still preserves both breaks
+  const midBlankMoreIndentedYaml = [
+    "---",
+    "shortBio: >-",
+    "  normal line",
+    "",
+    "    indented line",
+    "---",
+    "body",
+  ].join("\n");
+  const decodedMidBlank = tryDeserializeWithFrontMatter({
+    serialized: midBlankMoreIndentedYaml,
+    schema: testProfileSchema,
+    contentFieldName: "bio",
+  });
+  assert.equal(decodedMidBlank.ok, true);
+  assert.equal(decodedMidBlank.data.shortBio, "normal line\n\n  indented line");
+
+  // Block scalar with keep chomp (|+) at the very end of frontmatter must not
+  // count the frontmatter delimiter newline as an extra trailing blank line.
+  const keepAtEofYaml = [
+    "---",
+    "skills:",
+    "  - name: |+",
+    "      &",
+    "---",
+    "body",
+  ].join("\n");
+  const decodedKeepAtEof = tryDeserializeWithFrontMatter({
+    serialized: keepAtEofYaml,
+    schema: testProfileSchema,
+    contentFieldName: "bio",
+  });
+  assert.equal(decodedKeepAtEof.ok, true);
+  assert.deepEqual(decodedKeepAtEof.data.skills, [{ name: "&\n" }]);
+
+  // Exotic Unicode spaces (U+00A0) are not YAML whitespace and must not be stripped
+  const nbspLineYaml = [
+    "---",
+    "shortBio: |-",
+    "  line1",
+    "  \u00A0",
+    "  line2",
+    "location: \u00A0Paris\u00A0",
+    "---",
+    "body",
+  ].join("\n");
+  const decodedNbsp = tryDeserializeWithFrontMatter({
+    serialized: nbspLineYaml,
+    schema: testProfileSchema,
+    contentFieldName: "bio",
+  });
+  assert.equal(decodedNbsp.ok, true);
+  assert.equal(decodedNbsp.data.shortBio, "line1\n\u00A0\nline2");
+  assert.equal(decodedNbsp.data.location, "\u00A0Paris\u00A0");
+}
+
+// 12. Community description limit alignment:
+//     existing >1,000-char legacy records decode cleanly (ok: true, metadata preserved),
+//     while communityFormSchema caps new/edited writes at 1,000 chars.
+{
+  const overLimitDescription = "E".repeat(1250);
+  const longCommunitySerialized = serializeWithFrontMatter(
+    overLimitDescription,
+    {
+      shortDescription: "Long-form community",
+      portfolio: [
+        {
+          id: "44444444-4444-4444-8444-444444444444",
+          name: "Banner",
+          type: "image" as const,
+          uri: "https://zenao.io/b.png",
+          uploadedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+      socialMediaLinks: [{ url: "https://zenao.io" }],
+    },
+  );
+  const decodedLongCommunity = tryDeserializeWithFrontMatter({
+    serialized: longCommunitySerialized,
+    schema: communityDetailsSchema,
+    contentFieldName: "description",
+  });
+  assert.equal(decodedLongCommunity.ok, true);
+  assert.equal(decodedLongCommunity.data.description.length, 1250);
+  assert.equal(
+    decodedLongCommunity.data.shortDescription,
+    "Long-form community",
+  );
+  assert.equal(decodedLongCommunity.data.portfolio.length, 1);
+  assert.equal(decodedLongCommunity.data.socialMediaLinks.length, 1);
+
+  assert.equal(
+    communityFormSchema.safeParse({
+      displayName: "Zenao Builders",
+      description: overLimitDescription,
+      avatarUri: "https://zenao.io/avatar.png",
+      bannerUri: "",
+      administrators: [{ email: "admin@zenao.io" }],
+      socialMediaLinks: [],
+    }).success,
+    false,
+  );
+  assert.equal(
+    communityFormSchema.safeParse({
+      displayName: "Zenao Builders",
+      description: "E".repeat(1000),
+      avatarUri: "https://zenao.io/avatar.png",
+      bannerUri: "",
+      administrators: [{ email: "admin@zenao.io" }],
+      socialMediaLinks: [],
+    }).success,
+    true,
+  );
 }
 
 console.log("serialization-spec: all assertions passed");

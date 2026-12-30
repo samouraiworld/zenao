@@ -20,8 +20,8 @@ import {
   CommunityFormSchemaType,
 } from "@/types/schemas";
 import {
-  deserializeWithFrontMatter,
   serializeWithFrontMatter,
+  tryDeserializeWithFrontMatter,
 } from "@/lib/serialization";
 import { useAnalyticsEvents } from "@/hooks/use-analytics-events";
 import { useToast } from "@/hooks/use-toast";
@@ -57,17 +57,18 @@ export default function DashboardCommunityEditionContextProvider({
     communityAdministrators(communityId, getToken),
   );
 
-  const communityDetails = deserializeWithFrontMatter({
-    serialized: communityInfo.description || "",
-    schema: communityDetailsSchema,
-    defaultValue: {
-      description: communityInfo.description || "",
-      shortDescription: "",
-      portfolio: [],
-      socialMediaLinks: [],
-    },
-    contentFieldName: "description",
-  });
+  const { data: communityDetails, ok: decodedOk } =
+    tryDeserializeWithFrontMatter({
+      serialized: communityInfo.description || "",
+      schema: communityDetailsSchema,
+      defaultValue: {
+        description: communityInfo.description || "",
+        shortDescription: "",
+        portfolio: [],
+        socialMediaLinks: [],
+      },
+      contentFieldName: "description",
+    });
 
   const defaultValues: CommunityFormSchemaType = {
     displayName: communityInfo.displayName ?? "",
@@ -86,8 +87,8 @@ export default function DashboardCommunityEditionContextProvider({
   });
 
   const isSubmittable = useMemo(
-    () => form.formState.isValid && form.formState.isDirty,
-    [form.formState.isValid, form.formState.isDirty],
+    () => decodedOk && form.formState.isValid && form.formState.isDirty,
+    [decodedOk, form.formState.isValid, form.formState.isDirty],
   );
 
   const [isUpdating, startTransition] = useTransition();
@@ -97,6 +98,11 @@ export default function DashboardCommunityEditionContextProvider({
   const save = (values: CommunityFormSchemaType) => {
     startTransition(async () => {
       try {
+        if (!decodedOk) {
+          throw new Error(
+            "Refusing to overwrite community description because existing metadata could not be decoded safely.",
+          );
+        }
         const token = await getToken();
         if (!token) throw new Error("invalid clerk token");
 

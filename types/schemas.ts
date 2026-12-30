@@ -243,7 +243,7 @@ export type PortfolioUploadVideoSchemaType = z.infer<
 
 export const communityDetailsSchema = z.object({
   shortDescription: z.string().max(200).optional().default(""),
-  description: z.string().trim().max(1000).optional().default(""),
+  description: z.string().trim().optional().default(""),
   portfolio: z.array(portfolioItemSchema).default([]),
   socialMediaLinks: storedSocialLinksSchema,
 });
@@ -371,7 +371,7 @@ export type ProfileTabsSchemaType = z.infer<typeof profileTabsSchema>;
 
 export const communityFormSchema = z.object({
   displayName: z.string().min(2, "Name too short"),
-  description: z.string().min(10, "Description too short"),
+  description: z.string().trim().min(10, "Description too short").max(1000),
   avatarUri: z.string().url().or(z.literal("")),
   bannerUri: z.string().url().or(z.literal("")),
   shortDescription: z.string().max(200).optional().default(""),

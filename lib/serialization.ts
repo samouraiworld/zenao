@@ -6,6 +6,171 @@ import { z } from "zod";
 
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
+// YAML 1.2 whitespace (s-white) is strictly ASCII space (0x20) and tab (0x09).
+// Avoid String.prototype.trim(), which also strips U+00A0 (NBSP) and other Unicode spaces.
+function trimYamlSpaces(value: string): string {
+  return value.replace(/^[ \t]+|[ \t]+$/g, "");
+}
+
+function isHexString(value: string): boolean {
+  return /^[0-9A-Fa-f]+$/.test(value);
+}
+
+function parseYamlDoubleQuotedString(
+  raw: string,
+): { ok: true; value: string } | { ok: false } {
+  if (raw.length < 2 || !raw.startsWith('"') || !raw.endsWith('"')) {
+    return { ok: false };
+  }
+  const end = raw.length - 1;
+  let out = "";
+  let i = 1;
+  while (i < end) {
+    const ch = raw[i];
+    if (ch === '"') {
+      return { ok: false };
+    }
+    if (ch !== "\\") {
+      out += ch;
+      i++;
+      continue;
+    }
+    if (i + 1 >= end) {
+      return { ok: false };
+    }
+    const esc = raw[i + 1];
+    switch (esc) {
+      case "0":
+        out += "\u0000";
+        i += 2;
+        break;
+      case "a":
+        out += "\u0007";
+        i += 2;
+        break;
+      case "b":
+        out += "\u0008";
+        i += 2;
+        break;
+      case "t":
+      case "\t":
+        out += "\u0009";
+        i += 2;
+        break;
+      case "n":
+        out += "\u000A";
+        i += 2;
+        break;
+      case "v":
+        out += "\u000B";
+        i += 2;
+        break;
+      case "f":
+        out += "\u000C";
+        i += 2;
+        break;
+      case "r":
+        out += "\u000D";
+        i += 2;
+        break;
+      case "e":
+        out += "\u001B";
+        i += 2;
+        break;
+      case " ":
+        out += " ";
+        i += 2;
+        break;
+      case '"':
+        out += '"';
+        i += 2;
+        break;
+      case "/":
+        out += "/";
+        i += 2;
+        break;
+      case "\\":
+        out += "\\";
+        i += 2;
+        break;
+      case "N":
+        out += "\u0085";
+        i += 2;
+        break;
+      case "_":
+        out += "\u00A0";
+        i += 2;
+        break;
+      case "L":
+        out += "\u2028";
+        i += 2;
+        break;
+      case "P":
+        out += "\u2029";
+        i += 2;
+        break;
+      case "x": {
+        const hex = raw.slice(i + 2, i + 4);
+        if (hex.length !== 2 || i + 4 > end || !isHexString(hex)) {
+          return { ok: false };
+        }
+        out += String.fromCharCode(parseInt(hex, 16));
+        i += 4;
+        break;
+      }
+      case "u": {
+        const hex = raw.slice(i + 2, i + 6);
+        if (hex.length !== 4 || i + 6 > end || !isHexString(hex)) {
+          return { ok: false };
+        }
+        out += String.fromCharCode(parseInt(hex, 16));
+        i += 6;
+        break;
+      }
+      case "U": {
+        const hex = raw.slice(i + 2, i + 10);
+        if (hex.length !== 8 || i + 10 > end || !isHexString(hex)) {
+          return { ok: false };
+        }
+        const cp = parseInt(hex, 16);
+        if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+          return { ok: false };
+        }
+        out += String.fromCodePoint(cp);
+        i += 10;
+        break;
+      }
+      default:
+        return { ok: false };
+    }
+  }
+  return { ok: true, value: out };
+}
+
+function parseYamlSingleQuotedString(
+  raw: string,
+): { ok: true; value: string } | { ok: false } {
+  if (raw.length < 2 || !raw.startsWith("'") || !raw.endsWith("'")) {
+    return { ok: false };
+  }
+  const end = raw.length - 1;
+  let out = "";
+  let i = 1;
+  while (i < end) {
+    if (raw[i] === "'") {
+      if (i + 1 >= end || raw[i + 1] !== "'") {
+        return { ok: false };
+      }
+      out += "'";
+      i += 2;
+      continue;
+    }
+    out += raw[i];
+    i++;
+  }
+  return { ok: true, value: out };
+}
+
 function sanitizeValue(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(sanitizeValue);
@@ -63,7 +228,7 @@ function splitFrontMatter(
 function parseYamlScalar(
   raw: string,
 ): { ok: true; value: unknown } | { ok: false } {
-  const trimmed = raw.trim();
+  const trimmed = trimYamlSpaces(raw);
   if (trimmed === "") {
     return { ok: true, value: "" };
   }
@@ -91,21 +256,10 @@ function parseYamlScalar(
     return { ok: true, value: null };
   }
   if (trimmed.startsWith('"')) {
-    if (!trimmed.endsWith('"') || trimmed.length < 2) {
-      return { ok: false };
-    }
-    try {
-      const parsed: unknown = JSON.parse(trimmed); // eslint-disable-line no-restricted-syntax
-      return { ok: true, value: parsed };
-    } catch {
-      return { ok: false };
-    }
+    return parseYamlDoubleQuotedString(trimmed);
   }
   if (trimmed.startsWith("'")) {
-    if (!trimmed.endsWith("'") || trimmed.length < 2) {
-      return { ok: false };
-    }
-    return { ok: true, value: trimmed.slice(1, -1).replace(/''/g, "'") };
+    return parseYamlSingleQuotedString(trimmed);
   }
   // Reject unclosed or complex flow collections.
   if (
@@ -130,7 +284,7 @@ function splitKeyValue(line: string): { key: string; rest: string } | null {
   if (colonIdx <= 0) {
     return null;
   }
-  const key = line.slice(0, colonIdx).trim();
+  const key = trimYamlSpaces(line.slice(0, colonIdx));
   if (!/^[A-Za-z0-9_.-]+$/.test(key)) {
     return null;
   }
@@ -138,7 +292,7 @@ function splitKeyValue(line: string): { key: string; rest: string } | null {
   if (after.length > 0 && after[0] !== " " && after[0] !== "\t") {
     return null;
   }
-  return { key, rest: after.trim() };
+  return { key, rest: trimYamlSpaces(after) };
 }
 
 interface RawYamlLine {
@@ -156,8 +310,8 @@ interface BlockScalarHeader {
 }
 
 function parseBlockScalarHeader(raw: string): BlockScalarHeader | null {
-  const trimmed = raw.trim();
-  const match = /^([>|])(?:([+-])([1-9])?|([1-9])([+-])?)?(?:\s+#.*)?$/.exec(
+  const trimmed = trimYamlSpaces(raw);
+  const match = /^([>|])(?:([+-])([1-9])?|([1-9])([+-])?)?(?:[ \t]+#.*)?$/.exec(
     trimmed,
   );
   if (!match) {
@@ -260,13 +414,17 @@ function parseYamlBlockScalar(
           idx++;
         }
         // In folded scalars, N empty lines between normal lines emit N newlines.
-        // If adjacent to a more-indented line, the preceding/following newline is also preserved.
+        // If adjacent to a more-indented line after an existing line, the preceding break
+        // is also preserved. Leading blank lines at the start of the scalar (out.length === 0)
+        // never have a preceding line break to preserve.
         const prevMoreIndented =
           out.length > 0 &&
           idx - blankRun - 1 >= 0 &&
           /^[ \t]/.test(captured[idx - blankRun - 1].content);
         const nextMoreIndented =
-          idx < captured.length && /^[ \t]/.test(captured[idx].content);
+          out.length > 0 &&
+          idx < captured.length &&
+          /^[ \t]/.test(captured[idx].content);
         const nlCount =
           blankRun + (prevMoreIndented || nextMoreIndented ? 1 : 0);
         out += "\n".repeat(nlCount);
@@ -355,7 +513,7 @@ function parseYamlValueFromRest(
   }
 
   // Support multi-line wrapped plain scalars emitted by legacy js-yaml dumps.
-  const trimmed = rest.trim();
+  const trimmed = trimYamlSpaces(rest);
   const isPlainString =
     typeof scalar.value === "string" &&
     !trimmed.startsWith('"') &&
@@ -402,7 +560,7 @@ function parseSafeYamlBlock(
       if (!text.startsWith("- ") && text !== "-") {
         return null;
       }
-      const itemText = text === "-" ? "" : text.slice(2).trim();
+      const itemText = text === "-" ? "" : trimYamlSpaces(text.slice(2));
       i++;
 
       if (itemText === "") {
@@ -542,9 +700,10 @@ function parseSafeYamlBlock(
 }
 
 function parseSafeLegacyYaml(raw: string): Record<string, unknown> | null {
+  const normalized = raw.replace(/\r?\n$/, "");
   const rawLines: RawYamlLine[] = [];
-  for (const rawLine of raw.split(/\r?\n/)) {
-    const trimmed = rawLine.trim();
+  for (const rawLine of normalized.split(/\r?\n/)) {
+    const trimmed = trimYamlSpaces(rawLine);
     if (trimmed === "") {
       rawLines.push({
         raw: rawLine,
@@ -596,7 +755,7 @@ function parseSafeLegacyYaml(raw: string): Record<string, unknown> | null {
 }
 
 function parseFrontMatterBlock(raw: string): Record<string, unknown> | null {
-  const trimmed = raw.trim();
+  const trimmed = raw.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
   if (trimmed === "") {
     return {};
   }
