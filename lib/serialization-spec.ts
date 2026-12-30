@@ -10,6 +10,13 @@ import {
   userFormSchema,
 } from "../types/schemas";
 import {
+  buildCommunityRevision,
+  buildProfileRevision,
+  canCommitEditorSave,
+  getRevisionSyncAction,
+  shouldApplyPortfolioSaveResult,
+} from "./editor-revision";
+import {
   deserializeWithFrontMatter,
   serializeWithFrontMatter,
   tryDeserializeWithFrontMatter,
@@ -883,6 +890,148 @@ assert.deepEqual(xssParsed, xssDefault);
       avatarUri: "https://zenao.io/avatar.png",
       ...decodedLegacyPortfolio.data,
     }).success,
+    true,
+  );
+}
+
+// 16. Linear-time folded YAML scalar decoding (~50,000 chars)
+{
+  const foldedLines = Array.from(
+    { length: 2500 },
+    (_, i) => `  word${i} abcdefgh`,
+  ).join("\n");
+  const folded50k = `---\nshortBio: >-\n${foldedLines}\n---\nbody`;
+  const start = performance.now();
+  const res = tryDeserializeWithFrontMatter({
+    serialized: folded50k,
+    schema: testProfileSchema,
+    contentFieldName: "bio",
+  });
+  const elapsedMs = performance.now() - start;
+  assert.equal(res.ok, true);
+  assert.ok(res.data.shortBio.startsWith("word0 abcdefgh word1 "));
+  assert.ok(
+    elapsedMs < 150,
+    `Expected linear-time folded scalar decode (< 150 ms), took ${elapsedMs.toFixed(1)} ms`,
+  );
+}
+
+// 17. Editor revision synchronization: save -> edit -> save again, dirty draft preservation,
+//     async refresh rejection during await, and late portfolio save completion.
+{
+  const revA = buildCommunityRevision({
+    displayName: "Zenao",
+    avatarUri: "https://zenao.io/a.png",
+    bannerUri: "",
+    administrators: ["admin@zenao.io"],
+    serializedDescription: "desc-a",
+  });
+  const revB = buildCommunityRevision({
+    displayName: "Zenao v2",
+    avatarUri: "https://zenao.io/a.png",
+    bannerUri: "",
+    administrators: ["admin@zenao.io"],
+    serializedDescription: "desc-b",
+  });
+
+  // Failed decode -> invalidates synced revision
+  assert.equal(
+    getRevisionSyncAction({
+      decodedOk: false,
+      syncedRevision: revA,
+      recordRevision: revA,
+      isDirty: false,
+    }),
+    "invalidate",
+  );
+
+  // Recovery from failed decode (syncedRevision === null) MUST reset even if user typed earlier
+  assert.equal(
+    getRevisionSyncAction({
+      decodedOk: true,
+      syncedRevision: null,
+      recordRevision: revA,
+      isDirty: true,
+    }),
+    "reset",
+  );
+
+  // Remote refresh while user has unsaved draft edits MUST keep draft (do not erase)
+  assert.equal(
+    getRevisionSyncAction({
+      decodedOk: true,
+      syncedRevision: revA,
+      recordRevision: revB,
+      isDirty: true,
+    }),
+    "keep",
+  );
+
+  // Remote refresh when clean (e.g. after save + query invalidation) resets cleanly to revB
+  assert.equal(
+    getRevisionSyncAction({
+      decodedOk: true,
+      syncedRevision: revA,
+      recordRevision: revB,
+      isDirty: false,
+    }),
+    "reset",
+  );
+
+  // Consecutive save -> edit -> save again stays submittable on revA AND after revB refresh
+  assert.equal(
+    canCommitEditorSave({
+      decodedOk: true,
+      syncedRevision: revA,
+      syncedRevisionRef: revA,
+      expectedRevision: revA,
+      latestDecodedOk: true,
+      latestRevision: revA,
+    }),
+    true,
+  );
+
+  // Async race: revB arrives during await getToken() -> commit MUST be rejected
+  assert.equal(
+    canCommitEditorSave({
+      decodedOk: true,
+      syncedRevision: revA,
+      syncedRevisionRef: revA,
+      expectedRevision: revA,
+      latestDecodedOk: true,
+      latestRevision: revB,
+    }),
+    false,
+  );
+
+  // Profile revision includes displayName & avatarUri alongside serializedBio
+  const profA = buildProfileRevision({
+    displayName: "Alice",
+    avatarUri: "https://zenao.io/1.png",
+    serializedBio: "bio",
+  });
+  const profB = buildProfileRevision({
+    displayName: "Alice Renamed",
+    avatarUri: "https://zenao.io/1.png",
+    serializedBio: "bio",
+  });
+  assert.notEqual(profA, profB);
+
+  // Late portfolio save completion: must NOT overwrite localPortfolio when cache moved to revB
+  assert.equal(
+    shouldApplyPortfolioSaveResult({
+      latestCanSave: true,
+      latestRevision: revB,
+      expectedRevision: revA,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldApplyPortfolioSaveResult({
+      latestCanSave: true,
+      latestRevision: revA,
+      expectedRevision: revA,
+    }),
     true,
   );
 }

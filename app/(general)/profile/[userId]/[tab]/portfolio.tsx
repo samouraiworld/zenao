@@ -1,7 +1,7 @@
 "use client";
 
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { memo, useMemo } from "react";
+import { memo, useMemo, useRef } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { z } from "zod";
 import { useEditUserProfile } from "@/lib/mutations/profile";
@@ -11,6 +11,7 @@ import {
   serializeWithFrontMatter,
   tryDeserializeWithFrontMatter,
 } from "@/lib/serialization";
+import { buildProfileRevision } from "@/lib/editor-revision";
 import {
   PortfolioItem,
   ProfileDetails,
@@ -63,12 +64,30 @@ export default function ProfilePortfolio({ userId }: ProfilePortfolioProps) {
     [rawSerialized],
   );
 
+  const recordRevision = useMemo(
+    () =>
+      buildProfileRevision({
+        displayName: consultedProfile?.displayName,
+        avatarUri: consultedProfile?.avatarUri,
+        serializedBio: rawSerialized,
+      }),
+    [consultedProfile?.displayName, consultedProfile?.avatarUri, rawSerialized],
+  );
+
+  const latestRecordStateRef = useRef({ decodedOk, recordRevision });
+  latestRecordStateRef.current = { decodedOk, recordRevision };
+
   const { portfolio } = profile;
 
   const { editUser } = useEditUserProfile();
 
   const onSave = async (newPortfolio: PortfolioItem[]) => {
-    if (!decodedOk) {
+    const expectedRevision = recordRevision;
+    if (
+      !decodedOk ||
+      !latestRecordStateRef.current.decodedOk ||
+      latestRecordStateRef.current.recordRevision !== expectedRevision
+    ) {
       throw new Error(
         "Refusing to overwrite profile bio because existing metadata could not be decoded safely.",
       );
@@ -78,6 +97,15 @@ export default function ProfilePortfolio({ userId }: ProfilePortfolioProps) {
       .parse(newPortfolio);
     const token = await getToken();
     if (!token) throw new Error("invalid clerk token");
+
+    if (
+      !latestRecordStateRef.current.decodedOk ||
+      latestRecordStateRef.current.recordRevision !== expectedRevision
+    ) {
+      throw new Error(
+        "Refusing to overwrite profile bio because a newer record revision arrived while saving.",
+      );
+    }
 
     const bio = serializeWithFrontMatter<Omit<ProfileDetails, "bio">>(
       profile.bio,
@@ -98,7 +126,7 @@ export default function ProfilePortfolio({ userId }: ProfilePortfolioProps) {
       isOwner={isOwner}
       onSave={onSave}
       canSave={decodedOk}
-      sourceRevision={decodedOk ? rawSerialized : null}
+      sourceRevision={decodedOk ? recordRevision : null}
     />
   );
 }

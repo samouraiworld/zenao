@@ -416,7 +416,10 @@ function parseYamlBlockScalar(
   } else {
     // YAML 1.2 folded scalar (>): fold single line breaks between normal lines into
     // spaces, preserve blank-line paragraph breaks, and keep more-indented lines literal.
-    let out = "";
+    // Accumulate chunks in an array to keep decoding strictly linear O(n).
+    const parts: string[] = [];
+    let hasOutput = false;
+    let endsWithNewline = false;
     let idx = 0;
     while (idx < captured.length) {
       const cur = captured[idx];
@@ -428,34 +431,42 @@ function parseYamlBlockScalar(
         }
         // In folded scalars, N empty lines between normal lines emit N newlines.
         // If adjacent to a more-indented line after an existing line, the preceding break
-        // is also preserved. Leading blank lines at the start of the scalar (out.length === 0)
+        // is also preserved. Leading blank lines at the start of the scalar (!hasOutput)
         // never have a preceding line break to preserve.
         const prevMoreIndented =
-          out.length > 0 &&
+          hasOutput &&
           idx - blankRun - 1 >= 0 &&
           /^[ \t]/.test(captured[idx - blankRun - 1].content);
         const nextMoreIndented =
-          out.length > 0 &&
+          hasOutput &&
           idx < captured.length &&
           /^[ \t]/.test(captured[idx].content);
         const nlCount =
           blankRun + (prevMoreIndented || nextMoreIndented ? 1 : 0);
-        out += "\n".repeat(nlCount);
+        if (nlCount > 0) {
+          parts.push("\n".repeat(nlCount));
+          hasOutput = true;
+          endsWithNewline = true;
+        }
         continue;
       }
 
       const curMoreIndented = /^[ \t]/.test(cur.content);
-      if (out.length > 0 && !out.endsWith("\n")) {
+      if (hasOutput && !endsWithNewline) {
         const prevMoreIndented =
           idx > 0 &&
           !captured[idx - 1].isBlank &&
           /^[ \t]/.test(captured[idx - 1].content);
-        out += curMoreIndented || prevMoreIndented ? "\n" : " ";
+        parts.push(curMoreIndented || prevMoreIndented ? "\n" : " ");
       }
-      out += cur.content;
+      parts.push(cur.content);
+      if (cur.content.length > 0) {
+        hasOutput = true;
+        endsWithNewline = cur.content.endsWith("\n");
+      }
       idx++;
     }
-    body = out;
+    body = parts.join("");
   }
 
   if (header.chomp === "-") {

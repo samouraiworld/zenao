@@ -1,6 +1,8 @@
 "use client";
 
 import { createContext, useContext } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { communityInfo as communityInfoQuery } from "@/lib/queries/community";
 import { CommunityUserRole, SafeCommunityInfo } from "@/types/schemas";
 
 interface DashboardCommunityContextProps {
@@ -24,11 +26,23 @@ export default function DashboardCommunityContextProvider({
   roles,
   children,
 }: DashboardCommunityContextProviderProps) {
+  const communityOptions = communityInfoQuery(communityData.id);
+  const { data: liveCommunityInfo } = useQuery<
+    SafeCommunityInfo,
+    Error,
+    SafeCommunityInfo,
+    string[]
+  >({
+    queryKey: communityOptions.queryKey,
+    queryFn: communityOptions.queryFn,
+    initialData: communityData,
+  });
+
   return (
     <DashboardCommunityContext.Provider
       value={{
         communityId: communityData.id,
-        communityInfo: communityData,
+        communityInfo: liveCommunityInfo ?? communityData,
         roles,
       }}
     >

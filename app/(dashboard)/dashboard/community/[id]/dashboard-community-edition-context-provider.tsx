@@ -25,6 +25,11 @@ import {
   serializeWithFrontMatter,
   tryDeserializeWithFrontMatter,
 } from "@/lib/serialization";
+import {
+  buildCommunityRevision,
+  canCommitEditorSave,
+  getRevisionSyncAction,
+} from "@/lib/editor-revision";
 import { useAnalyticsEvents } from "@/hooks/use-analytics-events";
 import { useToast } from "@/hooks/use-toast";
 import { communityAdministrators } from "@/lib/queries/community";
@@ -78,13 +83,13 @@ export default function DashboardCommunityEditionContextProvider({
 
   const recordRevision = useMemo(
     () =>
-      JSON.stringify([
-        communityInfo.displayName ?? "",
-        communityInfo.avatarUri ?? "",
-        communityInfo.bannerUri ?? "",
-        adminEmails ?? [],
-        rawSerialized,
-      ]),
+      buildCommunityRevision({
+        displayName: communityInfo.displayName,
+        avatarUri: communityInfo.avatarUri,
+        bannerUri: communityInfo.bannerUri,
+        administrators: adminEmails,
+        serializedDescription: rawSerialized,
+      }),
     [
       communityInfo.displayName,
       communityInfo.avatarUri,
@@ -119,6 +124,13 @@ export default function DashboardCommunityEditionContextProvider({
     defaultValues,
   });
 
+  const { isDirty, isValid } = form.formState;
+  const isDirtyRef = useRef(isDirty);
+  isDirtyRef.current = isDirty;
+
+  const latestRecordStateRef = useRef({ decodedOk, recordRevision });
+  latestRecordStateRef.current = { decodedOk, recordRevision };
+
   const initialRevision = decodedOk ? recordRevision : null;
   const syncedRevisionRef = useRef<string | null>(initialRevision);
   const [syncedRevision, setSyncedRevision] = useState<string | null>(
@@ -126,15 +138,18 @@ export default function DashboardCommunityEditionContextProvider({
   );
 
   useEffect(() => {
-    if (!decodedOk) {
+    const action = getRevisionSyncAction({
+      decodedOk,
+      syncedRevision: syncedRevisionRef.current,
+      recordRevision,
+      isDirty: isDirtyRef.current,
+    });
+    if (action === "invalidate") {
       syncedRevisionRef.current = null;
       setSyncedRevision(null);
       return;
     }
-    if (syncedRevisionRef.current === recordRevision) {
-      return;
-    }
-    if (syncedRevisionRef.current === null || !form.formState.isDirty) {
+    if (action === "reset") {
       form.reset(defaultValues);
       syncedRevisionRef.current = recordRevision;
       setSyncedRevision(recordRevision);
@@ -142,18 +157,8 @@ export default function DashboardCommunityEditionContextProvider({
   }, [decodedOk, recordRevision, defaultValues, form]);
 
   const isSubmittable = useMemo(
-    () =>
-      decodedOk &&
-      syncedRevision === recordRevision &&
-      form.formState.isValid &&
-      form.formState.isDirty,
-    [
-      decodedOk,
-      syncedRevision,
-      recordRevision,
-      form.formState.isValid,
-      form.formState.isDirty,
-    ],
+    () => decodedOk && syncedRevision === recordRevision && isValid && isDirty,
+    [decodedOk, syncedRevision, recordRevision, isValid, isDirty],
   );
 
   const [isUpdating, startTransition] = useTransition();
@@ -163,10 +168,16 @@ export default function DashboardCommunityEditionContextProvider({
   const save = (values: CommunityFormSchemaType) => {
     startTransition(async () => {
       try {
+        const expectedRevision = recordRevision;
         if (
-          !decodedOk ||
-          syncedRevision !== recordRevision ||
-          syncedRevisionRef.current !== recordRevision
+          !canCommitEditorSave({
+            decodedOk,
+            syncedRevision,
+            syncedRevisionRef: syncedRevisionRef.current,
+            expectedRevision,
+            latestDecodedOk: latestRecordStateRef.current.decodedOk,
+            latestRevision: latestRecordStateRef.current.recordRevision,
+          })
         ) {
           throw new Error(
             "Refusing to overwrite community description because editor state is out of sync with the decoded record.",
@@ -174,6 +185,21 @@ export default function DashboardCommunityEditionContextProvider({
         }
         const token = await getToken();
         if (!token) throw new Error("invalid clerk token");
+
+        if (
+          !canCommitEditorSave({
+            decodedOk,
+            syncedRevision,
+            syncedRevisionRef: syncedRevisionRef.current,
+            expectedRevision,
+            latestDecodedOk: latestRecordStateRef.current.decodedOk,
+            latestRevision: latestRecordStateRef.current.recordRevision,
+          })
+        ) {
+          throw new Error(
+            "Refusing to overwrite community description because a newer record revision arrived while saving.",
+          );
+        }
 
         const description = serializeWithFrontMatter<
           Omit<CommunityDetails, "description">
@@ -197,15 +223,6 @@ export default function DashboardCommunityEditionContextProvider({
             communityId,
           },
         });
-        const savedRevision = JSON.stringify([
-          values.displayName,
-          values.avatarUri,
-          values.bannerUri,
-          values.administrators.map((a) => a.email),
-          description,
-        ]);
-        syncedRevisionRef.current = savedRevision;
-        setSyncedRevision(savedRevision);
         form.reset(values, { keepDirty: false });
         toast({ title: t("update-success") });
       } catch (err) {

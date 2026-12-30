@@ -25,6 +25,7 @@ import {
 } from "@/types/schemas";
 import { useToast } from "@/hooks/use-toast";
 import { useUploadFile } from "@/lib/files";
+import { shouldApplyPortfolioSaveResult } from "@/lib/editor-revision";
 import { captureException } from "@/lib/report";
 
 const MemoizedVideoPreview = memo(({ uri }: { uri: string }) => (
@@ -68,6 +69,10 @@ export function PortfolioTab({
   const [syncedRevision, setSyncedRevision] = useState<string | null>(
     initialSyncedRevision,
   );
+  const latestCanSaveRef = useRef(canSave);
+  latestCanSaveRef.current = canSave;
+  const latestRevisionRef = useRef<string | null>(effectiveRevision);
+  latestRevisionRef.current = effectiveRevision;
 
   useEffect(() => {
     if (!canSave || effectiveRevision === null) {
@@ -100,13 +105,16 @@ export function PortfolioTab({
   const handleSave = async (
     newPortfolio: PortfolioItem[],
     itemType: "image" | "video" | "audio",
+    expectedRevision: string | null = effectiveRevision,
   ) => {
     try {
       if (
         !canSave ||
-        effectiveRevision === null ||
-        syncedRevision !== effectiveRevision ||
-        syncedRevisionRef.current !== effectiveRevision
+        expectedRevision === null ||
+        syncedRevision !== expectedRevision ||
+        syncedRevisionRef.current !== expectedRevision ||
+        !latestCanSaveRef.current ||
+        latestRevisionRef.current !== expectedRevision
       ) {
         throw new Error(
           "Refusing to overwrite portfolio because editor state is out of sync with the decoded record.",
@@ -115,7 +123,15 @@ export function PortfolioTab({
 
       await onSave(newPortfolio, itemType);
 
-      setLocalPortfolio(newPortfolio);
+      if (
+        shouldApplyPortfolioSaveResult({
+          latestCanSave: latestCanSaveRef.current,
+          latestRevision: latestRevisionRef.current,
+          expectedRevision,
+        })
+      ) {
+        setLocalPortfolio(newPortfolio);
+      }
       toast({ title: t("upload-file-success") });
     } catch (error) {
       captureException(error);
@@ -147,6 +163,7 @@ export function PortfolioTab({
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const expectedRevision = effectiveRevision;
     try {
       setIsUploading(true);
 
@@ -163,7 +180,11 @@ export function PortfolioTab({
         uploadedAt: new Date(),
       });
 
-      await handleSave([newItem, ...localPortfolio], fileType);
+      await handleSave(
+        [newItem, ...localPortfolio],
+        fileType,
+        expectedRevision,
+      );
     } catch (error: unknown) {
       captureException(error);
       if (

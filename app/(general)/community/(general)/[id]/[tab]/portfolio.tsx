@@ -1,7 +1,7 @@
 "use client";
 
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { memo, useMemo } from "react";
+import { memo, useMemo, useRef } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { z } from "zod";
 import {
@@ -12,6 +12,7 @@ import {
   serializeWithFrontMatter,
   tryDeserializeWithFrontMatter,
 } from "@/lib/serialization";
+import { buildCommunityRevision } from "@/lib/editor-revision";
 import {
   CommunityDetails,
   communityDetailsSchema,
@@ -75,13 +76,37 @@ export default function CommunityPortfolio({
     [rawSerialized],
   );
 
+  const recordRevision = useMemo(
+    () =>
+      buildCommunityRevision({
+        displayName: communityInfo?.displayName,
+        avatarUri: communityInfo?.avatarUri,
+        bannerUri: communityInfo?.bannerUri,
+        serializedDescription: rawSerialized,
+      }),
+    [
+      communityInfo?.displayName,
+      communityInfo?.avatarUri,
+      communityInfo?.bannerUri,
+      rawSerialized,
+    ],
+  );
+
+  const latestRecordStateRef = useRef({ decodedOk, recordRevision });
+  latestRecordStateRef.current = { decodedOk, recordRevision };
+
   const { mutateAsync: editCommunity } = useEditCommunity();
 
   const onSave = async (
     newPortfolio: PortfolioItem[],
     itemType: "image" | "audio" | "video",
   ) => {
-    if (!decodedOk) {
+    const expectedRevision = recordRevision;
+    if (
+      !decodedOk ||
+      !latestRecordStateRef.current.decodedOk ||
+      latestRecordStateRef.current.recordRevision !== expectedRevision
+    ) {
       throw new Error(
         "Refusing to overwrite community description because existing metadata could not be decoded safely.",
       );
@@ -96,6 +121,15 @@ export default function CommunityPortfolio({
       { communityId },
       { headers: { Authorization: `Bearer ${token}` } },
     );
+
+    if (
+      !latestRecordStateRef.current.decodedOk ||
+      latestRecordStateRef.current.recordRevision !== expectedRevision
+    ) {
+      throw new Error(
+        "Refusing to overwrite community description because a newer record revision arrived while saving.",
+      );
+    }
 
     const description = serializeWithFrontMatter<
       Omit<CommunityDetails, "description">
@@ -128,7 +162,7 @@ export default function CommunityPortfolio({
       isOwner={isAdmin}
       onSave={onSave}
       canSave={decodedOk}
-      sourceRevision={decodedOk ? rawSerialized : null}
+      sourceRevision={decodedOk ? recordRevision : null}
     />
   );
 }

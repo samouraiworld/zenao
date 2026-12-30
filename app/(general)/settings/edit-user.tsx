@@ -31,6 +31,11 @@ import {
   serializeWithFrontMatter,
   tryDeserializeWithFrontMatter,
 } from "@/lib/serialization";
+import {
+  buildProfileRevision,
+  canCommitEditorSave,
+  getRevisionSyncAction,
+} from "@/lib/editor-revision";
 import { Card } from "@/components/widgets/cards/card";
 import { Tabs, TabsContent } from "@/components/shadcn/tabs";
 import { MarkdownPreview } from "@/components/widgets/markdown-preview";
@@ -75,11 +80,11 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
 
   const recordRevision = useMemo(
     () =>
-      JSON.stringify([
-        user?.displayName ?? "",
-        user?.avatarUri ?? "",
-        rawSerialized,
-      ]),
+      buildProfileRevision({
+        displayName: user?.displayName,
+        avatarUri: user?.avatarUri,
+        serializedBio: rawSerialized,
+      }),
     [user?.displayName, user?.avatarUri, rawSerialized],
   );
 
@@ -106,6 +111,14 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
     defaultValues,
   });
 
+  // Subscribe to isDirty during render so react-hook-form tracks draft edits.
+  const { isDirty } = form.formState;
+  const isDirtyRef = useRef(isDirty);
+  isDirtyRef.current = isDirty;
+
+  const latestRecordStateRef = useRef({ decodedOk, recordRevision });
+  latestRecordStateRef.current = { decodedOk, recordRevision };
+
   const initialRevision = decodedOk ? recordRevision : null;
   const syncedRevisionRef = useRef<string | null>(initialRevision);
   const [syncedRevision, setSyncedRevision] = useState<string | null>(
@@ -113,15 +126,18 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
   );
 
   useEffect(() => {
-    if (!decodedOk) {
+    const action = getRevisionSyncAction({
+      decodedOk,
+      syncedRevision: syncedRevisionRef.current,
+      recordRevision,
+      isDirty: isDirtyRef.current,
+    });
+    if (action === "invalidate") {
       syncedRevisionRef.current = null;
       setSyncedRevision(null);
       return;
     }
-    if (syncedRevisionRef.current === recordRevision) {
-      return;
-    }
-    if (syncedRevisionRef.current === null || !form.formState.isDirty) {
+    if (action === "reset") {
       form.reset(defaultValues);
       syncedRevisionRef.current = recordRevision;
       setSyncedRevision(recordRevision);
@@ -135,10 +151,16 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
 
   const onSubmit = async (values: UserFormSchemaType) => {
     try {
+      const expectedRevision = recordRevision;
       if (
-        !decodedOk ||
-        syncedRevision !== recordRevision ||
-        syncedRevisionRef.current !== recordRevision
+        !canCommitEditorSave({
+          decodedOk,
+          syncedRevision,
+          syncedRevisionRef: syncedRevisionRef.current,
+          expectedRevision,
+          latestDecodedOk: latestRecordStateRef.current.decodedOk,
+          latestRevision: latestRecordStateRef.current.recordRevision,
+        })
       ) {
         throw new Error(
           "Refusing to overwrite profile bio because editor state is out of sync with the decoded record.",
@@ -153,6 +175,21 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
       }
       if (!userProfileId) {
         throw new Error("no user profile id");
+      }
+
+      if (
+        !canCommitEditorSave({
+          decodedOk,
+          syncedRevision,
+          syncedRevisionRef: syncedRevisionRef.current,
+          expectedRevision,
+          latestDecodedOk: latestRecordStateRef.current.decodedOk,
+          latestRevision: latestRecordStateRef.current.recordRevision,
+        })
+      ) {
+        throw new Error(
+          "Refusing to overwrite profile bio because a newer record revision arrived while saving.",
+        );
       }
 
       const bio = serializeWithFrontMatter<Omit<ProfileDetails, "bio">>(
@@ -175,14 +212,6 @@ export const EditUserForm: React.FC<{ userId: string }> = ({ userId }) => {
         displayName: values.displayName,
         bio,
       });
-
-      const savedRevision = JSON.stringify([
-        values.displayName,
-        values.avatarUri,
-        bio,
-      ]);
-      syncedRevisionRef.current = savedRevision;
-      setSyncedRevision(savedRevision);
 
       trackEvent("UserProfileEdited");
 
