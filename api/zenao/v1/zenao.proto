@@ -89,6 +89,9 @@ service ZenaoService {
 
   // HEALTH
   rpc Health(HealthRequest) returns (HealthResponse);
+
+  // PRICING
+  rpc GetPricingPolicy(GetPricingPolicyRequest) returns (GetPricingPolicyResponse);
 }
 
 message HealthRequest {}
@@ -548,6 +551,7 @@ message Entity {
 message EntityRolesRequest {
   Entity org = 1; // one of: community, event
   Entity entity = 2; // one of: user, event
+  string password = 3;
 }
 
 message EntityRolesResponse {
@@ -557,6 +561,7 @@ message EntityRolesResponse {
 message EntitiesWithRolesRequest {
   Entity org = 1; // one of: community, event
   repeated string roles = 2; // one of: administrator, organizer, gatekeeper, member, participant
+  string password = 3;
 }
 
 message EntityWithRoles {
@@ -750,3 +755,12 @@ message RemoveEventFromCommunityRequest {
 }
 
 message RemoveEventFromCommunityResponse {}
+
+message GetPricingPolicyRequest {}
+
+message GetPricingPolicyResponse {
+  uint32 platform_fee_bps = 1;
+  bool paid_events_enabled = 2;
+  uint32 free_events_fee_bps = 3;
+  repeated string supported_currencies = 4;
+}

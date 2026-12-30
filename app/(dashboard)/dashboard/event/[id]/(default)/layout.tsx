@@ -55,7 +55,9 @@ async function DashboardEventInfoLayoutProps({
     notFound();
   }
 
-  const roles = await queryClient.fetchQuery(eventUserRoles(eventId, entityId));
+  const roles = await queryClient.fetchQuery(
+    eventUserRoles(eventId, entityId, { token, teamId }),
+  );
 
   queryClient.prefetchInfiniteQuery(
     communitiesListByEvent(eventId, DEFAULT_COMMUNITIES_LIMIT),

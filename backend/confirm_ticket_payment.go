@@ -115,25 +115,36 @@ func (s *ZenaoServer) confirmAndIssueOrder(ctx context.Context, orderID, request
 		if err := tx.UpdateOrderTicketIssue(order.ID, zeni.TicketIssueStatusIssued, ""); err != nil {
 			return err
 		}
-		if confirmed {
-			if err := tx.EnqueueOrderEmail(order.ID, zeni.OrderEmailKindPurchaseConfirmation, nowUnix); err != nil {
-				return err
-			}
+		// Enqueue both emails idempotently (order_email_outbox enforces PK uniqueness
+		// on (order_id, email_kind)) so recovery after an earlier failed issuance still
+		// delivers the purchase confirmation receipt alongside the tickets.
+		if err := tx.EnqueueOrderEmail(order.ID, zeni.OrderEmailKindPurchaseConfirmation, nowUnix); err != nil {
+			return err
 		}
 		return tx.EnqueueOrderEmail(order.ID, zeni.OrderEmailKindOrderTickets, nowUnix)
 	})
 	if err != nil {
-		if issueErr != nil && verifiedPaid {
-			recordErr := db.TxWithSpan(ctx, "db.RecordPaidOrderIssueFailure", func(tx zeni.DB) error {
+		if verifiedPaid {
+			errToRecord := err
+			if issueErr != nil {
+				errToRecord = issueErr
+			}
+			// Use a bounded, cancellation-independent context so a client disconnect
+			// or request timeout after Stripe payment verification never drops the
+			// durable paid status record and leaves the order stuck in pending.
+			recordCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancelRecord()
+			recordDB := s.DB.WithContext(recordCtx)
+			recordErr := recordDB.TxWithSpan(recordCtx, "db.RecordPaidOrderIssueFailure", func(tx zeni.DB) error {
 				if _, err := tx.UpdateOrderConfirmationOnce(order.ID, zeni.OrderStatusSuccess, session.PaymentIntentID, s.outboxNow().Unix()); err != nil {
 					return err
 				}
-				return tx.UpdateOrderTicketIssue(order.ID, zeni.TicketIssueStatusFailed, trimTicketIssueError(issueErr))
+				return tx.UpdateOrderTicketIssue(order.ID, zeni.TicketIssueStatusFailed, trimTicketIssueError(errToRecord))
 			})
 			if recordErr != nil {
-				return nil, errors.Join(issueErr, recordErr)
+				return nil, errors.Join(errToRecord, recordErr)
 			}
-			return nil, issueErr
+			return nil, errToRecord
 		}
 		return nil, err
 	}
@@ -366,25 +377,31 @@ func issueOrderTickets(tx zeni.DB, order *zeni.Order, attendees []*zeni.OrderAtt
 		})
 	}
 
-	if err := tx.DeleteTicketHoldsByOrderID(order.ID); err != nil {
-		return err
-	}
 	if len(newTickets) == 0 {
-		return nil
+		return tx.DeleteTicketHoldsByOrderID(order.ID)
 	}
 	nowUnix := time.Now().Unix()
 	if err := tx.DeleteExpiredTicketHolds(order.EventID, nowUnix); err != nil {
+		return err
+	}
+	hasActiveOwnHold, err := tx.OrderHasActiveTicketHolds(order.ID, quantities, nowUnix)
+	if err != nil {
 		return err
 	}
 	userIDs := make([]string, len(newTickets))
 	for i, ticket := range newTickets {
 		userIDs[i] = ticket.UserID
 	}
-	hasOtherHolds, err := tx.EventHasActiveHoldsForUsers(order.EventID, userIDs, nowUnix)
+	var hasOtherReservations bool
+	if hasActiveOwnHold {
+		hasOtherReservations, err = tx.EventHasActiveHoldsForUsers(order.EventID, userIDs, nowUnix, order.ID)
+	} else {
+		hasOtherReservations, err = tx.EventHasActiveReservationsForUsers(order.EventID, userIDs, nowUnix, order.ID)
+	}
 	if err != nil {
 		return err
 	}
-	if hasOtherHolds {
+	if hasOtherReservations {
 		return errors.New("attendee already has an active checkout reservation for this event")
 	}
 	event, err := tx.GetEvent(order.EventID)
@@ -394,14 +411,17 @@ func issueOrderTickets(tx zeni.DB, order *zeni.Order, attendees []*zeni.OrderAtt
 	if event == nil {
 		return errors.New("order event not found")
 	}
-	groups, err := tx.GetPriceGroupsByEvent(event.ID)
+	groups, err := tx.GetPriceGroupsByEventUnscoped(event.ID)
 	if err != nil {
 		return err
 	}
-	if err := ensureTicketCapacity(tx, event, mapPriceGroups(groups), quantities, nowUnix); err != nil {
+	if err := ensureTicketCapacity(tx, event, mapPriceGroups(groups), quantities, nowUnix, order.ID, !hasActiveOwnHold); err != nil {
 		return err
 	}
-	return tx.CreateSoldTickets(newTickets)
+	if err := tx.CreateSoldTickets(newTickets); err != nil {
+		return err
+	}
+	return tx.DeleteTicketHoldsByOrderID(order.ID)
 }
 
 func trimTicketIssueError(err error) string {

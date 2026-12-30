@@ -33,7 +33,7 @@ function EventPolls({ params }: EventPollsProps) {
   const userProfileId = userInfo?.userId || "";
 
   const { data: roles } = useSuspenseQuery(
-    eventUserRoles(eventId, userProfileId),
+    eventUserRoles(eventId, userProfileId, { getToken, password }),
   );
 
   const feedId = `event:${eventId}:main`;
@@ -94,7 +94,7 @@ function EventPolls({ params }: EventPollsProps) {
             }
             onDelete={onDelete}
             replyHrefFormatter={(postId) =>
-              `feed/event/${eventId}/post/${postId}`
+              `/feed/event/${eventId}/post/${postId}`
             }
             canReply
             isReacting={isReacting}

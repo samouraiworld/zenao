@@ -8,11 +8,13 @@ import { AspectRatio } from "@/components/shadcn/aspect-ratio";
 import { Button } from "@/components/shadcn/button";
 import { Skeleton } from "@/components/shadcn/skeleton";
 import { Card } from "@/components/widgets/cards/card";
+import { GenerativeCommunityBanner } from "@/components/widgets/generative/generative-community-banner";
 import { Web3Image } from "@/components/widgets/images/web3-image";
 import Heading from "@/components/widgets/texts/heading";
 import Text from "@/components/widgets/texts/text";
 import { userInfoOptions } from "@/lib/queries/user";
 import { deserializeWithFrontMatter } from "@/lib/serialization";
+import { isSafeHttpUrl } from "@/lib/uris";
 import { MarkdownPreview } from "@/components/widgets/markdown-preview";
 import { profileDetailsSchema } from "@/types/schemas";
 import ProfileExperience from "@/components/features/user/profile-experience";
@@ -32,6 +34,7 @@ export default function ProfileHeader({
   bio,
   isTeam,
 }: ProfileHeaderProps) {
+  const t = useTranslations("profile-info.profile-header");
   const tImages = useTranslations("images");
   const profileDetails = deserializeWithFrontMatter({
     serialized: bio,
@@ -49,19 +52,29 @@ export default function ProfileHeader({
     contentFieldName: "bio",
   });
 
+  const safeSocialLinks = (profileDetails.socialMediaLinks ?? []).filter(
+    (link) => isSafeHttpUrl(link.url),
+  );
+
   return (
     <div className="flex flex-col w-full">
       <div className="relative w-full">
         <AspectRatio ratio={4 / 1}>
-          <Web3Image
-            src={
-              profileDetails.bannerUri || "/images/profile-avatar-fallback.png"
-            }
-            alt={tImages("profile-banner")}
-            priority
-            fill
-            className="w-full h-full object-cover rounded-b-2xl"
-          />
+          {profileDetails.bannerUri ? (
+            <Web3Image
+              src={profileDetails.bannerUri}
+              alt={tImages("profile-banner")}
+              priority
+              fill
+              className="w-full h-full object-cover rounded-b-2xl"
+            />
+          ) : (
+            <GenerativeCommunityBanner
+              seed={userId}
+              label={tImages("profile-banner")}
+              className="rounded-b-2xl"
+            />
+          )}
         </AspectRatio>
 
         <div className="absolute -bottom-16 left-4">
@@ -93,8 +106,8 @@ export default function ProfileHeader({
                 {displayName}
               </Heading>
               {isTeam && (
-                <span className="bg-muted text-white text-sm font-medium px-3 py-1 rounded-md">
-                  Team
+                <span className="bg-secondary text-secondary-foreground text-sm font-medium px-3 py-1 rounded-md">
+                  {t("team-badge")}
                 </span>
               )}
             </div>
@@ -148,14 +161,14 @@ export default function ProfileHeader({
           </div>
         )}
 
-        {profileDetails.socialMediaLinks?.length > 0 && (
+        {safeSocialLinks.length > 0 && (
           <div className="flex flex-col gap-3">
             <Heading level={2} size="lg" className="flex items-center gap-2">
               <Link2 size={18} className="text-primary" />
               Links
             </Heading>
             <ul className="flex flex-wrap gap-2">
-              {profileDetails.socialMediaLinks.map((link) => (
+              {safeSocialLinks.map((link) => (
                 <li key={link.url}>
                   <Link
                     href={link.url}
@@ -240,7 +253,12 @@ const DashboardButton = ({ userId }: { userId: string }) => {
   const loggedInUserId = info?.userId;
   return (
     loggedInUserId === userId && (
-      <Link href="/dashboard" target="_blank" className="w-full sm:w-auto">
+      <Link
+        href="/dashboard"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="w-full sm:w-auto"
+      >
         <Button variant="outline" className="w-full sm:w-auto">
           {t("dashboard-access")}
         </Button>

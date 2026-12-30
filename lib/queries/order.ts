@@ -4,15 +4,34 @@ import { buildQueryHeaders } from "./build-query-headers";
 import { zenaoClient } from "@/lib/zenao-client";
 import { GetToken } from "@/lib/utils";
 
+export type OrderQueryAuthOpts = {
+  token?: string | null;
+  userId?: string | null;
+  teamId?: string | null;
+};
+
+async function resolveOrderToken(
+  getToken?: GetToken,
+  opts?: OrderQueryAuthOpts,
+): Promise<string | null> {
+  if (opts?.token !== undefined) {
+    return opts.token;
+  }
+  if (typeof getToken === "function") {
+    return getToken();
+  }
+  return null;
+}
+
 export const orderDetails = (
   orderId: string,
-  getToken: GetToken,
-  teamId?: string,
+  getToken?: GetToken,
+  opts?: OrderQueryAuthOpts,
 ) =>
   queryOptions({
-    queryKey: ["order", orderId],
+    queryKey: ["order", orderId, opts?.userId ?? null, opts?.teamId ?? null],
     queryFn: async () => {
-      const token = await getToken();
+      const token = await resolveOrderToken(getToken, opts);
 
       return withSpan(`query:backend:order:${orderId}`, async () => {
         if (!token) {
@@ -21,7 +40,7 @@ export const orderDetails = (
 
         const data = await zenaoClient.getOrderDetails(
           { orderId },
-          { headers: buildQueryHeaders(token, teamId) },
+          { headers: buildQueryHeaders(token, opts?.teamId ?? null) },
         );
 
         return data;
@@ -29,11 +48,11 @@ export const orderDetails = (
     },
   });
 
-export const userOrders = (getToken: GetToken, teamId?: string) =>
+export const userOrders = (getToken?: GetToken, opts?: OrderQueryAuthOpts) =>
   queryOptions({
-    queryKey: ["orders"],
+    queryKey: ["orders", opts?.userId ?? null, opts?.teamId ?? null],
     queryFn: async () => {
-      const token = await getToken();
+      const token = await resolveOrderToken(getToken, opts);
 
       return withSpan("query:backend:orders", async () => {
         if (!token) {
@@ -42,7 +61,7 @@ export const userOrders = (getToken: GetToken, teamId?: string) =>
 
         const data = await zenaoClient.getUserOrders(
           {},
-          { headers: buildQueryHeaders(token, teamId) },
+          { headers: buildQueryHeaders(token, opts?.teamId ?? null) },
         );
 
         return data;

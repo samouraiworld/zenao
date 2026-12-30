@@ -13,6 +13,22 @@ export default {
   ],
   theme: {
     extend: {
+      fontFamily: {
+        sans: [
+          "var(--font-sans)",
+          "system-ui",
+          "-apple-system",
+          "Segoe UI",
+          "sans-serif",
+        ],
+        mono: [
+          "var(--font-mono)",
+          "ui-monospace",
+          "SFMono-Regular",
+          "Consolas",
+          "monospace",
+        ],
+      },
       keyframes: {
         "appear-from-bottom": {
           from: {
@@ -72,6 +88,7 @@ export default {
           "5": "hsl(var(--chart-5))",
         },
         main: "var(--main)",
+        vermilion: "hsl(var(--vermilion-hsl) / <alpha-value>)",
         "custom-input-bg": "rgba(var(--input-bg))",
         "custom-input-border": "var(--input-border)",
         "event-post-form-bg": "hsl(var(--background) / .8)",

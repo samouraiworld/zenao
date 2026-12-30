@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/netip"
 	"sync"
 	"time"
 
@@ -25,10 +26,16 @@ type ZenaoServer struct {
 	StripeOnboardingGateway stripeOnboardingGateway
 	StripeOnboardingClock   func() time.Time
 	PaidEventsEnabled       bool
+	PlatformFeeBps          uint32
 	PaymentProviders        map[string]payment.Payment
 
 	broadcastMu            sync.Mutex
-	broadcastCooldown      map[string]time.Time
+	broadcastCooldown      map[uint64]time.Time
 	broadcastNow           func() time.Time
 	maxBroadcastRecipients int
+
+	passwordRateLimiterOnce sync.Once
+	passwordRateLimiter     *RateLimiter
+	TrustedProxies          []netip.Prefix
+	ClientIPHeader          string
 }

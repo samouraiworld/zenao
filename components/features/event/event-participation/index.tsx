@@ -170,7 +170,7 @@ EventParticipation.Participant = function EventParticipationParticipant() {
   );
 
   const { data: ordersData } = useQuery({
-    ...userOrders(getToken),
+    ...userOrders(getToken, { userId }),
     enabled: !!userId && isParticipant && isPaidEvent,
   });
 
@@ -199,7 +199,7 @@ EventParticipation.Participant = function EventParticipationParticipant() {
             </Heading>
             {!isStarted && (
               <SignedIn>
-                {hasPaidOrder ? (
+                {hasPaidOrder || isPaidEvent ? (
                   <div className="flex flex-col gap-1">
                     <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-sm font-medium text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-100 w-fit">
                       <Tickets className="h-4 w-4" />
@@ -211,9 +211,7 @@ EventParticipation.Participant = function EventParticipationParticipant() {
                   </div>
                 ) : (
                   <>
-                    <Text variant="secondary">
-                      {"Not going to the event anymore ?"}
-                    </Text>
+                    <Text variant="secondary">{t("not-going-anymore")}</Text>
                     <Button
                       variant="link"
                       className="justify-normal px-0"
@@ -227,14 +225,18 @@ EventParticipation.Participant = function EventParticipationParticipant() {
             )}
           </div>
           <SignedIn>
-            <Link href={`/ticket/${eventId}`} className="text-main underline">
+            <Link
+              href={`/ticket/${eventId}`}
+              className="text-[var(--vermilion-text)] underline rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
               {t("see-ticket")}
             </Link>
           </SignedIn>
           <SignedOut>
             <SignInButton forceRedirectUrl={`/ticket/${eventId}`}>
-              <Text
-                className="text-main underline"
+              <Button
+                variant="link"
+                className="h-auto p-0 text-[var(--vermilion-text)] underline"
                 onClick={() => {
                   trackEvent("SignInClick", {
                     props: { context: "see-ticket" },
@@ -242,7 +244,7 @@ EventParticipation.Participant = function EventParticipationParticipant() {
                 }}
               >
                 {t("login-to-see-tickets")}
-              </Text>
+              </Button>
             </SignInButton>
           </SignedOut>
           {/* TODO: create a clean decount timer */}

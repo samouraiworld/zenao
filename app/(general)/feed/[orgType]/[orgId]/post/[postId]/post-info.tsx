@@ -29,6 +29,7 @@ import { Separator } from "@/components/shadcn/separator";
 import { EventInfoLayout } from "@/app/(general)/event/[id]/(general)/event-info-layout";
 import CommunityInfoLayout from "@/app/(general)/community/(general)/[id]/community-info-layout";
 import { useEventPassword } from "@/components/providers/event-password-provider";
+import { useActiveAccount } from "@/components/providers/active-account-provider";
 
 interface PostInfoProps {
   orgType: OrgType;
@@ -129,6 +130,8 @@ function EventPostPage({
   feedId: string;
 }) {
   const { userId, getToken } = useAuth();
+  const { activeAccount } = useActiveAccount();
+  const teamId = activeAccount?.type === "team" ? activeAccount.id : undefined;
   const { password } = useEventPassword();
   const { data: userInfo } = useSuspenseQuery(
     userInfoOptions(getToken, userId),
@@ -139,7 +142,7 @@ function EventPostPage({
     feedPost(postId, userProfileId, undefined, { eventId, getToken, password }),
   );
   const { data: eventData } = useSuspenseQuery(
-    eventOptions(eventId, { password, getToken }),
+    eventOptions(eventId, { password, getToken, teamId }),
   );
 
   const [editMode, setEditMode] = useState(false);

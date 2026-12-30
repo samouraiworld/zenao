@@ -35,6 +35,7 @@ import { getMarkdownEditorTabs } from "@/lib/markdown-editor";
 import Heading from "@/components/widgets/texts/heading";
 import { useLayoutTimezone } from "@/hooks/use-layout-timezone";
 import { locationTimezone } from "@/lib/event-location";
+import { GenerativeEventPoster } from "@/components/widgets/generative/generative-event-poster";
 import { captureException } from "@/lib/report";
 import {
   AUDIO_FILE_SIZE_LIMIT,
@@ -73,6 +74,7 @@ export const EventForm: React.FC<EventFormProps> = ({
   const startDate = form.watch("startDate");
   const endDate = form.watch("endDate");
   const imageUri = form.watch("imageUri");
+  const title = form.watch("title");
   const exclusive = form.watch("exclusive");
   const discoverable = form.watch("discoverable");
   const communityId = form.watch("communityId");
@@ -87,8 +89,13 @@ export const EventForm: React.FC<EventFormProps> = ({
   const isCustom = useMemo(() => !isVirtual && !marker, [isVirtual, marker]);
   const eventTimezone = locationTimezone(location);
   const timeZone = useLayoutTimezone(eventTimezone);
-  const { options: currencyOptions, isLoading: payoutLoading } =
-    useCurrencyOptionsForCommunity(communityId);
+  const {
+    options: currencyOptions,
+    isLoading: payoutLoading,
+    isError: payoutError,
+    isStripeUnconfigured,
+    canEditPaidPrices,
+  } = useCurrencyOptionsForCommunity(communityId);
 
   // Upload
   const descriptionRef = useRef<HTMLTextAreaElement>(null);
@@ -229,6 +236,14 @@ export const EventForm: React.FC<EventFormProps> = ({
             aspectRatio={eventImageAspectRatio}
             fileSizeLimitMb={IMAGE_FILE_SIZE_LIMIT}
             tooltip={imageUri ? <Text>{t("change-image")}</Text> : null}
+            removeLabel={t("remove-cover")}
+            emptyFallback={
+              <GenerativeEventPoster
+                seed={title || "zenao-event-draft"}
+                label={title || undefined}
+                className="border-0 rounded-none"
+              />
+            }
             fit="pad"
           />
           <EventFormCommunitySelector form={form} />
@@ -240,7 +255,7 @@ export const EventForm: React.FC<EventFormProps> = ({
             name="title"
             className={cn(
               "font-semibold text-3xl overflow-hidden bg-transparent",
-              "border-0 focus-visible:ring-transparent p-0 w-full placeholder:text-secondary-color",
+              "border-0 rounded-sm focus-visible:ring-2 focus-visible:ring-ring p-0 w-full placeholder:text-secondary-color",
             )}
             placeholder={t("title-placeholder")}
             maxLength={140}
@@ -252,7 +267,7 @@ export const EventForm: React.FC<EventFormProps> = ({
             }}
             wordCounter
           />
-          <Card className="rounded px-3 border-custom-input-border">
+          <Card className="rounded px-3 border-custom-input-border focus-within:ring-2 focus-within:ring-ring">
             <div className="flex flex-col gap-4 relative">
               <div className="mb-2 flex items-center gap-2">
                 <Heading level={3}>{t("description-label")}</Heading>
@@ -276,7 +291,7 @@ export const EventForm: React.FC<EventFormProps> = ({
                       placeholder={t("description-placeholder")}
                       className={cn(
                         "bg-transparent",
-                        "border-0 focus-visible:ring-transparent p-0 w-full placeholder:text-secondary-color",
+                        "border-0 rounded-sm focus-visible:ring-2 focus-visible:ring-ring p-0 w-full placeholder:text-secondary-color",
                       )}
                       maxLength={10000}
                       wordCounter
@@ -415,19 +430,22 @@ export const EventForm: React.FC<EventFormProps> = ({
               groupIndex={index}
               currencyOptions={currencyOptions}
               disabled={!communityId}
+              isPayoutLoading={payoutLoading}
+              isPayoutError={payoutError}
+              canEditPaidPrices={canEditPaidPrices}
             />
           ))}
           <FormDescription>
             {t("price-helper")}
             {!communityId ? (
               ` ${t("price-community-required")}`
-            ) : !payoutLoading && currencyOptions.length < 2 ? (
+            ) : isStripeUnconfigured ? (
               <>
                 {" "}
                 {t("price-stripe-not-configured")}{" "}
                 <Link
                   href={`/dashboard/community/${communityId}/payouts`}
-                  className="text-main hover:underline"
+                  className="text-[var(--vermilion-text)] hover:underline"
                 >
                   {t("price-stripe-setup-link")}
                 </Link>

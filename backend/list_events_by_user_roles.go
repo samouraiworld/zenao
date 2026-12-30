@@ -40,16 +40,23 @@ func (s *ZenaoServer) ListEventsByUserRoles(ctx context.Context, req *connect.Re
 	}
 	isSelf := actor != nil && actor.ID() == req.Msg.UserId
 
+	viewerID := ""
+	if actor != nil {
+		viewerID = actor.ID()
+	}
+
 	var eventUsers []*zenaov1.EventUser
+	limit := clampListEventsLimit(req.Msg.Limit)
 	if err := s.DB.TxWithSpan(ctx, "ListEventsByUserRoles", func(tx zeni.DB) error {
 		eventsWithRoles, err := tx.ListEventsByUserRoles(
 			req.Msg.UserId,
 			req.Msg.Roles,
-			int(req.Msg.Limit),
+			limit,
 			int(req.Msg.Offset),
 			req.Msg.From,
 			req.Msg.To,
 			req.Msg.DiscoverableFilter,
+			viewerID,
 		)
 		if err != nil {
 			return err
@@ -57,6 +64,10 @@ func (s *ZenaoServer) ListEventsByUserRoles(ctx context.Context, req *connect.Re
 
 		// XXX: optimize with a single query to get all organizers/gatekeepers/participants counts for all events ?
 		for _, ewr := range eventsWithRoles {
+			// Guarded events returned by ListEventsByUserRoles have already been
+			// authorized in SQL (viewer is self, or organizer/gatekeeper on the event).
+			unlocked := isSelf || (viewerID != "" && ewr.Event.PasswordHash != "")
+
 			organizers, err := tx.GetOrgUsersWithRoles(zeni.EntityTypeEvent, ewr.Event.ID, []string{zeni.RoleOrganizer})
 			if err != nil {
 				return err
@@ -98,7 +109,7 @@ func (s *ZenaoServer) ListEventsByUserRoles(ctx context.Context, req *connect.Re
 				CheckedIn:    checkedIn,
 				Discoverable: ewr.Event.Discoverable,
 			}
-			if err := applyEventPrivacy(eventInfo, ewr.Event.PasswordHash, isSelf); err != nil {
+			if err := applyEventPrivacy(eventInfo, ewr.Event.PasswordHash, unlocked); err != nil {
 				return err
 			}
 			eventUsers = append(eventUsers, &zenaov1.EventUser{

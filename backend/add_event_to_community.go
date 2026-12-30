@@ -48,7 +48,7 @@ func (s *ZenaoServer) AddEventToCommunity(
 			return err
 		}
 		if !slices.Contains(roles, zeni.RoleAdministrator) {
-			return errors.New("you must be an administrator of the community to add an event")
+			return connect.NewError(connect.CodePermissionDenied, errors.New("you must be an administrator of the community to add an event"))
 		}
 
 		roles, err = tx.EntityRoles(zeni.EntityTypeUser, actor.ID(), zeni.EntityTypeEvent, req.Msg.EventId)
@@ -56,7 +56,7 @@ func (s *ZenaoServer) AddEventToCommunity(
 			return err
 		}
 		if !slices.Contains(roles, zeni.RoleOrganizer) {
-			return errors.New("you must be an organizer of the event to add it to a community")
+			return connect.NewError(connect.CodePermissionDenied, errors.New("you must be an organizer of the event to add it to a community"))
 		}
 
 		roles, err = tx.EntityRoles(zeni.EntityTypeEvent, req.Msg.EventId, zeni.EntityTypeCommunity, req.Msg.CommunityId)
@@ -65,6 +65,35 @@ func (s *ZenaoServer) AddEventToCommunity(
 		}
 		if slices.Contains(roles, zeni.RoleEvent) {
 			return errors.New("event is already added to the community")
+		}
+
+		priceGroups, err := tx.GetPriceGroupsByEvent(req.Msg.EventId)
+		if err != nil {
+			return err
+		}
+		if existingPriceGroupsHavePaidPrices(priceGroups) {
+			existingCommunities, err := tx.CommunitiesByEvent(req.Msg.EventId)
+			if err != nil {
+				return err
+			}
+			for _, existingCmt := range existingCommunities {
+				if existingCmt != nil && existingCmt.ID != req.Msg.CommunityId {
+					return connect.NewError(
+						connect.CodeFailedPrecondition,
+						errors.New("cannot attach paid event that already belongs to another community"),
+					)
+				}
+			}
+			for _, group := range priceGroups {
+				for _, price := range group.Prices {
+					if price.AmountMinor > 0 && (price.PaymentAccount == nil || price.PaymentAccount.CommunityID != req.Msg.CommunityId) {
+						return connect.NewError(
+							connect.CodeFailedPrecondition,
+							errors.New("cannot attach event with paid prices bound to a different community payment account"),
+						)
+					}
+				}
+			}
 		}
 
 		if err := tx.AddEventToCommunity(req.Msg.EventId, req.Msg.CommunityId); err != nil {

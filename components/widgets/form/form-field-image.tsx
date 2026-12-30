@@ -2,9 +2,10 @@
 
 import { FieldValues, useController, useWatch } from "react-hook-form";
 import { useRef, useState } from "react";
-import { Image as ImageIcon, Loader2 } from "lucide-react";
+import { Image as ImageIcon, Loader2, Trash2 } from "lucide-react";
 import { cva } from "class-variance-authority";
 import { useTranslations } from "next-intl";
+import { Button } from "@/components/shadcn/button";
 import { useToast } from "@/hooks/use-toast";
 import { useUploadFile } from "@/lib/files";
 import { isValidURL, web2URL } from "@/lib/uris";
@@ -16,7 +17,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/shadcn/tooltip";
-import { Card } from "@/components/widgets/cards/card";
 import { cn } from "@/lib/tailwind";
 import { Web3Image } from "@/components/widgets/images/web3-image";
 import { FormFieldProps, urlPattern } from "@/types/schemas";
@@ -35,6 +35,7 @@ const imageVariants = cva("", {
 
 export const FormFieldImage = <T extends FieldValues>({
   hint = true,
+  removeLabel,
   ...props
 }: FormFieldProps<T, string> & {
   aspectRatio: readonly [number, number];
@@ -42,6 +43,8 @@ export const FormFieldImage = <T extends FieldValues>({
   hint?: boolean;
   fileSizeLimitMb?: number;
   fit?: "cover" | "pad";
+  emptyFallback?: React.ReactNode;
+  removeLabel?: string;
 }) => {
   const { toast } = useToast();
   const uploadFile = useUploadFile();
@@ -110,18 +113,21 @@ export const FormFieldImage = <T extends FieldValues>({
       name={props.name}
       render={() => (
         <FormItem className={cn("flex flex-col w-full", props.className)}>
-          <Tooltip delayDuration={200}>
-            <TooltipTrigger asChild>
-              <AspectRatio
-                ratio={props.aspectRatio[0] / props.aspectRatio[1]}
-                onClick={handleClick}
-              >
+          <AspectRatio ratio={props.aspectRatio[0] / props.aspectRatio[1]}>
+            <Tooltip delayDuration={200}>
+              <TooltipTrigger asChild>
                 {/* We have to check if the URL is valid here because the error message is updated after the value and Image cannot take a wrong URL (throw an error instead) */}
                 {/* TODO: find a better way */}
-                <Card
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={handleClick}
+                  aria-label={t("upload-image-aria-label")}
                   className={cn(
-                    "border-dashed w-full h-full flex flex-col gap-2 justify-center items-center rounded border-2 border-[#EC7E17] overflow-hidden",
-                    "hover:bg-secondary cursor-pointer",
+                    "relative border border-dashed w-full h-full flex flex-col gap-2 justify-center items-center rounded-xl border-border bg-card overflow-hidden transition-colors text-left p-0",
+                    "hover:border-foreground/40 hover:bg-secondary/40 cursor-pointer",
+                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+                    "disabled:cursor-not-allowed disabled:opacity-60",
                   )}
                 >
                   {isValidURL(imageUri, urlPattern) &&
@@ -130,7 +136,8 @@ export const FormFieldImage = <T extends FieldValues>({
                       {(!props.fit || props.fit === "pad") && (
                         <Web3Image
                           src={web2URL(imageUri)}
-                          alt={tImages("avatar")}
+                          alt=""
+                          aria-hidden="true"
                           fill
                           sizes="(max-width: 768px) 100vw,
                       (max-width: 1200px) 70vw,
@@ -156,35 +163,68 @@ export const FormFieldImage = <T extends FieldValues>({
                       />
                       {uploading && <Loader2 className="animate-spin" />}
                     </>
+                  ) : props.emptyFallback ? (
+                    <div className="relative w-full h-full">
+                      {props.emptyFallback}
+                      <div className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 rounded-full border border-border bg-background/90 backdrop-blur-sm px-3 py-1 font-mono text-xs text-foreground shadow-sm">
+                        {uploading ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <ImageIcon className="h-3.5 w-3.5" />
+                        )}
+                        <span>{tForms("upload-image")}</span>
+                      </div>
+                    </div>
                   ) : (
                     <>
                       <ImageIcon
-                        onClick={handleClick}
                         strokeWidth={1}
                         className="w-16 h-16 text-secondary-color"
+                        aria-hidden="true"
                       />
-                      <Text variant="secondary">{tForms("upload-image")}</Text>
+                      <span className="text-base text-secondary-color">
+                        {tForms("upload-image")}
+                      </span>
                       {uploading && <Loader2 className="animate-spin" />}
                     </>
                   )}
-                </Card>
-              </AspectRatio>
-            </TooltipTrigger>
-            {props.tooltip && (
-              <TooltipContent className="bg-secondary" side="bottom">
-                {props.tooltip}
-              </TooltipContent>
-            )}
-          </Tooltip>
-          {hint && (
-            <Text size="xs" className="text-right">
-              Optimal aspect ratio: {getAspectRatioHint(props.aspectRatio)}
-              <br />
-              <span className="inline-block text-gray-500 whitespace-nowrap">
-                e.g. {100 * props.aspectRatio[0]}x{100 * props.aspectRatio[1]}
-                px
-              </span>
-            </Text>
+                </button>
+              </TooltipTrigger>
+              {props.tooltip && (
+                <TooltipContent className="bg-secondary" side="bottom">
+                  {props.tooltip}
+                </TooltipContent>
+              )}
+            </Tooltip>
+          </AspectRatio>
+          {(hint || (removeLabel && imageUri)) && (
+            <div className="flex items-start justify-between gap-2">
+              {removeLabel && imageUri ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={uploading}
+                  onClick={() => field.onChange("")}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  {removeLabel}
+                </Button>
+              ) : (
+                <span />
+              )}
+              {hint && (
+                <Text size="xs" className="text-right">
+                  Optimal aspect ratio: {getAspectRatioHint(props.aspectRatio)}
+                  <br />
+                  <span className="inline-block text-gray-500 whitespace-nowrap">
+                    e.g. {100 * props.aspectRatio[0]}x
+                    {100 * props.aspectRatio[1]}
+                    px
+                  </span>
+                </Text>
+              )}
+            </div>
           )}
           <div className="bottom-8 right-2">
             <input

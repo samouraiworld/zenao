@@ -45,14 +45,41 @@ export const Footer = () => {
             </Text>
           </Button>
         )}
-        <Link href="https://x.com/zenaoHQ" target="_blank">
-          <TwitterIcon className="text-secondary-color hover:text-primary-color h-5 w-5" />
+        <Link
+          href="https://x.com/zenaoHQ"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={t("footer.x-aria-label")}
+          className="rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <TwitterIcon
+            aria-hidden="true"
+            className="text-secondary-color hover:text-primary-color h-5 w-5"
+          />
         </Link>
-        <Link href="https://github.com/samouraiworld/zenao" target="_blank">
-          <GithubIcon className="text-secondary-color hover:text-primary-color h-5 w-5" />
+        <Link
+          href="https://github.com/samouraiworld/zenao"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={t("footer.github-aria-label")}
+          className="rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <GithubIcon
+            aria-hidden="true"
+            className="text-secondary-color hover:text-primary-color h-5 w-5"
+          />
         </Link>
-        <Link href="https://discord.gg/TkpJgp9zjK" target="_blank">
-          <Discord className="text-secondary-color hover:text-primary-color h-5 w-5" />
+        <Link
+          href="https://discord.gg/TkpJgp9zjK"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={t("footer.discord-aria-label")}
+          className="rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Discord
+            aria-hidden="true"
+            className="text-secondary-color hover:text-primary-color h-5 w-5"
+          />
         </Link>
       </div>
     </footer>

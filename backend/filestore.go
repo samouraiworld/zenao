@@ -211,7 +211,11 @@ func (k *kuboFileStore) Add(ctx context.Context, name string, data []byte) (stri
 	if hash == "" {
 		return "", errors.New("kubo add: empty CID in response")
 	}
-	return hash, nil
+	parsed, err := cid.Decode(hash)
+	if err != nil {
+		return "", fmt.Errorf("kubo add: invalid CID %q in response: %w", hash, err)
+	}
+	return parsed.String(), nil
 }
 
 // checkSpace returns ErrStorageFull when adding size bytes would exceed the
@@ -345,7 +349,11 @@ func (p *pinataFileStore) Add(ctx context.Context, name string, data []byte) (st
 	if res.IpfsHash == "" {
 		return "", errors.New("pinata upload: empty CID in response")
 	}
-	return res.IpfsHash, nil
+	parsed, err := cid.Decode(res.IpfsHash)
+	if err != nil {
+		return "", fmt.Errorf("pinata upload: invalid CID %q in response: %w", res.IpfsHash, err)
+	}
+	return parsed.String(), nil
 }
 
 // kuraFileStore adds files to Kura (https://kura-api.samourai.app), the

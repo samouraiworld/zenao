@@ -181,6 +181,9 @@ const (
 	ZenaoServiceEditPostProcedure = "/zenao.v1.ZenaoService/EditPost"
 	// ZenaoServiceHealthProcedure is the fully-qualified name of the ZenaoService's Health RPC.
 	ZenaoServiceHealthProcedure = "/zenao.v1.ZenaoService/Health"
+	// ZenaoServiceGetPricingPolicyProcedure is the fully-qualified name of the ZenaoService's
+	// GetPricingPolicy RPC.
+	ZenaoServiceGetPricingPolicyProcedure = "/zenao.v1.ZenaoService/GetPricingPolicy"
 )
 
 // ZenaoServiceClient is a client for the zenao.v1.ZenaoService service.
@@ -247,6 +250,8 @@ type ZenaoServiceClient interface {
 	EditPost(context.Context, *connect.Request[v1.EditPostRequest]) (*connect.Response[v1.EditPostResponse], error)
 	// HEALTH
 	Health(context.Context, *connect.Request[v1.HealthRequest]) (*connect.Response[v1.HealthResponse], error)
+	// PRICING
+	GetPricingPolicy(context.Context, *connect.Request[v1.GetPricingPolicyRequest]) (*connect.Response[v1.GetPricingPolicyResponse], error)
 }
 
 // NewZenaoServiceClient constructs a client for the zenao.v1.ZenaoService service. By default, it
@@ -590,6 +595,12 @@ func NewZenaoServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(zenaoServiceMethods.ByName("Health")),
 			connect.WithClientOptions(opts...),
 		),
+		getPricingPolicy: connect.NewClient[v1.GetPricingPolicyRequest, v1.GetPricingPolicyResponse](
+			httpClient,
+			baseURL+ZenaoServiceGetPricingPolicyProcedure,
+			connect.WithSchema(zenaoServiceMethods.ByName("GetPricingPolicy")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -650,6 +661,7 @@ type zenaoServiceClient struct {
 	pinPost                        *connect.Client[v1.PinPostRequest, v1.PinPostResponse]
 	editPost                       *connect.Client[v1.EditPostRequest, v1.EditPostResponse]
 	health                         *connect.Client[v1.HealthRequest, v1.HealthResponse]
+	getPricingPolicy               *connect.Client[v1.GetPricingPolicyRequest, v1.GetPricingPolicyResponse]
 }
 
 // EditUser calls zenao.v1.ZenaoService.EditUser.
@@ -927,6 +939,11 @@ func (c *zenaoServiceClient) Health(ctx context.Context, req *connect.Request[v1
 	return c.health.CallUnary(ctx, req)
 }
 
+// GetPricingPolicy calls zenao.v1.ZenaoService.GetPricingPolicy.
+func (c *zenaoServiceClient) GetPricingPolicy(ctx context.Context, req *connect.Request[v1.GetPricingPolicyRequest]) (*connect.Response[v1.GetPricingPolicyResponse], error) {
+	return c.getPricingPolicy.CallUnary(ctx, req)
+}
+
 // ZenaoServiceHandler is an implementation of the zenao.v1.ZenaoService service.
 type ZenaoServiceHandler interface {
 	// USER
@@ -991,6 +1008,8 @@ type ZenaoServiceHandler interface {
 	EditPost(context.Context, *connect.Request[v1.EditPostRequest]) (*connect.Response[v1.EditPostResponse], error)
 	// HEALTH
 	Health(context.Context, *connect.Request[v1.HealthRequest]) (*connect.Response[v1.HealthResponse], error)
+	// PRICING
+	GetPricingPolicy(context.Context, *connect.Request[v1.GetPricingPolicyRequest]) (*connect.Response[v1.GetPricingPolicyResponse], error)
 }
 
 // NewZenaoServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -1330,6 +1349,12 @@ func NewZenaoServiceHandler(svc ZenaoServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(zenaoServiceMethods.ByName("Health")),
 		connect.WithHandlerOptions(opts...),
 	)
+	zenaoServiceGetPricingPolicyHandler := connect.NewUnaryHandler(
+		ZenaoServiceGetPricingPolicyProcedure,
+		svc.GetPricingPolicy,
+		connect.WithSchema(zenaoServiceMethods.ByName("GetPricingPolicy")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/zenao.v1.ZenaoService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case ZenaoServiceEditUserProcedure:
@@ -1442,6 +1467,8 @@ func NewZenaoServiceHandler(svc ZenaoServiceHandler, opts ...connect.HandlerOpti
 			zenaoServiceEditPostHandler.ServeHTTP(w, r)
 		case ZenaoServiceHealthProcedure:
 			zenaoServiceHealthHandler.ServeHTTP(w, r)
+		case ZenaoServiceGetPricingPolicyProcedure:
+			zenaoServiceGetPricingPolicyHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -1669,4 +1696,8 @@ func (UnimplementedZenaoServiceHandler) EditPost(context.Context, *connect.Reque
 
 func (UnimplementedZenaoServiceHandler) Health(context.Context, *connect.Request[v1.HealthRequest]) (*connect.Response[v1.HealthResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("zenao.v1.ZenaoService.Health is not implemented"))
+}
+
+func (UnimplementedZenaoServiceHandler) GetPricingPolicy(context.Context, *connect.Request[v1.GetPricingPolicyRequest]) (*connect.Response[v1.GetPricingPolicyResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("zenao.v1.ZenaoService.GetPricingPolicy is not implemented"))
 }

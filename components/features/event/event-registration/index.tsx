@@ -92,7 +92,7 @@ export function EventRegistrationForm({
   const isPaidEvent = checkoutPrice != null;
 
   const { data: ordersData } = useQuery({
-    ...userOrders(getToken),
+    ...userOrders(getToken, { userId }),
     enabled: !!userId && isPaidEvent,
   });
   const pendingOrder = useMemo(() => {
@@ -125,7 +125,7 @@ export function EventRegistrationForm({
   // When the user resumes a pending order, restore the guests they originally
   // selected so the form doesn't silently reset to a single ticket.
   const { data: pendingOrderDetails } = useQuery({
-    ...orderDetails(pendingOrder?.orderId ?? "", getToken),
+    ...orderDetails(pendingOrder?.orderId ?? "", getToken, { userId }),
     enabled: !!pendingOrder?.orderId,
   });
   const prefilledOrderIdRef = useRef<string | null>(null);
@@ -179,8 +179,8 @@ export function EventRegistrationForm({
 
     try {
       if (isPaidEvent && checkoutPrice) {
-        const token = await getToken();
-        if (!token) {
+        const token = userId ? await getToken() : undefined;
+        if (userId && !token) {
           throw new Error("invalid clerk token");
         }
 

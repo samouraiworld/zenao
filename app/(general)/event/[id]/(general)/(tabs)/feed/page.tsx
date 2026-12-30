@@ -33,7 +33,7 @@ function EventFeed({ params }: EventFeedProps) {
   );
 
   const { data: roles } = useSuspenseQuery(
-    eventUserRoles(eventId, userInfo?.userId),
+    eventUserRoles(eventId, userInfo?.userId, { getToken, password }),
   );
 
   const userProfileId = userInfo?.userId || "";

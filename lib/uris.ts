@@ -1,3 +1,12 @@
+export function isSafeHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 export const isValidURL = (url: string, urlPattern: RegExp) => {
   if (url.startsWith("ipfs://")) {
     return true;

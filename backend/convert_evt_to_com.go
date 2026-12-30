@@ -83,10 +83,14 @@ func convertEvtToCom() error {
 		}
 		logger.Info("event found", zap.String("event-id", evt.ID), zap.String("title", evt.Title))
 
+		avatarURI := evt.ImageURI
+		if avatarURI == "" {
+			avatarURI = "https://zenao.io/zenao-logo.png"
+		}
 		cmtReq = &zenaov1.CreateCommunityRequest{
 			DisplayName: evt.Title,
 			Description: evt.Description,
-			AvatarUri:   evt.ImageURI,
+			AvatarUri:   avatarURI,
 			BannerUri:   "",
 		}
 		if evtToComConf.displayName != "" {

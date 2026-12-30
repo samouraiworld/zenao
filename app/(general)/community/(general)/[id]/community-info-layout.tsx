@@ -6,13 +6,14 @@ import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { AspectRatio } from "@/components/shadcn/aspect-ratio";
 import Heading from "@/components/widgets/texts/heading";
+import { GenerativeCommunityBanner } from "@/components/widgets/generative/generative-community-banner";
 import { Web3Image } from "@/components/widgets/images/web3-image";
 import { communityInfo } from "@/lib/queries/community";
 import { CommunityLeaveButton } from "@/components/community/community-leave-button";
 import { CommunityJoinButton } from "@/components/community/community-join-button";
 import { CommunityEditAdminButton } from "@/components/community/community-edit-button";
 import { serializeJsonLd } from "@/lib/json-ld";
-import { web2URL } from "@/lib/uris";
+import { isSafeHttpUrl, web2URL } from "@/lib/uris";
 import { deserializeWithFrontMatter } from "@/lib/serialization";
 import { communityDetailsSchema } from "@/types/schemas";
 import { MarkdownPreview } from "@/components/widgets/markdown-preview";
@@ -42,6 +43,10 @@ function CommunityInfoLayout({
       contentFieldName: "description",
     });
 
+  const safeSocialLinks = socialMediaLinks.filter((link) =>
+    isSafeHttpUrl(link.url),
+  );
+
   const jsonLd: WithContext<Organization> = {
     "@context": "https://schema.org",
     "@type": "Organization",
@@ -63,19 +68,22 @@ function CommunityInfoLayout({
 
       <div className="relative w-full">
         <AspectRatio ratio={4 / 1}>
-          <Web3Image
-            className="rounded w-full h-full self-center object-cover"
-            alt={tImages("community-banner")}
-            src={
-              data.bannerUri.length > 0
-                ? data.bannerUri
-                : "/images/community-image-fallback.png"
-            }
-            priority
-            fetchPriority="high"
-            fill
-            quality={70}
-          />
+          {data.bannerUri.length > 0 ? (
+            <Web3Image
+              className="rounded w-full h-full self-center object-cover"
+              alt={tImages("community-banner")}
+              src={data.bannerUri}
+              priority
+              fetchPriority="high"
+              fill
+              quality={70}
+            />
+          ) : (
+            <GenerativeCommunityBanner
+              seed={communityId}
+              label={tImages("community-banner")}
+            />
+          )}
         </AspectRatio>
 
         <div className="w-[96px] md:w-[128px] absolute -bottom-14 left-4 md:left-10">
@@ -112,14 +120,14 @@ function CommunityInfoLayout({
 
         <MarkdownPreview markdownString={description} />
 
-        {socialMediaLinks.length > 0 && (
+        {safeSocialLinks.length > 0 && (
           <div className="flex flex-col gap-3">
             <Heading level={2} size="lg" className="flex items-center gap-2">
               <Link2 size={18} className="text-primary" />
               Links
             </Heading>
             <ul className="flex flex-wrap gap-2">
-              {socialMediaLinks.map((link) => (
+              {safeSocialLinks.map((link) => (
                 <li key={link.url}>
                   <Link
                     href={link.url}

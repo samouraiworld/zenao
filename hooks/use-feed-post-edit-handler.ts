@@ -14,7 +14,7 @@ function useFeedPostEditHandler(
   orgId: string,
   feedId: string,
 ) {
-  const t = useTranslations();
+  const t = useTranslations("social-feed.standard-post-form");
   const { getToken, userId } = useAuth();
   const { trackEvent } = useAnalyticsEvents();
   const { toast } = useToast();

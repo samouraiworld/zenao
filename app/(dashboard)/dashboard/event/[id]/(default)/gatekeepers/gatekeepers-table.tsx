@@ -1,5 +1,6 @@
 "use client";
 
+import { useAuth } from "@clerk/nextjs";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { parseAsInteger, useQueryStates } from "nuqs";
 import { useTranslations } from "next-intl";
@@ -22,10 +23,12 @@ interface GatekeepersTableProps {
 
 export default function GatekeepersTable({ eventId }: GatekeepersTableProps) {
   const t = useTranslations("dashboard.eventDetails.gatekeepers");
+  const { getToken } = useAuth();
   const actor = useActor();
+  const teamId = actor?.type === "team" ? actor.actingAs : undefined;
 
   const { data: userRoles } = useSuspenseQuery(
-    eventUserRoles(eventId, actor?.actingAs),
+    eventUserRoles(eventId, actor?.actingAs, { getToken, teamId }),
   );
 
   const { gatekeepers, onDelete } = useGatekeepersEdition();

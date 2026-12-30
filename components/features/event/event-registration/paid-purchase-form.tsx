@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useFieldArray, useFormContext } from "react-hook-form";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { ButtonWithChildren } from "@/components/widgets/buttons/button-with-children";
 import Text from "@/components/widgets/texts/text";
 import { FormFieldInputString } from "@/components/widgets/form/form-field-input-string";
@@ -37,6 +37,7 @@ export function PaidPurchaseForm({
   totalMinor,
 }: PaidPurchaseFormProps) {
   const t = useTranslations("event");
+  const locale = useLocale();
   const { control } = useFormContext<EventRegistrationFormSchemaType>();
   const { fields, append, remove } = useFieldArray({
     control,
@@ -88,6 +89,7 @@ export function PaidPurchaseForm({
                     ? "--"
                     : formatPrice(totalMinor, checkoutPrice.currencyCode, {
                         freeLabel: t("price-free"),
+                        locale,
                       })}
                 </Text>
               </div>
@@ -96,7 +98,7 @@ export function PaidPurchaseForm({
                   type="button"
                   onClick={onRemoveGuest}
                   disabled={!canRemoveGuest || isPending}
-                  className="h-8 w-8 rounded border border-border text-lg transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
+                  className="h-8 w-8 rounded border border-border text-lg transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
                   aria-label={t("checkout-quantity-decrease")}
                 >
                   -
@@ -108,7 +110,7 @@ export function PaidPurchaseForm({
                   type="button"
                   onClick={onAddGuest}
                   disabled={!canAddGuest || isPending}
-                  className="h-8 w-8 rounded border border-border text-lg transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
+                  className="h-8 w-8 rounded border border-border text-lg transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
                   aria-label={t("checkout-quantity-increase")}
                 >
                   +
@@ -118,36 +120,39 @@ export function PaidPurchaseForm({
           </div>
 
           <div className="flex flex-col gap-3">
-            <div className="flex flex-col gap-2">
-              <Text variant="secondary" className="text-sm">
-                {t("checkout-buyer-label")}
-              </Text>
-              {requireEmail ? (
-                <FormFieldInputString
-                  control={control}
-                  disabled={isPending}
-                  name="email"
-                  placeholder={t("email-placeholder")}
-                />
-              ) : (
+            {requireEmail ? (
+              <FormFieldInputString
+                control={control}
+                disabled={isPending}
+                name="email"
+                label={t("checkout-buyer-label")}
+                labelClassName="text-sm font-normal text-secondary-color"
+                placeholder={t("email-placeholder")}
+              />
+            ) : (
+              <div className="flex flex-col gap-2">
+                <Text variant="secondary" className="text-sm">
+                  {t("checkout-buyer-label")}
+                </Text>
                 <div className="flex h-12 items-center rounded border border-custom-input-border bg-custom-input-bg px-3 text-base text-foreground">
                   {buyerEmail || t("checkout-buyer-fallback")}
                 </div>
-              )}
-            </div>
+              </div>
+            )}
 
             {fields.map((field, index) => (
-              <div key={field.id} className="flex flex-col gap-2">
-                <Text variant="secondary" className="text-sm">
-                  {t("checkout-guest-label")}
-                </Text>
-                <FormFieldInputString
-                  control={control}
-                  disabled={isPending}
-                  name={`guests.${index}.email`}
-                  placeholder={t("email-placeholder")}
-                />
-              </div>
+              <FormFieldInputString
+                key={field.id}
+                control={control}
+                disabled={isPending}
+                name={`guests.${index}.email`}
+                label={t("checkout-guest-label")}
+                labelClassName="text-sm font-normal text-secondary-color"
+                ariaLabel={t("checkout-guest-email-aria-label", {
+                  index: index + 1,
+                })}
+                placeholder={t("email-placeholder")}
+              />
             ))}
           </div>
         </div>

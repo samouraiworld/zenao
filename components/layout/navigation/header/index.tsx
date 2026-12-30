@@ -115,22 +115,29 @@ const HeaderLinks = () => {
 
 // Extract the NavLink rendering to a separate component
 const NavLink = ({ item, pathname }: { item: NavItem; pathname: string }) => {
-  const isActive = pathname === item.to;
+  const isActive =
+    pathname === item.to ||
+    (typeof item.to === "string" && pathname.startsWith(`${item.to}/`));
 
   return (
-    <Link href={item.to}>
+    <Link
+      href={item.to}
+      aria-current={isActive ? "page" : undefined}
+      className="rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
       <div
         className={cn(
-          "flex gap-1 items-center",
-          isActive ? "text-primary-color" : "text-secondary-color",
-          "hover:text-primary-color",
+          "flex gap-1.5 items-center px-2.5 py-1.5 rounded-md transition-colors",
+          isActive
+            ? "text-foreground bg-secondary/70"
+            : "text-muted-foreground hover:text-foreground hover:bg-secondary/40",
         )}
       >
-        <item.icon className="w-5 h-5 text-inherit" />
+        <item.icon aria-hidden="true" className="w-4 h-4 text-inherit" />
         <Text
           size="sm"
           variant={isActive ? "primary" : "secondary"}
-          className="text-inherit max-[999px]:hidden"
+          className="text-inherit font-medium max-[999px]:sr-only"
         >
           {item.children}
         </Text>
@@ -140,6 +147,7 @@ const NavLink = ({ item, pathname }: { item: NavItem; pathname: string }) => {
 };
 
 const GoBackButton = ({ className }: { className?: string }) => {
+  const t = useTranslations("navigation");
   const { handleBack, canGoBack } = useSmartBack();
 
   if (!canGoBack) {
@@ -150,6 +158,7 @@ const GoBackButton = ({ className }: { className?: string }) => {
     <Button
       variant="ghost"
       size="icon"
+      aria-label={t("go-back")}
       className={cn("flex items-center justify-center", className)}
       onClick={handleBack}
     >
@@ -187,9 +196,12 @@ export function Header() {
           </Link>
           <VersionTag className="hidden sm:flex" />
         </div>
-        <div className="flex standalone:hidden standalone:md:flex flex-row gap-4">
+        <nav
+          aria-label={t("primary-nav-aria-label")}
+          className="flex standalone:hidden standalone:md:flex flex-row gap-4"
+        >
           <HeaderLinks />
-        </div>
+        </nav>
       </div>
 
       <div className="flex gap-4 items-center">

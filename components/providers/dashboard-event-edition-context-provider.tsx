@@ -90,7 +90,7 @@ export default function DashboardEventEditionContextProvider({
   const userProfileId = userInfo?.userId || "";
 
   const { data: roles } = useSuspenseQuery(
-    eventUserRoles(eventId, userProfileId),
+    eventUserRoles(eventId, userProfileId, { getToken, teamId: null }),
   );
 
   const defaultValues: EventFormSchemaType = {
@@ -145,7 +145,11 @@ export default function DashboardEventEditionContextProvider({
   const save = (values: EventFormSchemaType) => {
     startTransition(async () => {
       try {
-        await editEvent({ ...values, eventId });
+        await editEvent({
+          ...values,
+          eventId,
+          fallbackTimezone: eventInfo.timezone,
+        });
         form.reset(values, { keepDirty: false });
         trackEvent("EventEdited", {
           props: {

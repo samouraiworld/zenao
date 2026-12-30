@@ -232,11 +232,16 @@ func GeneratePDFTicket(event *zeni.Event, ticketSecret string, DisplayName strin
 		if err != nil {
 			logger.Error("failed to create temporary file for logo", zap.Error(err))
 		} else {
-			defer os.Remove(tmpFile.Name())
-			if _, err := tmpFile.Write(logoBytes); err != nil {
-				logger.Error("failed to write logo to temporary file", zap.Error(err))
+			tmpName := tmpFile.Name()
+			defer os.Remove(tmpName)
+			_, writeErr := tmpFile.Write(logoBytes)
+			if closeErr := tmpFile.Close(); closeErr != nil && writeErr == nil {
+				writeErr = closeErr
+			}
+			if writeErr != nil {
+				logger.Error("failed to write logo to temporary file", zap.Error(writeErr))
 			} else {
-				pdf.ImageOptions(tmpFile.Name(), logoX, logoY, logoSize, 0, false, fpdf.ImageOptions{
+				pdf.ImageOptions(tmpName, logoX, logoY, logoSize, 0, false, fpdf.ImageOptions{
 					ReadDpi:               true,
 					AllowNegativePosition: false,
 				}, 0, "")

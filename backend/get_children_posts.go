@@ -36,13 +36,14 @@ func (s *ZenaoServer) GetChildrenPosts(ctx context.Context, req *connect.Request
 	}); err != nil {
 		return nil, err
 	}
-	if err := s.authorizeOrgFeedRead(ctx, actor, parentFeed.OrgType, parentFeed.OrgID, req.Msg.Password); err != nil {
+	if err := s.authorizeOrgFeedRead(ctx, req.Header(), req.Peer().Addr, actor, parentFeed.OrgType, parentFeed.OrgID, req.Msg.Password); err != nil {
 		return nil, err
 	}
 
 	// TODO: see to improve this
 	if err := s.DB.TxWithSpan(ctx, "GetChildrensPosts", func(tx zeni.DB) error {
-		zPosts, err = tx.GetPostsByParentID(req.Msg.ParentId, int(req.Msg.Limit), int(req.Msg.Offset), req.Msg.Tags)
+		limit := clampLimit(req.Msg.Limit, 20, 100)
+		zPosts, err = tx.GetPostsByParentID(req.Msg.ParentId, limit, int(req.Msg.Offset), req.Msg.Tags)
 		if err != nil {
 			return err
 		}

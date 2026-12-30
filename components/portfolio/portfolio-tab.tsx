@@ -1,7 +1,7 @@
 import { AspectRatio } from "@radix-ui/react-aspect-ratio";
 import { Loader2, AudioWaveform } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useState, useRef, memo } from "react";
+import { useState, useRef, useEffect, memo } from "react";
 
 import PortfolioPreviewDialog from "../dialogs/portfolio-preview-dialog";
 import PortfolioUploadVideoDialog from "../dialogs/portfolio-upload-video-dialog";
@@ -17,9 +17,15 @@ import { MarkdownPreview } from "../widgets/markdown-preview";
 import { UploadMediasButtons } from "./upload-medias-buttons";
 import Heading from "@/components/widgets/texts/heading";
 import { cn } from "@/lib/tailwind";
-import { PortfolioItem, PortfolioUploadVideoSchemaType } from "@/types/schemas";
+import {
+  normalizePortfolioItemName,
+  PortfolioItem,
+  portfolioItemSchema,
+  PortfolioUploadVideoSchemaType,
+} from "@/types/schemas";
 import { useToast } from "@/hooks/use-toast";
 import { useUploadFile } from "@/lib/files";
+import { shouldApplyPortfolioSaveResult } from "@/lib/editor-revision";
 import { captureException } from "@/lib/report";
 
 const MemoizedVideoPreview = memo(({ uri }: { uri: string }) => (
@@ -34,6 +40,8 @@ export function PortfolioTab({
   portfolioItems,
   isOwner,
   onSave,
+  canSave = true,
+  sourceRevision,
 }: {
   portfolioItems: PortfolioItem[];
   isOwner: boolean;
@@ -41,18 +49,51 @@ export function PortfolioTab({
     newPortfolio: PortfolioItem[],
     itemType: "image" | "video" | "audio",
   ) => Promise<void>;
+  canSave?: boolean;
+  sourceRevision?: string | null;
 }) {
   const { toast } = useToast();
   const uploadFile = useUploadFile();
 
+  const effectiveRevision =
+    sourceRevision !== undefined
+      ? sourceRevision
+      : canSave
+        ? JSON.stringify(portfolioItems)
+        : null;
+
   const [localPortfolio, setLocalPortfolio] =
     useState<PortfolioItem[]>(portfolioItems);
+  const initialSyncedRevision = canSave ? effectiveRevision : null;
+  const syncedRevisionRef = useRef<string | null>(initialSyncedRevision);
+  const [syncedRevision, setSyncedRevision] = useState<string | null>(
+    initialSyncedRevision,
+  );
+  const latestCanSaveRef = useRef(canSave);
+  latestCanSaveRef.current = canSave;
+  const latestRevisionRef = useRef<string | null>(effectiveRevision);
+  latestRevisionRef.current = effectiveRevision;
+
+  useEffect(() => {
+    if (!canSave || effectiveRevision === null) {
+      syncedRevisionRef.current = null;
+      setSyncedRevision(null);
+      setLocalPortfolio(portfolioItems);
+      return;
+    }
+    if (syncedRevisionRef.current !== effectiveRevision) {
+      setLocalPortfolio(portfolioItems);
+      syncedRevisionRef.current = effectiveRevision;
+      setSyncedRevision(effectiveRevision);
+    }
+  }, [canSave, effectiveRevision, portfolioItems]);
 
   const imageFileInputRef = useRef<HTMLInputElement>(null);
   const audioFileInputRef = useRef<HTMLInputElement>(null);
 
   const [isUploading, setIsUploading] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const isMutationInFlightRef = useRef(false);
 
   const [videoDialogOpen, setVideoDialogOpen] = useState(false);
   const [previewDialogState, setPreviewDialogState] = useState<{
@@ -65,33 +106,75 @@ export function PortfolioTab({
   const handleSave = async (
     newPortfolio: PortfolioItem[],
     itemType: "image" | "video" | "audio",
-  ) => {
+    expectedRevision: string | null = effectiveRevision,
+    showUploadSuccessToast = true,
+  ): Promise<boolean> => {
     try {
+      if (
+        !canSave ||
+        expectedRevision === null ||
+        syncedRevision !== expectedRevision ||
+        syncedRevisionRef.current !== expectedRevision ||
+        !latestCanSaveRef.current ||
+        latestRevisionRef.current !== expectedRevision
+      ) {
+        throw new Error(
+          "Refusing to overwrite portfolio because editor state is out of sync with the decoded record.",
+        );
+      }
+
       await onSave(newPortfolio, itemType);
 
-      setLocalPortfolio(newPortfolio);
-      toast({ title: t("upload-file-success") });
+      if (
+        shouldApplyPortfolioSaveResult({
+          latestCanSave: latestCanSaveRef.current,
+          latestRevision: latestRevisionRef.current,
+          expectedRevision,
+        })
+      ) {
+        setLocalPortfolio(newPortfolio);
+      }
+      if (showUploadSuccessToast) {
+        toast({ title: t("upload-file-success") });
+      }
+      return true;
     } catch (error) {
       captureException(error);
       toast({ title: t("error-saving-portfolio"), variant: "destructive" });
+      return false;
     }
   };
 
-  const onDelete = async (item: PortfolioItem) => {
-    if (!isOwner) return;
+  const onDelete = async (item: PortfolioItem): Promise<boolean> => {
+    if (!isOwner) return false;
+    if (isMutationInFlightRef.current) {
+      toast({ title: t("error-saving-portfolio"), variant: "destructive" });
+      return false;
+    }
 
+    isMutationInFlightRef.current = true;
     try {
       setIsDeleting(true);
       const updated = localPortfolio.filter((p) => p.id !== item.id);
-      await handleSave(updated, item.type);
+      const saved = await handleSave(
+        updated,
+        item.type,
+        effectiveRevision,
+        false,
+      );
 
-      toast({ title: t("delete-file-success") });
-      setPreviewDialogState({ isOpen: false, item: {} as never });
+      if (saved) {
+        toast({ title: t("delete-file-success") });
+        setPreviewDialogState({ isOpen: false, item: {} as never });
+      }
+      return saved;
     } catch (err) {
       captureException(err);
       toast({ title: t("error-file-deleting"), variant: "destructive" });
+      return false;
     } finally {
       setIsDeleting(false);
+      isMutationInFlightRef.current = false;
     }
   };
 
@@ -101,6 +184,14 @@ export function PortfolioTab({
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (isMutationInFlightRef.current) {
+      toast({ title: t("error-saving-portfolio"), variant: "destructive" });
+      if (imageFileInputRef.current) imageFileInputRef.current.value = "";
+      if (audioFileInputRef.current) audioFileInputRef.current.value = "";
+      return;
+    }
+    const expectedRevision = effectiveRevision;
+    isMutationInFlightRef.current = true;
     try {
       setIsUploading(true);
 
@@ -109,15 +200,19 @@ export function PortfolioTab({
         fileType === "image" ? IMAGE_FILE_SIZE_LIMIT : AUDIO_FILE_SIZE_LIMIT,
       );
 
-      const newItem: PortfolioItem = {
+      const newItem: PortfolioItem = portfolioItemSchema.parse({
         id: crypto.randomUUID(),
         type: fileType,
-        name: file.name,
+        name: normalizePortfolioItemName(file.name, fileType),
         uri,
         uploadedAt: new Date(),
-      };
+      });
 
-      await handleSave([newItem, ...localPortfolio], fileType);
+      await handleSave(
+        [newItem, ...localPortfolio],
+        fileType,
+        expectedRevision,
+      );
     } catch (error: unknown) {
       captureException(error);
       if (
@@ -138,21 +233,31 @@ export function PortfolioTab({
       }
     } finally {
       setIsUploading(false);
+      isMutationInFlightRef.current = false;
       if (imageFileInputRef.current) imageFileInputRef.current.value = "";
       if (audioFileInputRef.current) audioFileInputRef.current.value = "";
     }
   };
 
   const handleVideoAdded = async (data: PortfolioUploadVideoSchemaType) => {
-    const newItem: PortfolioItem = {
-      id: crypto.randomUUID(),
-      type: "video",
-      name: data.uri,
-      uri: data.uri,
-      uploadedAt: new Date(),
-    };
+    if (isMutationInFlightRef.current) {
+      toast({ title: t("error-saving-portfolio"), variant: "destructive" });
+      return;
+    }
+    isMutationInFlightRef.current = true;
+    try {
+      const newItem: PortfolioItem = portfolioItemSchema.parse({
+        id: crypto.randomUUID(),
+        type: "video",
+        name: normalizePortfolioItemName(data.uri, "video"),
+        uri: data.uri,
+        uploadedAt: new Date(),
+      });
 
-    await handleSave([newItem, ...localPortfolio], "video");
+      await handleSave([newItem, ...localPortfolio], "video");
+    } finally {
+      isMutationInFlightRef.current = false;
+    }
   };
 
   return (

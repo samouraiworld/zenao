@@ -107,6 +107,13 @@ type ticketsConfirmation struct {
 	Src string
 }
 
+func eventMailImageURL(imageURI string) string {
+	if strings.TrimSpace(imageURI) == "" {
+		return "https://zenao.io/zenao-logo.png"
+	}
+	return web2URL(imageURI) + "?img-width=960&img-height=540&img-fit=cover&dpr=2"
+}
+
 func ticketsConfirmationMailContent(event *zeni.Event, welcomeText string, tickets []ticketQR) (string, string, error) {
 	locStr, err := zeni.LocationToString(event.Location)
 	if err != nil {
@@ -117,7 +124,7 @@ func ticketsConfirmationMailContent(event *zeni.Event, welcomeText string, ticke
 		return "", "", err
 	}
 	data := ticketsConfirmation{
-		ImageURL:        web2URL(event.ImageURI) + "?img-width=960&img-height=540&img-fit=cover&dpr=2",
+		ImageURL:        eventMailImageURL(event.ImageURI),
 		CalendarIconURL: "https://zenao.io/images/mail-calendar-icon.png",
 		PinIconURL:      "https://zenao.io/images/mail-pin-icon.png",
 		EventName:       event.Title,
@@ -267,7 +274,7 @@ func purchaseConfirmationMailContentWithLocale(locale string, event *zeni.Event,
 	}
 
 	data := purchaseConfirmation{
-		ImageURL:          web2URL(event.ImageURI) + "?img-width=960&img-height=540&img-fit=cover&dpr=2",
+		ImageURL:          eventMailImageURL(event.ImageURI),
 		CalendarIconURL:   "https://zenao.io/images/mail-calendar-icon.png",
 		PinIconURL:        "https://zenao.io/images/mail-pin-icon.png",
 		EventName:         event.Title,
@@ -309,12 +316,38 @@ func purchaseConfirmationMailContentWithLocale(locale string, event *zeni.Event,
 	return htmlContent, textContent, nil
 }
 
-// formatAmountMinor renders a Stripe-style minor-unit amount (e.g. cents) as a
-// human-readable string such as "12.00 EUR". Zero-decimal currencies (e.g. JPY)
-// are an unsupported edge case for now and would be over-divided.
+func currencyMinorDecimals(currencyCode string) int {
+	switch strings.ToUpper(strings.TrimSpace(currencyCode)) {
+	case "JPY":
+		return 0
+	default:
+		return 2
+	}
+}
+
+// formatAmountMinor renders a Stripe-style minor-unit amount as a
+// human-readable string using pure integer currency-aware minor-unit math
+// (e.g. "12.00 EUR", "1500 JPY").
 func formatAmountMinor(amountMinor int64, currencyCode string) string {
 	currencyCode = strings.ToUpper(strings.TrimSpace(currencyCode))
-	amount := fmt.Sprintf("%.2f", float64(amountMinor)/100)
+	sign := ""
+	var abs uint64
+	if amountMinor < 0 {
+		sign = "-"
+		abs = uint64(-(amountMinor + 1)) + 1
+	} else {
+		abs = uint64(amountMinor)
+	}
+
+	var amount string
+	if currencyMinorDecimals(currencyCode) == 0 {
+		amount = fmt.Sprintf("%s%d", sign, abs)
+	} else {
+		major := abs / 100
+		minor := abs % 100
+		amount = fmt.Sprintf("%s%d.%02d", sign, major, minor)
+	}
+
 	if currencyCode == "" {
 		return amount
 	}
@@ -347,7 +380,7 @@ func renderBroadcastMarkdown(message string) template.HTML {
 
 func eventBroadcastMailContent(event *zeni.Event, message string) (string, string, error) {
 	data := eventBroadcast{
-		ImageURL:  web2URL(event.ImageURI) + "?img-width=960&img-height=540&img-fit=cover&dpr=2",
+		ImageURL:  eventMailImageURL(event.ImageURI),
 		EventName: event.Title,
 		Message:   renderBroadcastMarkdown(message),
 		EventURL:  eventPublicURL(event.ID),
@@ -380,14 +413,26 @@ type communityNewEvent struct {
 }
 
 func communityNewEventMailContent(event *zeni.Event, community *zeni.Community) (string, string, error) {
+	var tz *time.Location
+	if event.PasswordHash != "" {
+		// Password-guarded events must not leak their hidden geo/custom timezone
+		// to community members who do not hold the event password.
+		tz = time.UTC
+	} else {
+		var err error
+		tz, err = event.Timezone()
+		if err != nil {
+			return "", "", err
+		}
+	}
 	data := communityNewEvent{
 		EventName:       event.Title,
-		EventImage:      web2URL(event.ImageURI) + "?img-width=960&img-height=540&img-fit=cover&dpr=2",
-		EventDate:       event.StartDate.Format(time.ANSIC),
-		EventEndDate:    event.EndDate.Format(time.ANSIC),
+		EventImage:      eventMailImageURL(event.ImageURI),
+		EventDate:       event.StartDate.In(tz).Format(time.ANSIC),
+		EventEndDate:    event.EndDate.In(tz).Format(time.ANSIC),
 		EventURL:        eventPublicURL(event.ID),
 		CommunityName:   community.DisplayName,
-		CommunityImage:  web2URL(community.AvatarURI) + "?img-width=960&img-height=540&img-fit=cover&dpr=2",
+		CommunityImage:  eventMailImageURL(community.AvatarURI),
 		CalendarIconURL: "https://zenao.io/images/mail-calendar-icon.png",
 	}
 
@@ -428,7 +473,7 @@ func eventCancelledMailContent(event *zeni.Event) (string, string, error) {
 	}
 
 	data := eventCancelled{
-		ImageURL:        web2URL(event.ImageURI) + "?img-width=960&img-height=540&img-fit=cover&dpr=2",
+		ImageURL:        eventMailImageURL(event.ImageURI),
 		EventName:       event.Title,
 		EventStartDate:  event.StartDate.In(tz).Format(time.ANSIC),
 		EventEndDate:    event.EndDate.In(tz).Format(time.ANSIC),

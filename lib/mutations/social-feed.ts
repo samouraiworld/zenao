@@ -120,7 +120,8 @@ interface VotePollRequestMutation extends Omit<VotePollRequest, "$typeName"> {
 }
 
 export const useVotePoll = (queryClient: QueryClient) => {
-  const { buildHeaders } = useHeaderBuilder();
+  const { buildHeaders, isTeamContext, activeAccount } = useHeaderBuilder();
+  const teamId = isTeamContext ? (activeAccount?.id ?? null) : null;
 
   const { isPending, mutateAsync, isSuccess, isError } = useMutation({
     mutationFn: async ({ token, ...request }: VotePollRequestMutation) => {
@@ -135,17 +136,17 @@ export const useVotePoll = (queryClient: QueryClient) => {
       );
     },
     onMutate: async (variables) => {
-      const pollInfoOpts = pollInfo(variables.pollId, variables.userId);
+      const pollInfoOpts = pollInfo(variables.pollId, variables.userId, teamId);
       const previousPollPost = queryClient.getQueryData(pollInfoOpts.queryKey);
 
       return { previousPollPost };
     },
     onSuccess: (_, variables) => {
-      const pollInfoOpts = pollInfo(variables.pollId, variables.userId);
+      const pollInfoOpts = pollInfo(variables.pollId, variables.userId, teamId);
       queryClient.invalidateQueries(pollInfoOpts);
     },
     onError: (_, variables, context) => {
-      const pollInfoOpts = pollInfo(variables.pollId, variables.userId);
+      const pollInfoOpts = pollInfo(variables.pollId, variables.userId, teamId);
       queryClient.setQueryData(
         pollInfoOpts.queryKey,
         context?.previousPollPost,

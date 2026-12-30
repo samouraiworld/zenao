@@ -3,9 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
+	"strconv"
 
 	"connectrpc.com/connect"
-	"github.com/samouraiworld/zenao/backend/gzdb"
 	zenaov1 "github.com/samouraiworld/zenao/backend/zenao/v1"
 	"github.com/samouraiworld/zenao/backend/zeni"
 )
@@ -36,8 +37,16 @@ func optionalEventTimezone(tz string) *string {
 
 // authorizeGuardedEvent enforces that password-protected events can only be accessed
 // by an authenticated event role holder or a caller presenting the valid password.
-// Argon2id verification runs outside any database transaction.
-func (s *ZenaoServer) authorizeGuardedEvent(ctx context.Context, actor *Actor, eventID string, passwordHash string, password string) error {
+// Failure-rate-limited Argon2id verification runs outside any database transaction.
+func (s *ZenaoServer) authorizeGuardedEvent(
+	ctx context.Context,
+	headers http.Header,
+	peerAddr string,
+	actor *Actor,
+	eventID string,
+	passwordHash string,
+	password string,
+) error {
 	if password != "" {
 		if err := validatePasswordLength(password); err != nil {
 			return connect.NewError(connect.CodeInvalidArgument, err)
@@ -56,7 +65,7 @@ func (s *ZenaoServer) authorizeGuardedEvent(ctx context.Context, actor *Actor, e
 		}
 	}
 	if password != "" {
-		valid, err := gzdb.ValidatePasswordHash(password, passwordHash)
+		valid, err := s.verifyEventPassword(ctx, headers, peerAddr, eventID, passwordHash, password)
 		if err != nil {
 			return err
 		}
@@ -67,13 +76,24 @@ func (s *ZenaoServer) authorizeGuardedEvent(ctx context.Context, actor *Actor, e
 	return connect.NewError(connect.CodePermissionDenied, errors.New("event is password-protected"))
 }
 
-func (s *ZenaoServer) authorizeOrgFeedRead(ctx context.Context, actor *Actor, orgType, orgID, password string) error {
+func (s *ZenaoServer) authorizeOrgFeedRead(
+	ctx context.Context,
+	headers http.Header,
+	peerAddr string,
+	actor *Actor,
+	orgType, orgID, password string,
+) error {
 	if orgType != zeni.EntityTypeEvent {
 		return nil
 	}
-	evt, err := s.DB.WithContext(ctx).GetEvent(orgID)
+	parsedID, err := parsePositiveEventID(orgID)
+	if err != nil {
+		return connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	canonicalID := strconv.FormatUint(parsedID, 10)
+	evt, err := s.DB.WithContext(ctx).GetEvent(canonicalID)
 	if err != nil {
 		return err
 	}
-	return s.authorizeGuardedEvent(ctx, actor, orgID, evt.PasswordHash, password)
+	return s.authorizeGuardedEvent(ctx, headers, peerAddr, actor, evt.ID, evt.PasswordHash, password)
 }

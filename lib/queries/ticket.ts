@@ -4,15 +4,28 @@ import { withSpan } from "../tracer";
 import { buildQueryHeaders } from "./build-query-headers";
 import { zenaoClient } from "@/lib/zenao-client";
 
+export type TicketQueryAuthOpts = {
+  token?: string | null;
+  userId?: string | null;
+  teamId?: string | null;
+};
+
 export const eventTickets = (
   eventId: string,
-  getToken: GetToken,
-  teamId?: string,
-) =>
-  queryOptions({
-    queryKey: ["tickets", eventId],
+  getToken?: GetToken,
+  opts?: TicketQueryAuthOpts,
+) => {
+  const teamId = opts?.teamId ?? null;
+
+  return queryOptions({
+    queryKey: ["tickets", eventId, opts?.userId ?? null, teamId],
     queryFn: async () => {
-      const token = await getToken();
+      const token =
+        opts?.token !== undefined
+          ? opts.token
+          : typeof getToken === "function"
+            ? await getToken()
+            : null;
 
       return withSpan(`query:backend:event:${eventId}:tickets`, async () => {
         if (!token) {
@@ -30,3 +43,4 @@ export const eventTickets = (
       });
     },
   });
+};

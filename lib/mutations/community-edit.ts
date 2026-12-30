@@ -50,13 +50,16 @@ export const useEditCommunity = () => {
     },
     onSuccess: async (_, { communityId, administrators }) => {
       const userId = administrators[0];
-      await queryClient.invalidateQueries(communityInfo(communityId));
-      await queryClient.invalidateQueries(
-        communityUserRoles(communityId, userId),
-      );
-      await queryClient.invalidateQueries(
-        communityUsersWithRoles(communityId, ["administrator", "member"]),
-      );
+      await Promise.all([
+        queryClient.invalidateQueries(communityInfo(communityId)),
+        queryClient.invalidateQueries({
+          queryKey: ["communityAdmins", communityId],
+        }),
+        queryClient.invalidateQueries(communityUserRoles(communityId, userId)),
+        queryClient.invalidateQueries(
+          communityUsersWithRoles(communityId, ["administrator", "member"]),
+        ),
+      ]);
     },
   });
 

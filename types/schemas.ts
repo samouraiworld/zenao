@@ -6,6 +6,7 @@ import {
 } from "react-hook-form";
 import { z } from "zod";
 import { eventGetUserRolesSchema } from "@/lib/queries/event-users";
+import { isSafeHttpUrl } from "@/lib/uris";
 
 interface GenericFormFieldProps<T extends FieldValues, TCondition> {
   control: Control<T>;
@@ -97,7 +98,7 @@ export const eventFormPriceGroupSchema = z.object({
 export const eventFormSchema = z.object({
   title: z.string().trim().min(2).max(140),
   description: z.string().trim().min(10).max(10000),
-  imageUri: uriSchema,
+  imageUri: uriSchema.or(z.literal("")),
   startDate: z.coerce.bigint(),
   endDate: z.coerce.bigint(),
   location: locationSchema,
@@ -123,10 +124,24 @@ export const eventFormSchema = z.object({
 export type EventFormSchemaType = z.infer<typeof eventFormSchema>;
 
 export const socialLinkSchema = z.object({
-  url: z.string().url().max(400),
+  url: z
+    .string()
+    .trim()
+    .url()
+    .max(400)
+    .refine(isSafeHttpUrl, "URL must use http or https"),
 });
 
 export type socialLinkSchemaType = z.infer<typeof socialLinkSchema>;
+
+// Stored-record read schema: drops legacy non-HTTP or malformed links (such as
+// mailto:, tel:, or javascript:) without discarding the rest of the stored profile.
+export const storedSocialLinksSchema = z.preprocess((val) => {
+  if (!Array.isArray(val)) {
+    return [];
+  }
+  return val.filter((entry) => socialLinkSchema.safeParse(entry).success);
+}, z.array(socialLinkSchema).default([]));
 
 export const userExperienceSchema = z
   .object({
@@ -189,12 +204,43 @@ export const userFormSkillSchema = z.object({
     .max(20, "Skill name too long"),
 });
 
+export const PORTFOLIO_ITEM_NAME_MAX_LENGTH = 100;
+
+export function normalizePortfolioItemName(
+  rawName: string,
+  fallback = "media",
+): string {
+  const trimmed = rawName.trim();
+  if (!trimmed) {
+    return fallback;
+  }
+  if (trimmed.length <= PORTFOLIO_ITEM_NAME_MAX_LENGTH) {
+    return trimmed;
+  }
+  let end = PORTFOLIO_ITEM_NAME_MAX_LENGTH;
+  const lastCode = trimmed.charCodeAt(end - 1);
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+    end--;
+  }
+  return trimmed.slice(0, end).trimEnd() || fallback;
+}
+
 export const portfolioItemSchema = z.object({
   id: z.string().uuid(),
   type: z.enum(["image", "video", "audio"]),
   uploadedAt: z.coerce.date(),
   uri: uriSchema,
-  name: z.string().min(1).max(100),
+  name: z.string().trim().min(1).max(PORTFOLIO_ITEM_NAME_MAX_LENGTH),
+});
+
+// Tolerate legacy stored portfolio items whose filename or video URL exceeded
+// the 100-character write limit so existing accounts can still decode and recover.
+export const storedPortfolioItemSchema = z.object({
+  id: z.string().uuid(),
+  type: z.enum(["image", "video", "audio"]),
+  uploadedAt: z.coerce.date(),
+  uri: uriSchema,
+  name: z.string().min(1),
 });
 
 export type PortfolioItem = z.infer<typeof portfolioItemSchema>;
@@ -228,15 +274,15 @@ export type PortfolioUploadVideoSchemaType = z.infer<
 
 export const communityDetailsSchema = z.object({
   shortDescription: z.string().max(200).optional().default(""),
-  description: z.string().trim().max(1000).optional().default(""),
-  portfolio: z.array(portfolioItemSchema).default([]),
-  socialMediaLinks: z.array(socialLinkSchema).default([]),
+  description: z.string().trim().optional().default(""),
+  portfolio: z.array(storedPortfolioItemSchema).default([]),
+  socialMediaLinks: storedSocialLinksSchema,
 });
 
 export type CommunityDetails = z.infer<typeof communityDetailsSchema>;
 
 export const userPortfolioSchema = z.object({
-  portfolio: z.array(portfolioItemSchema).default([]),
+  portfolio: z.array(storedPortfolioItemSchema).default([]),
 });
 
 export type UserPortfolio = z.infer<typeof userPortfolioSchema>;
@@ -253,19 +299,19 @@ export const userFormSchema = z.object({
   shortBio: z.string().max(200).optional().default(""),
   experiences: z.array(userExperienceSchema).default([]),
   skills: z.array(userFormSkillSchema),
-  portfolio: z.array(portfolioItemSchema).default([]),
+  portfolio: z.array(storedPortfolioItemSchema).default([]),
 });
 export type UserFormSchemaType = z.infer<typeof userFormSchema>;
 
 export const profileDetailsSchema = z.object({
   bio: z.string().trim().max(1000).optional().default(""),
-  socialMediaLinks: z.array(socialLinkSchema).default([]),
+  socialMediaLinks: storedSocialLinksSchema,
   location: z.string().trim().max(100).optional().default(""),
   shortBio: z.string().max(200).optional().default(""),
   bannerUri: z.string().optional().default(""),
   experiences: z.array(userExperienceSchema).default([]),
   skills: z.array(userFormSkillSchema).default([]),
-  portfolio: z.array(portfolioItemSchema).default([]),
+  portfolio: z.array(storedPortfolioItemSchema).default([]),
 });
 
 export type ProfileDetails = z.infer<typeof profileDetailsSchema>;
@@ -356,7 +402,7 @@ export type ProfileTabsSchemaType = z.infer<typeof profileTabsSchema>;
 
 export const communityFormSchema = z.object({
   displayName: z.string().min(2, "Name too short"),
-  description: z.string().min(10, "Description too short"),
+  description: z.string().trim().min(10, "Description too short").max(1000),
   avatarUri: z.string().url().or(z.literal("")),
   bannerUri: z.string().url().or(z.literal("")),
   shortDescription: z.string().max(200).optional().default(""),

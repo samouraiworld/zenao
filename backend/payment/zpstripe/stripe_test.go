@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/samouraiworld/zenao/backend/payment"
 	"github.com/stretchr/testify/require"
@@ -56,6 +57,8 @@ func TestBuildCheckoutSessionParamsApplicationFee(t *testing.T) {
 		require.NoError(t, err)
 		require.Nil(t, params.PaymentIntentData.ApplicationFeeAmount)
 		require.Empty(t, params.Metadata["zenao_platform_fee_bps"])
+		require.NotNil(t, params.ExpiresAt)
+		require.Equal(t, input.Now+int64((35*time.Minute).Seconds()), *params.ExpiresAt)
 	})
 
 	t.Run("non-zero fee sets exact ApplicationFeeAmount and metadata", func(t *testing.T) {

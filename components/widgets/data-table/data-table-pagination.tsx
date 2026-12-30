@@ -51,8 +51,11 @@ export function DataTablePaginationSync<TData>({
           <Select
             value={`${table.getState().pagination.pageSize}`}
             onValueChange={(value) => {
-              table.setPageSize(Number(value));
-              pagination?.setLimit(Number(value));
+              const nextSize = Number(value);
+              table.setPageSize(nextSize);
+              table.setPageIndex(0);
+              pagination?.setLimit(nextSize);
+              pagination?.setPage(1);
             }}
           >
             <SelectTrigger className="w-20 text-sm" id="rows-per-page">
@@ -67,16 +70,14 @@ export function DataTablePaginationSync<TData>({
             </SelectContent>
           </Select>
         </div>
-        {(table.getPageCount() > 0 &&
-          (pagination?.page ?? 1) - 1 < table.getPageCount()) ??
-          (0 < table.getPageCount() && (
-            <div className="flex w-fit items-center justify-center text-sm font-medium">
-              {t("page-of", {
-                page: table.getState().pagination.pageIndex + 1,
-                pages: table.getPageCount(),
-              })}
-            </div>
-          ))}
+        {table.getPageCount() > 0 && (
+          <div className="flex w-fit items-center justify-center text-sm font-medium">
+            {t("page-of", {
+              page: table.getState().pagination.pageIndex + 1,
+              pages: table.getPageCount(),
+            })}
+          </div>
+        )}
         <div className="ml-auto flex items-center gap-2 lg:ml-0">
           <Button
             variant="outline"
@@ -87,7 +88,7 @@ export function DataTablePaginationSync<TData>({
             }}
             disabled={!table.getCanPreviousPage()}
           >
-            <span className="sr-only">Go to first page</span>
+            <span className="sr-only">{t("first-page")}</span>
             <ChevronsLeft />
           </Button>
           <Button
@@ -95,14 +96,16 @@ export function DataTablePaginationSync<TData>({
             className="size-8"
             size="icon"
             onClick={() => {
-              if (table.getState().pagination.pageIndex !== 0) {
-                pagination?.setPage(table.getState().pagination.pageIndex - 1);
-              }
-              table.previousPage();
+              const prevPageIndex = Math.max(
+                table.getState().pagination.pageIndex - 1,
+                0,
+              );
+              table.setPageIndex(prevPageIndex);
+              pagination?.setPage(prevPageIndex + 1);
             }}
             disabled={!table.getCanPreviousPage()}
           >
-            <span className="sr-only">Go to previous page</span>
+            <span className="sr-only">{t("previous-page")}</span>
             <ChevronLeft />
           </Button>
           <Button
@@ -110,12 +113,17 @@ export function DataTablePaginationSync<TData>({
             className="size-8"
             size="icon"
             onClick={() => {
-              pagination?.setPage(table.getState().pagination.pageIndex + 1);
-              table.nextPage();
+              const lastPageIndex = Math.max(table.getPageCount() - 1, 0);
+              const nextPageIndex = Math.min(
+                table.getState().pagination.pageIndex + 1,
+                lastPageIndex,
+              );
+              table.setPageIndex(nextPageIndex);
+              pagination?.setPage(nextPageIndex + 1);
             }}
             disabled={!table.getCanNextPage()}
           >
-            <span className="sr-only">Go to next page</span>
+            <span className="sr-only">{t("next-page")}</span>
             <ChevronRight />
           </Button>
           <Button
@@ -123,12 +131,13 @@ export function DataTablePaginationSync<TData>({
             className="hidden size-8 lg:flex"
             size="icon"
             onClick={() => {
-              pagination?.setPage(table.getPageCount());
-              table.setPageIndex(table.getPageCount() - 1);
+              const lastPageIndex = Math.max(table.getPageCount() - 1, 0);
+              table.setPageIndex(lastPageIndex);
+              pagination?.setPage(lastPageIndex + 1);
             }}
             disabled={!table.getCanNextPage()}
           >
-            <span className="sr-only">Go to last page</span>
+            <span className="sr-only">{t("last-page")}</span>
             <ChevronsRight />
           </Button>
         </div>
@@ -142,6 +151,8 @@ export function DataTablePagination<TData>({
   manuelPagination = undefined,
   pagination = undefined,
 }: DataTablePaginationProps<TData>) {
+  const t = useTranslations("dashboard.data-table.pagination");
+
   if (!manuelPagination) {
     return <DataTablePaginationSync table={table} pagination={pagination} />;
   }
@@ -160,7 +171,7 @@ export function DataTablePagination<TData>({
               manuelPagination.isFetchingPrevious
             }
           >
-            <span className="sr-only">Go to previous page</span>
+            <span className="sr-only">{t("previous-page")}</span>
             <ChevronLeft />
           </Button>
           <Button
@@ -172,7 +183,7 @@ export function DataTablePagination<TData>({
               !manuelPagination.hasNextPage || manuelPagination.isFetchingNext
             }
           >
-            <span className="sr-only">Go to next page</span>
+            <span className="sr-only">{t("next-page")}</span>
             <ChevronRight />
           </Button>
         </div>

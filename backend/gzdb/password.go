@@ -1,8 +1,9 @@
 package gzdb
 
 import (
-	"bytes"
+	"context"
 	srand "crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -20,6 +21,17 @@ type argon2Params struct {
 }
 
 func newPasswordHash(password string) (string, error) {
+	return newPasswordHashContext(context.Background(), password)
+}
+
+// NewPasswordHashContext hashes a plaintext event password with Argon2id outside
+// any database transaction while respecting context cancellation on the hashing
+// semaphore. An empty password returns an empty string without hashing.
+func NewPasswordHashContext(ctx context.Context, password string) (string, error) {
+	return newPasswordHashContext(ctx, password)
+}
+
+func newPasswordHashContext(ctx context.Context, password string) (string, error) {
 	if password == "" {
 		return "", nil
 	}
@@ -38,7 +50,10 @@ func newPasswordHash(password string) (string, error) {
 		return "", errors.New("failed to generate salt")
 	}
 
-	hashBz := hashPass(password, saltBz, hashParams)
+	hashBz, err := hashPassContext(ctx, password, saltBz, hashParams)
+	if err != nil {
+		return "", err
+	}
 
 	return encodeHash(hashBz, saltBz, hashParams), nil
 }
@@ -46,10 +61,21 @@ func newPasswordHash(password string) (string, error) {
 // ValidatePasswordHash verifies a plaintext event password against a stored
 // argon2id hash without requiring an active database transaction.
 func ValidatePasswordHash(password string, hash string) (bool, error) {
-	return validatePassword(password, hash)
+	return validatePasswordContext(context.Background(), password, hash)
+}
+
+// ValidatePasswordHashContext verifies a plaintext event password against a
+// stored argon2id hash while respecting context cancellation on the hashing
+// semaphore.
+func ValidatePasswordHashContext(ctx context.Context, password string, hash string) (bool, error) {
+	return validatePasswordContext(ctx, password, hash)
 }
 
 func validatePassword(password string, hash string) (bool, error) {
+	return validatePasswordContext(context.Background(), password, hash)
+}
+
+func validatePasswordContext(ctx context.Context, password string, hash string) (bool, error) {
 	if hash == "" && password == "" {
 		return true, nil
 	}
@@ -62,12 +88,33 @@ func validatePassword(password string, hash string) (bool, error) {
 		return false, err
 	}
 
-	valid := bytes.Equal(hashPass(password, saltBz, params), hashBz)
+	computed, err := hashPassContext(ctx, password, saltBz, params)
+	if err != nil {
+		return false, err
+	}
+
+	valid := subtle.ConstantTimeCompare(computed, hashBz) == 1
 	return valid, nil
 }
 
+var passwordHashSem = make(chan struct{}, 4)
+
 func hashPass(password string, salt []byte, params *argon2Params) []byte {
-	return argon2.IDKey([]byte(password), salt, params.TimeCost, params.MemoryCost, params.Threads, params.KeyLength)
+	hash, _ := hashPassContext(context.Background(), password, salt, params)
+	return hash
+}
+
+func hashPassContext(ctx context.Context, password string, salt []byte, params *argon2Params) ([]byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	select {
+	case passwordHashSem <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-passwordHashSem }()
+	return argon2.IDKey([]byte(password), salt, params.TimeCost, params.MemoryCost, params.Threads, params.KeyLength), nil
 }
 
 func encodeHash(hash []byte, salt []byte, params *argon2Params) string {

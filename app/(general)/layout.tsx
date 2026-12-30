@@ -10,7 +10,7 @@ export default function GeneralLayout({
 }) {
   return (
     <>
-      <NextTopLoader showSpinner={false} color="#EC7E17" />
+      <NextTopLoader showSpinner={false} color="#E8451C" />
       <div className="standalone:bottom-bar-padding min-h-screen flex flex-col">
         <Header />
         {children}

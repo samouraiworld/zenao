@@ -14,7 +14,7 @@ export default function DashboardFormTitle() {
       name="title"
       className={cn(
         "font-semibold text-3xl overflow-hidden bg-transparent",
-        "focus-visible:ring-transparent w-full placeholder:text-secondary-color",
+        "rounded-sm focus-visible:ring-2 focus-visible:ring-ring w-full placeholder:text-secondary-color",
       )}
       rows={1}
       placeholder={t("title-placeholder")}

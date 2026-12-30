@@ -72,7 +72,7 @@ export const CommunityJoinButton: React.FC<Props> = ({ communityId }) => {
         <SignInButton>
           <Button
             variant="outline"
-            className="border-[#EC7E17] hover:bg-[#EC7E17] text-[#EC7E17] w-full"
+            className="border-[var(--vermilion-text)] text-[var(--vermilion-text)] hover:bg-[var(--vermilion-text)] hover:text-background w-full"
             onClick={() => {
               trackEvent("SignInClick", {
                 props: { context: "join-community" },
@@ -87,7 +87,7 @@ export const CommunityJoinButton: React.FC<Props> = ({ communityId }) => {
           onClick={handleJoin}
           disabled={isPending}
           variant="outline"
-          className="border-[#EC7E17] hover:bg-[#EC7E17] text-[#EC7E17] w-full"
+          className="border-[var(--vermilion-text)] text-[var(--vermilion-text)] hover:bg-[var(--vermilion-text)] hover:text-background w-full"
         >
           {isPending ? t("joining-state") : t("join-community-button")}
         </Button>

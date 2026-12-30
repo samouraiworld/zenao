@@ -7,13 +7,12 @@ import { Loader2, Lock } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
+import { EventImage } from "./event-image";
 import { EventPasswordProvider } from "@/components/providers/event-password-provider";
 import { useActiveAccount } from "@/components/providers/active-account-provider";
-import { AspectRatio } from "@/components/shadcn/aspect-ratio";
 import { Form } from "@/components/shadcn/form";
 import { ButtonWithChildren } from "@/components/widgets/buttons/button-with-children";
 import { FormFieldInputString } from "@/components/widgets/form/form-field-input-string";
-import { Web3Image } from "@/components/widgets/images/web3-image";
 import Heading from "@/components/widgets/texts/heading";
 import Text from "@/components/widgets/texts/text";
 import { useToast } from "@/hooks/use-toast";
@@ -46,6 +45,29 @@ export function ExclusiveEventGuard({
   children,
   exclusive,
 }: ExclusiveEventGuardProps) {
+  // Fast path for public events: render children directly on SSR and client
+  // without waiting for Clerk `isLoaded`, preserving SSR HTML and JSON-LD.
+  if (!exclusive) {
+    return (
+      <EventPasswordProvider password="" eventId={eventId}>
+        {children}
+      </EventPasswordProvider>
+    );
+  }
+
+  return (
+    <GuardedEventGate eventId={eventId} title={title} imageUri={imageUri}>
+      {children}
+    </GuardedEventGate>
+  );
+}
+
+function GuardedEventGate({
+  eventId,
+  title,
+  imageUri,
+  children,
+}: Omit<ExclusiveEventGuardProps, "exclusive">) {
   const { getToken, userId, isLoaded } = useAuth();
   const { activeAccount } = useActiveAccount();
   const teamId = activeAccount?.type === "team" ? activeAccount.id : undefined;
@@ -53,9 +75,11 @@ export function ExclusiveEventGuard({
   const { data: info } = useSuspenseQuery(userInfoOptions(getToken, userId));
   const userProfileId = info?.userId;
   const { data: personalRoles } = useSuspenseQuery(
-    eventUserRoles(eventId, userProfileId),
+    eventUserRoles(eventId, userProfileId, { getToken, teamId: null }),
   );
-  const { data: teamRoles } = useSuspenseQuery(eventUserRoles(eventId, teamId));
+  const { data: teamRoles } = useSuspenseQuery(
+    eventUserRoles(eventId, teamId, { getToken, teamId }),
+  );
 
   const [isPending, setIsPending] = useState(false);
   const hasTeamRole = useMemo(
@@ -92,7 +116,7 @@ export function ExclusiveEventGuard({
   }, [eventId]);
 
   useEffect(() => {
-    if (!exclusive || !isLoaded) {
+    if (!isLoaded) {
       return;
     }
     if (!isMember) {
@@ -129,7 +153,6 @@ export function ExclusiveEventGuard({
       cancelled = true;
     };
   }, [
-    exclusive,
     isLoaded,
     isMember,
     canAccess,
@@ -174,8 +197,7 @@ export function ExclusiveEventGuard({
     }
   };
 
-  const pass =
-    isLoaded && (!exclusive || (isMember && memberUnlocked) || canAccess);
+  const pass = isLoaded && ((isMember && memberUnlocked) || canAccess);
 
   if (pass) {
     return (
@@ -186,26 +208,26 @@ export function ExclusiveEventGuard({
   }
 
   const waitingForMemberUnlock = Boolean(
-    exclusive && isLoaded && isMember && !memberUnlocked,
+    isLoaded && isMember && !memberUnlocked,
   );
 
   return (
     <>
       <div className="flex flex-col gap-8 items-center justify-center w-full h-full">
         <div className="w-full max-w-[512px]">
-          <AspectRatio ratio={16 / 9}>
-            <Web3Image
-              src={imageUri}
-              sizes="(max-width: 768px) 100vw,
+          <EventImage
+            src={imageUri}
+            seed={eventId}
+            posterLabel={title}
+            sizes="(max-width: 768px) 100vw,
             (max-width: 1200px) 50vw,
             33vw"
-              fill
-              alt={tImages("event")}
-              priority
-              fetchPriority="high"
-              className="flex w-full rounded-xl self-center object-cover"
-            />
-          </AspectRatio>
+            fill
+            alt={title || tImages("event")}
+            priority
+            fetchPriority="high"
+            className="rounded-xl"
+          />
         </div>
         <Heading level={2} size="2xl">
           {title}
@@ -225,6 +247,8 @@ export function ExclusiveEventGuard({
               <FormFieldInputString
                 control={form.control}
                 name="password"
+                label={t("password-label")}
+                labelClassName="sr-only"
                 placeholder={t("password-placeholder")}
                 inputType="password"
               />

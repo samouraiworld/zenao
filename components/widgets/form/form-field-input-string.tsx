@@ -18,11 +18,15 @@ export const FormFieldInputString = <T extends FieldValues>({
   name,
   className,
   label,
+  labelClassName,
+  ariaLabel,
   placeholder,
   disabled,
 }: FormFieldProps<T, string | undefined> & {
   inputType?: "password" | "text";
   label?: React.ReactNode;
+  labelClassName?: string;
+  ariaLabel?: string;
   disabled?: boolean;
 }) => {
   return (
@@ -32,12 +36,13 @@ export const FormFieldInputString = <T extends FieldValues>({
       name={name}
       render={({ field }) => (
         <FormItem className={className}>
-          {label && <FormLabel>{label}</FormLabel>}
+          {label && <FormLabel className={labelClassName}>{label}</FormLabel>}
           <FormControl>
             <Input
               placeholder={placeholder || "placeholder..."}
               type={inputType}
               disabled={disabled}
+              aria-label={ariaLabel}
               {...field}
             />
           </FormControl>

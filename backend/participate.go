@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -29,6 +30,15 @@ func (s *ZenaoServer) Participate(ctx context.Context, req *connect.Request[zena
 	if err := validateEmailList(req.Msg.Guests); err != nil {
 		return nil, err
 	}
+	if err := validatePasswordLength(req.Msg.Password); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	parsedEventID, err := parsePositiveEventID(req.Msg.EventId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	eventID := strconv.FormatUint(parsedEventID, 10)
+
 	actor, err := s.GetOptionalActor(ctx, req.Header())
 	if err != nil {
 		return nil, err
@@ -58,9 +68,74 @@ func (s *ZenaoServer) Participate(ctx context.Context, req *connect.Request[zena
 		if err := validateEmailAddress(req.Msg.Email); err != nil {
 			return nil, err
 		}
+		buyerEmail = strings.ToLower(strings.TrimSpace(req.Msg.Email))
+	}
+
+	buyerKey := strings.ToLower(strings.TrimSpace(buyerEmail))
+	seen := map[string]struct{}{buyerKey: {}}
+	guestKeys := make([]string, 0, len(req.Msg.Guests))
+	for _, email := range req.Msg.Guests {
+		key := strings.ToLower(strings.TrimSpace(email))
+		if key == buyerKey {
+			return nil, errors.New("guest is buyer")
+		}
+		if _, dup := seen[key]; dup {
+			return nil, errors.New("duplicate guest")
+		}
+		seen[key] = struct{}{}
+		guestKeys = append(guestKeys, key)
+	}
+
+	// Verify event existence, free-event status, and guarded-event password ONCE
+	// strictly outside any DB write transaction (and before creating guest users).
+	readDB := s.DB.WithContext(ctx)
+	initialEvt, err := readDB.GetEvent(eventID)
+	if err != nil {
+		return nil, err
+	}
+	if initialEvt == nil {
+		return nil, errors.New("event not found")
+	}
+
+	initialGroups, err := readDB.GetPriceGroupsByEvent(eventID)
+	if err != nil {
+		return nil, err
+	}
+	for _, group := range initialGroups {
+		for _, price := range group.Prices {
+			if price.AmountMinor > 0 {
+				return nil, errors.New("paid events require checkout")
+			}
+		}
+	}
+
+	needPasswordIfGuarded := true
+	if actor != nil {
+		roles, err := readDB.EntityRoles(zeni.EntityTypeUser, actor.ID(), zeni.EntityTypeEvent, eventID)
+		if err != nil {
+			return nil, err
+		}
+		needPasswordIfGuarded = !slices.Contains(roles, zeni.RoleOrganizer)
+	}
+
+	if needPasswordIfGuarded && initialEvt.PasswordHash != "" {
+		if req.Msg.Password == "" {
+			return nil, errors.New("invalid password")
+		}
+		valid, err := s.verifyEventPassword(ctx, req.Header(), req.Peer().Addr, initialEvt.ID, initialEvt.PasswordHash, req.Msg.Password)
+		if err != nil {
+			return nil, err
+		}
+		if !valid {
+			return nil, errors.New("invalid password")
+		}
+	} else if needPasswordIfGuarded && initialEvt.PasswordHash == "" && req.Msg.Password != "" {
+		return nil, errors.New("event is not guarded")
+	}
+
+	if actor == nil {
 		// Unauthenticated buyer: resolve via the guest model (no auth account
 		// unless the email is already registered).
-		buyerEmail = strings.ToLower(strings.TrimSpace(req.Msg.Email))
 		buyerUsers, err := s.EnsureUsersFromEmails(ctx, []string{buyerEmail})
 		if err != nil {
 			return nil, err
@@ -71,11 +146,7 @@ func (s *ZenaoServer) Participate(ctx context.Context, req *connect.Request[zena
 		}
 	}
 
-	s.Logger.Info("participate", zap.String("event-id", req.Msg.EventId), zap.String("buyer-id", buyer.ID), zap.Bool("acting-as-team", actingAsTeam))
-
-	if err := validatePasswordLength(req.Msg.Password); err != nil {
-		return nil, err
-	}
+	s.Logger.Info("participate", zap.String("event-id", eventID), zap.String("buyer-id", buyer.ID), zap.Bool("acting-as-team", actingAsTeam))
 
 	// Resolve guests via the guest model: registered emails reuse their auth
 	// account, the rest become DB-only guest users (no auth provider seat).
@@ -84,20 +155,9 @@ func (s *ZenaoServer) Participate(ctx context.Context, req *connect.Request[zena
 		return nil, err
 	}
 
-	buyerKey := strings.ToLower(strings.TrimSpace(buyerEmail))
 	participants := []*zeni.User{buyer}
 	participantEmails := []string{buyerEmail}
-	seen := map[string]struct{}{buyerKey: {}}
-	for _, email := range req.Msg.Guests {
-		key := strings.ToLower(strings.TrimSpace(email))
-		if key == buyerKey {
-			return nil, errors.New("guest is buyer")
-		}
-		if _, dup := seen[key]; dup {
-			return nil, errors.New("duplicate guest")
-		}
-		seen[key] = struct{}{}
-
+	for _, key := range guestKeys {
 		guest := guestUsers[key]
 		if guest == nil {
 			return nil, errors.New("failed to resolve guest")
@@ -113,11 +173,21 @@ func (s *ZenaoServer) Participate(ctx context.Context, req *connect.Request[zena
 
 	evt := (*zeni.Event)(nil)
 	communities := ([]*zeni.Community)(nil)
-	needPasswordIfGuarded := true
 	rolesByParticipant := make([][]string, len(participants))
 
 	if err := s.DB.TxWithSpan(ctx, "db.Participate", func(tx zeni.DB) error {
-		groups, err := tx.GetPriceGroupsByEvent(req.Msg.EventId)
+		evt, err = tx.GetEvent(eventID)
+		if err != nil {
+			return err
+		}
+		if evt == nil {
+			return errors.New("nil event after participate")
+		}
+		if evt.PasswordHash != initialEvt.PasswordHash {
+			return errors.New("event password changed, please retry")
+		}
+
+		groups, err := tx.GetPriceGroupsByEvent(eventID)
 		if err != nil {
 			return err
 		}
@@ -128,22 +198,25 @@ func (s *ZenaoServer) Participate(ctx context.Context, req *connect.Request[zena
 				}
 			}
 		}
-		if actor != nil {
-			roles, err := tx.EntityRoles(zeni.EntityTypeUser, actor.ID(), zeni.EntityTypeEvent, req.Msg.EventId)
+
+		if !needPasswordIfGuarded && evt.PasswordHash != "" {
+			roles, err := tx.EntityRoles(zeni.EntityTypeUser, actor.ID(), zeni.EntityTypeEvent, eventID)
 			if err != nil {
 				return err
 			}
-			needPasswordIfGuarded = !slices.Contains(roles, zeni.RoleOrganizer)
+			if !slices.Contains(roles, zeni.RoleOrganizer) {
+				return errors.New("invalid password")
+			}
 		}
 
-		communities, err = tx.CommunitiesByEvent(req.Msg.EventId)
+		communities, err = tx.CommunitiesByEvent(eventID)
 		if err != nil {
 			return err
 		}
 
 		for i, ticket := range tickets {
-			// XXX: support batch
-			if err := tx.Participate(req.Msg.EventId, buyer.ID, participants[i].ID, ticket.Secret(), req.Msg.Password, needPasswordIfGuarded); err != nil {
+			// Password was already verified once outside the write transaction.
+			if err := tx.Participate(eventID, buyer.ID, participants[i].ID, ticket.Secret(), "", false); err != nil {
 				return err
 			}
 
@@ -160,15 +233,6 @@ func (s *ZenaoServer) Participate(ctx context.Context, req *connect.Request[zena
 					return err
 				}
 			}
-		}
-
-		evt, err = tx.GetEvent(req.Msg.EventId)
-		if err != nil {
-			return err
-		}
-
-		if evt == nil {
-			return errors.New("nil event after participate")
 		}
 
 		return nil

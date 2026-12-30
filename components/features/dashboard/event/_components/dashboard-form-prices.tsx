@@ -11,8 +11,13 @@ export default function DashboardFormPrices() {
   const form = useFormContext<EventFormSchemaType>();
   const communityID = form.watch("communityId");
 
-  const { options: currencyOptions, isLoading: payoutLoading } =
-    useCurrencyOptionsForCommunity(communityID);
+  const {
+    options: currencyOptions,
+    isLoading: payoutLoading,
+    isError: payoutError,
+    isStripeUnconfigured,
+    canEditPaidPrices,
+  } = useCurrencyOptionsForCommunity(communityID);
 
   const { fields: priceGroupFields } = useFieldArray({
     control: form.control,
@@ -29,6 +34,9 @@ export default function DashboardFormPrices() {
             groupIndex={index}
             currencyOptions={currencyOptions}
             disabled={!communityID}
+            isPayoutLoading={payoutLoading}
+            isPayoutError={payoutError}
+            canEditPaidPrices={canEditPaidPrices}
           />
         ),
       )}
@@ -36,13 +44,13 @@ export default function DashboardFormPrices() {
         {t("price-helper")}
         {!communityID ? (
           ` ${t("price-community-required")}`
-        ) : !payoutLoading && currencyOptions.length < 2 ? (
+        ) : isStripeUnconfigured ? (
           <>
             {" "}
             {t("price-stripe-not-configured")}{" "}
             <Link
               href={`/dashboard/community/${communityID}/payouts`}
-              className="text-main hover:underline"
+              className="text-[var(--vermilion-text)] hover:underline"
             >
               {t("price-stripe-setup-link")}
             </Link>

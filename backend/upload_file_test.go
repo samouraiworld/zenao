@@ -4,6 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/color"
+	"image/gif"
+	"image/jpeg"
+	"image/png"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -38,7 +43,36 @@ func serveUpload(h http.Handler, req *http.Request) (int, map[string]string) {
 	return rec.Code, body
 }
 
-var pngHeader = []byte("\x89PNG\r\n\x1a\nrest of the image")
+func makeValidPNG() []byte {
+	img := image.NewRGBA(image.Rect(0, 0, 1, 1))
+	img.Set(0, 0, color.RGBA{R: 255, G: 0, B: 0, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		panic(err)
+	}
+	return buf.Bytes()
+}
+
+func makeValidJPEG() []byte {
+	img := image.NewRGBA(image.Rect(0, 0, 1, 1))
+	img.Set(0, 0, color.RGBA{R: 0, G: 255, B: 0, A: 255})
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, nil); err != nil {
+		panic(err)
+	}
+	return buf.Bytes()
+}
+
+func makeValidGIF() []byte {
+	img := image.NewPaletted(image.Rect(0, 0, 1, 1), color.Palette{color.Black, color.White})
+	var buf bytes.Buffer
+	if err := gif.Encode(&buf, img, nil); err != nil {
+		panic(err)
+	}
+	return buf.Bytes()
+}
+
+var pngHeader = makeValidPNG()
 
 func TestUploadFile(t *testing.T) {
 	store := &fakeFileStore{result: func(string, []byte) (string, error) { return "bafkreitest", nil }}
@@ -203,6 +237,54 @@ func TestUploadFileRejections(t *testing.T) {
 			wantCode: http.StatusUnsupportedMediaType,
 		},
 		{
+			name: "fake png header with html polyglot",
+			user: user,
+			req: func(t *testing.T) *http.Request {
+				return uploadRequest(t, "file", []byte("\x89PNG\r\n\x1a\n<html><script>alert(1)</script></html>"))
+			},
+			wantCode: http.StatusUnsupportedMediaType,
+		},
+		{
+			name: "gif header with NUL-padded script polyglot",
+			user: user,
+			req: func(t *testing.T) *http.Request {
+				return uploadRequest(t, "file", append(makeValidGIF(), []byte("\x00<\x00s\x00c\x00r\x00i\x00p\x00t>alert(1)</script>")...))
+			},
+			wantCode: http.StatusUnsupportedMediaType,
+		},
+		{
+			name: "mp3 frame sync polyglot with svg",
+			user: user,
+			req: func(t *testing.T) *http.Request {
+				return uploadRequest(t, "file", []byte("\xff\xfb\x90\x00<svg onload=alert(1)>"))
+			},
+			wantCode: http.StatusUnsupportedMediaType,
+		},
+		{
+			name: "avif ftyp polyglot with NUL-padded html",
+			user: user,
+			req: func(t *testing.T) *http.Request {
+				return uploadRequest(t, "file", []byte("\x00\x00\x00\x14ftypavif\x00\x00\x00\x00mif1\x00<\x00!\x00D\x00O\x00C\x00T\x00Y\x00P\x00E html>"))
+			},
+			wantCode: http.StatusUnsupportedMediaType,
+		},
+		{
+			name: "truncated fake png without IHDR",
+			user: user,
+			req: func(t *testing.T) *http.Request {
+				return uploadRequest(t, "file", []byte("\x89PNG\r\n\x1a\nnot-a-real-png"))
+			},
+			wantCode: http.StatusUnsupportedMediaType,
+		},
+		{
+			name: "truncated fake gif",
+			user: user,
+			req: func(t *testing.T) *http.Request {
+				return uploadRequest(t, "file", []byte("GIF89anot-a-real-gif"))
+			},
+			wantCode: http.StatusUnsupportedMediaType,
+		},
+		{
 			name:     "storage full",
 			user:     user,
 			store:    &fakeFileStore{result: func(string, []byte) (string, error) { return "", ErrStorageFull }},
@@ -333,10 +415,10 @@ func TestUploadQuotaReleaseKeepsNewerWindow(t *testing.T) {
 func TestUploadFileAllowedFormats(t *testing.T) {
 	store := &fakeFileStore{result: func(string, []byte) (string, error) { return "bafkreitest", nil }}
 	samples := map[string][]byte{
-		"jpeg": []byte("\xff\xd8\xff\xe0rest"),
+		"jpeg": makeValidJPEG(),
 		"png":  pngHeader,
-		"gif":  []byte("GIF89arest"),
-		"webp": []byte("RIFF\x10\x00\x00\x00WEBPVP8 "),
+		"gif":  makeValidGIF(),
+		"webp": []byte("RIFF\x10\x00\x00\x00WEBPVP8 \x04\x00\x00\x00\x00\x00\x00\x00"),
 		"mp3":  []byte("ID3\x04\x00\x00\x00\x00\x00\x00"),
 		"flac": []byte("fLaC\x00\x00\x00\x22"),
 		"m4a":  []byte("\x00\x00\x00\x14ftypM4A \x00\x00\x00\x00isom"),

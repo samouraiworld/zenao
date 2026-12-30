@@ -19,7 +19,7 @@ func (s *ZenaoServer) CreatePoll(ctx context.Context, req *connect.Request[zenao
 		return nil, err
 	}
 
-	s.Logger.Info("create-poll", zap.String("question", req.Msg.Question), zap.Strings("options", req.Msg.Options), zap.String("actor-id", actor.ID()), zap.Bool("acting-as-team", actor.IsTeam()))
+	s.Logger.Info("create-poll", zap.String("org-type", req.Msg.OrgType), zap.String("org-id", req.Msg.OrgId), zap.Int("question-len", len(req.Msg.Question)), zap.Int("options-count", len(req.Msg.Options)), zap.String("actor-id", actor.ID()), zap.Bool("acting-as-team", actor.IsTeam()))
 
 	if err := validatePoll(req.Msg); err != nil {
 		return nil, fmt.Errorf("invalid input: %w", err)

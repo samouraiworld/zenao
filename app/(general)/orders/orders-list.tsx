@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useSuspenseQuery, useQueries } from "@tanstack/react-query";
 import { useAuth } from "@clerk/nextjs";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import Heading from "@/components/widgets/texts/heading";
 import Text from "@/components/widgets/texts/text";
 import { OrderStatusBadge } from "@/components/features/order/order-status-badge";
@@ -11,15 +11,25 @@ import { userOrders } from "@/lib/queries/order";
 import { eventOptions } from "@/lib/queries/event";
 import { formatPrice } from "@/lib/pricing";
 
-export function OrdersList() {
-  const { getToken } = useAuth();
+type OrdersListProps = {
+  initialUserId?: string;
+};
+
+export function OrdersList({ initialUserId }: OrdersListProps) {
+  const { getToken, userId, isLoaded } = useAuth();
+  const effectiveUserId = isLoaded
+    ? (userId ?? null)
+    : (userId ?? initialUserId ?? null);
   const t = useTranslations("orders");
   const tOrder = useTranslations("order");
-  const { data } = useSuspenseQuery(userOrders(getToken));
+  const locale = useLocale();
+  const { data } = useSuspenseQuery(
+    userOrders(getToken, { userId: effectiveUserId }),
+  );
   const orders = data.orders ?? [];
 
   const eventQueries = useQueries({
-    queries: orders.map((order) => eventOptions(order.eventId)),
+    queries: orders.map((order) => eventOptions(order.eventId, { getToken })),
   });
 
   return (
@@ -41,7 +51,7 @@ export function OrdersList() {
             const totalLabel = formatPrice(
               order.amountMinor,
               order.currencyCode,
-              { freeLabel: tOrder("free") },
+              { freeLabel: tOrder("free"), locale },
             );
 
             const eventQuery = eventQueries[index];

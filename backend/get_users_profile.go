@@ -3,20 +3,26 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"connectrpc.com/connect"
 	zenaov1 "github.com/samouraiworld/zenao/backend/zenao/v1"
 	"github.com/samouraiworld/zenao/backend/zeni"
 )
 
+const maxGetUsersProfileIDs = 100
+
 func (s *ZenaoServer) GetUsersProfile(ctx context.Context, req *connect.Request[zenaov1.GetUsersProfileRequest]) (*connect.Response[zenaov1.GetUsersProfileResponse], error) {
 	if len(req.Msg.Ids) == 0 {
-		return nil, errors.New("ids array required")
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("ids array required"))
+	}
+	if len(req.Msg.Ids) > maxGetUsersProfileIDs {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("at most %d ids are allowed", maxGetUsersProfileIDs))
 	}
 
 	for _, id := range req.Msg.Ids {
 		if id == "" {
-			return nil, errors.New("ids cannot contain empty string")
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("ids cannot contain empty string"))
 		}
 	}
 
