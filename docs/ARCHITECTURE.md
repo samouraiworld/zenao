@@ -39,7 +39,7 @@ Browser (Next.js App Router + React 19 + TanStack Query)
   - `EntitiesWithRoles` (`backend/entities_with_roles.go`) eliminates N+1 per-entity role lookups by batch-loading all matched entity roles in a single SQL query (`gzdb.EntitiesRoles`), alongside constant-query event stats aggregation (`GetEventsListStats`).
   - Password-guarded events redact sensitive metadata (`description`, `location`, feeds, polls) across list, detail, SSR, and webhook paths until verified via centralized, failure-only rate-limited Argon2id checking (`verifyEventPassword` in `backend/validate_password.go`) running strictly outside DB write transactions, bounded by a concurrency semaphore (`passwordHashSem`) and a per-`(IP, eventID)` failure token bucket (`5 failed attempts/min`, burst `10`; valid passwords do not consume tokens).
   - Guest promotion (`PromoteGuestUser`) only links human accounts after verified email confirmation (`!user.EmailUnverified`).
-- **Rate Limiting & Clerk Lookups**: Socket peer rate limiters sit in front of authentication, honoring forwarding headers only from explicit `ZENAO_TRUSTED_PROXIES`. Clerk user resolution uses a bounded TTL `singleflight` cache and chunked API queries (`<= 100` per batch).
+- **Rate Limiting & Clerk Lookups**: Socket peer rate limiters sit in front of authentication, honoring forwarding headers only from explicit `ZENAO_TRUSTED_PROXIES`. Clerk user resolution uses a bounded TTL `singleflight` cache and chunked API queries (`<= 100` email addresses or `<= 500` user IDs per batch).
 
 ### 3. Persistence, Tracing & Migrations (`backend/gzdb/`, `migrations/`, `schema.hcl`)
 

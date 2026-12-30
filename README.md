@@ -431,7 +431,7 @@ This forwards and verifies signed Stripe webhook events (e.g., `checkout.session
 - Stripe idempotency keys prevent double charges
 - Atomic order updates prevent double-confirmation
 - Ticket issuance is idempotent with `ON CONFLICT DO NOTHING`
-- Capacity control uses sold count + active holds vs capacity
+- Capacity control uses sold count + active holds + unissued paid reservations vs capacity
 - Expired holds are cleaned before capacity checks
 
 ### Enabling Paid Events on Staging

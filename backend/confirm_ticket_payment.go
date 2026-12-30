@@ -124,17 +124,21 @@ func (s *ZenaoServer) confirmAndIssueOrder(ctx context.Context, orderID, request
 		return tx.EnqueueOrderEmail(order.ID, zeni.OrderEmailKindOrderTickets, nowUnix)
 	})
 	if err != nil {
-		if issueErr != nil && verifiedPaid {
+		if verifiedPaid {
+			errToRecord := err
+			if issueErr != nil {
+				errToRecord = issueErr
+			}
 			recordErr := db.TxWithSpan(ctx, "db.RecordPaidOrderIssueFailure", func(tx zeni.DB) error {
 				if _, err := tx.UpdateOrderConfirmationOnce(order.ID, zeni.OrderStatusSuccess, session.PaymentIntentID, s.outboxNow().Unix()); err != nil {
 					return err
 				}
-				return tx.UpdateOrderTicketIssue(order.ID, zeni.TicketIssueStatusFailed, trimTicketIssueError(issueErr))
+				return tx.UpdateOrderTicketIssue(order.ID, zeni.TicketIssueStatusFailed, trimTicketIssueError(errToRecord))
 			})
 			if recordErr != nil {
-				return nil, errors.Join(issueErr, recordErr)
+				return nil, errors.Join(errToRecord, recordErr)
 			}
-			return nil, issueErr
+			return nil, errToRecord
 		}
 		return nil, err
 	}

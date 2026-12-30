@@ -985,7 +985,7 @@ func TestPaidButUnissuedOrderPreservesCapacityAfterHoldExpiry(t *testing.T) {
 	require.Zero(t, reservedAfterIssue)
 }
 
-func TestCancelEventIgnoresExpiredAbandonedPendingOrders(t *testing.T) {
+func TestCancelEventBlocksUnresolvedPendingOrdersAndAllowsTerminal(t *testing.T) {
 	futureStart := time.Now().Add(72 * time.Hour).UTC()
 
 	// 1. Unresolved pending order MUST stay fail-closed and block CancelEvent
@@ -1199,4 +1199,304 @@ func TestValidateProfileDetailsCountsBioRunesNotBytes(t *testing.T) {
 	require.NoError(t, validateProfileDetails("Alice", strings.Repeat("é", maxProfileBioLen), ""))
 	// 50,001 runes exceeds the character limit.
 	require.ErrorContains(t, validateProfileDetails("Alice", strings.Repeat("é", maxProfileBioLen+1), ""), "at most 50000 characters")
+}
+
+func TestCompetingPaidUnissuedOrdersResolveDeterministically(t *testing.T) {
+	t.Run("capacity_one_competing_orders_before_and_after_replacement_hold_expiry", func(t *testing.T) {
+		db, sqlDB, orderA, sessionA, auth := setupPaymentConfirmationFixture(t)
+		eventID := fetchEventIDForOrder(t, sqlDB, orderA)
+
+		// Constrain capacity to 1 seat on both event and price group.
+		_, err := sqlDB.Exec("UPDATE events SET capacity = 1 WHERE id = ?", eventID)
+		require.NoError(t, err)
+		_, err = sqlDB.Exec("UPDATE price_groups SET capacity = 1 WHERE event_id = ?", eventID)
+		require.NoError(t, err)
+
+		// Step 1: Order A's hold expires on the 1-seat event.
+		_, err = sqlDB.Exec("UPDATE ticket_holds SET expires_at = ? WHERE order_id = ?", time.Now().Add(-time.Hour).Unix(), orderA)
+		require.NoError(t, err)
+
+		// Step 2: Replacement Order B reserves that seat with a live hold.
+		groups, err := db.GetPriceGroupsByEvent(eventID)
+		require.NoError(t, err)
+		require.NotEmpty(t, groups)
+		require.NotEmpty(t, groups[0].Prices)
+		priceID := groups[0].Prices[0].ID
+
+		buyerB := auth.ensureAuthUser("buyer-b@example.com")
+		_, err = db.CreateUser(buyerB.ID)
+		require.NoError(t, err)
+
+		const sessionB = "cs_test_competing_b"
+		originalStripeNew := zpstripe.CheckoutSessionNew
+		zpstripe.CheckoutSessionNew = func(_ *stripe.CheckoutSessionParams) (*stripe.CheckoutSession, error) {
+			return &stripe.CheckoutSession{ID: sessionB, URL: "https://checkout.stripe.com/c/pay/" + sessionB}, nil
+		}
+		t.Cleanup(func() { zpstripe.CheckoutSessionNew = originalStripeNew })
+
+		startSrvB := &ZenaoServer{
+			Logger:            zap.NewNop(),
+			Auth:              &ticketPaymentStubAuth{user: buyerB, knownAuth: auth.knownAuth},
+			DB:                db,
+			PaidEventsEnabled: true,
+			AppBaseURL:        "https://zenao.io/",
+			StripeSecretKey:   "sk_test_123",
+			PaymentProviders:  testPaymentProviders("sk_test_123"),
+		}
+		startRespB, err := startSrvB.StartTicketPayment(context.Background(), connect.NewRequest(&zenaov1.StartTicketPaymentRequest{
+			EventId: eventID,
+			LineItems: []*zenaov1.StartTicketPaymentLineItem{
+				{PriceId: priceID, AttendeeEmail: "buyer-b@example.com"},
+			},
+			SuccessPath: "/ok",
+			CancelPath:  "/cancel",
+		}))
+		require.NoError(t, err)
+		orderB := startRespB.Msg.OrderId
+
+		// Ensure deterministic timestamps: Order A created strictly before Order B.
+		_, err = sqlDB.Exec("UPDATE orders SET created_at = 1000 WHERE id = ?", orderA)
+		require.NoError(t, err)
+		_, err = sqlDB.Exec("UPDATE orders SET created_at = 2000 WHERE id = ?", orderB)
+		require.NoError(t, err)
+
+		originalStripeGet := zpstripe.CheckoutSessionGet
+		zpstripe.CheckoutSessionGet = func(id string, _ *stripe.CheckoutSessionParams) (*stripe.CheckoutSession, error) {
+			targetOrder := orderA
+			intentID := "pi_competing_a"
+			if id == sessionB {
+				targetOrder = orderB
+				intentID = "pi_competing_b"
+			}
+			return &stripe.CheckoutSession{
+				ID:                id,
+				Metadata:          map[string]string{"order_id": targetOrder},
+				ClientReferenceID: targetOrder,
+				AmountTotal:       2500,
+				Currency:          stripe.CurrencyEUR,
+				PaymentStatus:     stripe.CheckoutSessionPaymentStatusPaid,
+				PaymentIntent:     &stripe.PaymentIntent{ID: intentID},
+			}, nil
+		}
+		t.Cleanup(func() { zpstripe.CheckoutSessionGet = originalStripeGet })
+
+		// Step 3: Order A confirms late while Order B still holds an active hold ->
+		// Order A MUST NOT steal Order B's live hold; A records status=success, issue=failed.
+		confirmSrv := &ZenaoServer{
+			Logger:           zap.NewNop(),
+			Auth:             auth,
+			DB:               db,
+			StripeSecretKey:  "sk_test_123",
+			PaymentProviders: testPaymentProviders("sk_test_123"),
+		}
+		_, err = confirmSrv.ConfirmTicketPayment(context.Background(), connect.NewRequest(&zenaov1.ConfirmTicketPaymentRequest{
+			OrderId:           orderA,
+			CheckoutSessionId: sessionA,
+		}))
+		require.ErrorContains(t, err, "sold out")
+		savedA, err := db.GetOrder(orderA)
+		require.NoError(t, err)
+		require.Equal(t, zeni.OrderStatusSuccess, savedA.Status)
+		require.Equal(t, zeni.TicketIssueStatusFailed, savedA.TicketIssueStatus)
+
+		// Step 4: Order B also pays, but issuance fails and B's hold later expires too.
+		_, err = sqlDB.Exec("UPDATE orders SET status = 'success', ticket_issue_status = 'failed', payment_intent_id = 'pi_competing_b' WHERE id = ?", orderB)
+		require.NoError(t, err)
+		_, err = sqlDB.Exec("UPDATE ticket_holds SET expires_at = ? WHERE order_id = ?", time.Now().Add(-30*time.Minute).Unix(), orderB)
+		require.NoError(t, err)
+
+		// Step 5: Both holds expired. Deterministic (created_at ASC, id ASC) order ensures
+		// B cannot steal A's priority, while A recovers cleanly without deadlock!
+		_, err = confirmSrv.ConfirmTicketPayment(context.Background(), connect.NewRequest(&zenaov1.ConfirmTicketPaymentRequest{
+			OrderId:           orderB,
+			CheckoutSessionId: sessionB,
+		}))
+		require.ErrorContains(t, err, "sold out")
+
+		respA, err := confirmSrv.ConfirmTicketPayment(context.Background(), connect.NewRequest(&zenaov1.ConfirmTicketPaymentRequest{
+			OrderId:           orderA,
+			CheckoutSessionId: sessionA,
+		}))
+		require.NoError(t, err)
+		require.Equal(t, string(zeni.OrderStatusSuccess), respA.Msg.Status)
+
+		ticketsA, err := db.GetOrderTickets(orderA)
+		require.NoError(t, err)
+		require.Len(t, ticketsA, 1)
+		ticketsB, err := db.GetOrderTickets(orderB)
+		require.NoError(t, err)
+		require.Empty(t, ticketsB)
+	})
+
+	t.Run("overlapping_attendee_competing_orders_resolve_deterministically", func(t *testing.T) {
+		db, sqlDB, orderA, sessionA, auth := setupPaymentConfirmationFixture(t)
+		eventID := fetchEventIDForOrder(t, sqlDB, orderA)
+
+		// Abundant capacity (10), but same attendee across two late-paid orders.
+		_, err := sqlDB.Exec("UPDATE events SET capacity = 10 WHERE id = ?", eventID)
+		require.NoError(t, err)
+		_, err = sqlDB.Exec("UPDATE price_groups SET capacity = 10 WHERE event_id = ?", eventID)
+		require.NoError(t, err)
+
+		// Expire A's hold so replacement Order B can reserve for the same attendee.
+		_, err = sqlDB.Exec("UPDATE ticket_holds SET expires_at = ? WHERE order_id = ?", time.Now().Add(-time.Hour).Unix(), orderA)
+		require.NoError(t, err)
+
+		groups, err := db.GetPriceGroupsByEvent(eventID)
+		require.NoError(t, err)
+		priceID := groups[0].Prices[0].ID
+
+		const sessionB = "cs_test_overlap_b"
+		originalStripeNew := zpstripe.CheckoutSessionNew
+		zpstripe.CheckoutSessionNew = func(_ *stripe.CheckoutSessionParams) (*stripe.CheckoutSession, error) {
+			return &stripe.CheckoutSession{ID: sessionB, URL: "https://checkout.stripe.com/c/pay/" + sessionB}, nil
+		}
+		t.Cleanup(func() { zpstripe.CheckoutSessionNew = originalStripeNew })
+
+		startSrv := &ZenaoServer{
+			Logger:            zap.NewNop(),
+			Auth:              auth,
+			DB:                db,
+			PaidEventsEnabled: true,
+			AppBaseURL:        "https://zenao.io/",
+			StripeSecretKey:   "sk_test_123",
+			PaymentProviders:  testPaymentProviders("sk_test_123"),
+		}
+		startRespB, err := startSrv.StartTicketPayment(context.Background(), connect.NewRequest(&zenaov1.StartTicketPaymentRequest{
+			EventId: eventID,
+			LineItems: []*zenaov1.StartTicketPaymentLineItem{
+				{PriceId: priceID, AttendeeEmail: "buyer@example.com"},
+			},
+			SuccessPath: "/ok",
+			CancelPath:  "/cancel",
+		}))
+		require.NoError(t, err)
+		orderB := startRespB.Msg.OrderId
+
+		// Mark both orders paid-unissued with expired holds; A strictly older than B.
+		_, err = sqlDB.Exec("UPDATE orders SET created_at = 1000, status = 'success', ticket_issue_status = 'failed', payment_intent_id = 'pi_ov_a' WHERE id = ?", orderA)
+		require.NoError(t, err)
+		_, err = sqlDB.Exec("UPDATE orders SET created_at = 2000, status = 'success', ticket_issue_status = 'failed', payment_intent_id = 'pi_ov_b' WHERE id = ?", orderB)
+		require.NoError(t, err)
+		_, err = sqlDB.Exec("UPDATE ticket_holds SET expires_at = ? WHERE order_id = ?", time.Now().Add(-30*time.Minute).Unix(), orderB)
+		require.NoError(t, err)
+
+		originalStripeGet := zpstripe.CheckoutSessionGet
+		zpstripe.CheckoutSessionGet = func(id string, _ *stripe.CheckoutSessionParams) (*stripe.CheckoutSession, error) {
+			targetOrder := orderA
+			intentID := "pi_ov_a"
+			if id == sessionB {
+				targetOrder = orderB
+				intentID = "pi_ov_b"
+			}
+			return &stripe.CheckoutSession{
+				ID:                id,
+				Metadata:          map[string]string{"order_id": targetOrder},
+				ClientReferenceID: targetOrder,
+				AmountTotal:       2500,
+				Currency:          stripe.CurrencyEUR,
+				PaymentStatus:     stripe.CheckoutSessionPaymentStatusPaid,
+				PaymentIntent:     &stripe.PaymentIntent{ID: intentID},
+			}, nil
+		}
+		t.Cleanup(func() { zpstripe.CheckoutSessionGet = originalStripeGet })
+
+		confirmSrv := &ZenaoServer{
+			Logger:           zap.NewNop(),
+			Auth:             auth,
+			DB:               db,
+			StripeSecretKey:  "sk_test_123",
+			PaymentProviders: testPaymentProviders("sk_test_123"),
+		}
+
+		// Later order B sees earlier order A's reservation.
+		_, err = confirmSrv.ConfirmTicketPayment(context.Background(), connect.NewRequest(&zenaov1.ConfirmTicketPaymentRequest{
+			OrderId:           orderB,
+			CheckoutSessionId: sessionB,
+		}))
+		require.ErrorContains(t, err, "active checkout reservation")
+
+		// Earlier order A recovers cleanly and issues the ticket without deadlock.
+		respA, err := confirmSrv.ConfirmTicketPayment(context.Background(), connect.NewRequest(&zenaov1.ConfirmTicketPaymentRequest{
+			OrderId:           orderA,
+			CheckoutSessionId: sessionA,
+		}))
+		require.NoError(t, err)
+		require.Equal(t, string(zeni.OrderStatusSuccess), respA.Msg.Status)
+
+		ticketsA, err := db.GetOrderTickets(orderA)
+		require.NoError(t, err)
+		require.Len(t, ticketsA, 1)
+	})
+}
+
+func TestConfirmOrderPreservesPaidStateOnOutboxFailure(t *testing.T) {
+	db, sqlDB, orderID, sessionID, auth := setupPaymentConfirmationFixture(t)
+
+	// Force EnqueueOrderEmail to fail AFTER issueOrderTickets succeeds inside the tx.
+	_, err := sqlDB.Exec(`
+		CREATE TRIGGER fail_outbox_insert
+		BEFORE INSERT ON order_email_outbox
+		BEGIN
+			SELECT RAISE(ABORT, 'simulated outbox failure');
+		END;
+	`)
+	require.NoError(t, err)
+
+	originalStripeGet := zpstripe.CheckoutSessionGet
+	zpstripe.CheckoutSessionGet = func(id string, _ *stripe.CheckoutSessionParams) (*stripe.CheckoutSession, error) {
+		return &stripe.CheckoutSession{
+			ID:                id,
+			Metadata:          map[string]string{"order_id": orderID},
+			ClientReferenceID: orderID,
+			AmountTotal:       2500,
+			Currency:          stripe.CurrencyEUR,
+			PaymentStatus:     stripe.CheckoutSessionPaymentStatusPaid,
+			PaymentIntent:     &stripe.PaymentIntent{ID: "pi_outbox_fail"},
+		}, nil
+	}
+	t.Cleanup(func() { zpstripe.CheckoutSessionGet = originalStripeGet })
+
+	srv := &ZenaoServer{
+		Logger:           zap.NewNop(),
+		Auth:             auth,
+		DB:               db,
+		StripeSecretKey:  "sk_test_123",
+		PaymentProviders: testPaymentProviders("sk_test_123"),
+	}
+
+	_, err = srv.ConfirmTicketPayment(context.Background(), connect.NewRequest(&zenaov1.ConfirmTicketPaymentRequest{
+		OrderId:           orderID,
+		CheckoutSessionId: sessionID,
+	}))
+	require.ErrorContains(t, err, "simulated outbox failure")
+
+	// Even though the main tx rolled back after issueOrderTickets succeeded,
+	// the verified paid state MUST be durably recorded as status=success, issue=failed
+	// (never reverted to pending!).
+	saved, err := db.GetOrder(orderID)
+	require.NoError(t, err)
+	require.Equal(t, zeni.OrderStatusSuccess, saved.Status)
+	require.Equal(t, zeni.TicketIssueStatusFailed, saved.TicketIssueStatus)
+	require.Contains(t, saved.TicketIssueError, "simulated outbox failure")
+
+	// Drop the fault trigger and retry -> recovery succeeds and enqueues both emails.
+	_, err = sqlDB.Exec("DROP TRIGGER fail_outbox_insert")
+	require.NoError(t, err)
+
+	resp, err := srv.ConfirmTicketPayment(context.Background(), connect.NewRequest(&zenaov1.ConfirmTicketPaymentRequest{
+		OrderId:           orderID,
+		CheckoutSessionId: sessionID,
+	}))
+	require.NoError(t, err)
+	require.Equal(t, string(zeni.OrderStatusSuccess), resp.Msg.Status)
+
+	tickets, err := db.GetOrderTickets(orderID)
+	require.NoError(t, err)
+	require.Len(t, tickets, 1)
+
+	var outboxCount int
+	err = sqlDB.QueryRow("SELECT COUNT(*) FROM order_email_outbox WHERE order_id = ?", orderID).Scan(&outboxCount)
+	require.NoError(t, err)
+	require.Equal(t, 2, outboxCount)
 }

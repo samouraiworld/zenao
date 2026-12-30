@@ -554,6 +554,22 @@ func eventHasActiveHoldsForUsersTx(tx *gorm.DB, eventID uint, userIDs []uint, no
 	return exists, err
 }
 
+func loadOrderPriorityTx(tx *gorm.DB, orderID string) (Order, bool, error) {
+	orderID = strings.TrimSpace(orderID)
+	if orderID == "" {
+		return Order{}, false, nil
+	}
+	var ref Order
+	err := tx.Select("id", "created_at").Where("id = ?", orderID).First(&ref).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return Order{}, false, nil
+	}
+	if err != nil {
+		return Order{}, false, err
+	}
+	return ref, true, nil
+}
+
 func eventHasActiveReservationsForUsersTx(tx *gorm.DB, eventID uint, userIDs []uint, nowUnix int64, excludeOrderID string) (bool, error) {
 	if len(userIDs) == 0 {
 		return false, nil
@@ -563,35 +579,50 @@ func eventHasActiveReservationsForUsersTx(tx *gorm.DB, eventID uint, userIDs []u
 		return hasHold, err
 	}
 
+	excludeOrderID = strings.TrimSpace(excludeOrderID)
 	unissuedQuery := tx.Model(&OrderAttendee{}).
 		Select("1").
 		Joins("JOIN orders ON orders.id = order_attendees.order_id").
 		Where("orders.event_id = ? AND orders.status = ? AND COALESCE(orders.ticket_issue_status, '') != ? AND order_attendees.user_id IN ?",
 			eventID, zeni.OrderStatusSuccess, zeni.TicketIssueStatusIssued, userIDs).
-		Where("NOT EXISTS (SELECT 1 FROM sold_tickets WHERE sold_tickets.order_attendee_id = order_attendees.id AND sold_tickets.deleted_at IS NULL)")
-	excludeOrderID = strings.TrimSpace(excludeOrderID)
+		Where("NOT EXISTS (SELECT 1 FROM sold_tickets WHERE sold_tickets.order_attendee_id = order_attendees.id AND sold_tickets.deleted_at IS NULL)").
+		Where("NOT EXISTS (SELECT 1 FROM ticket_holds WHERE ticket_holds.order_id = orders.id AND ticket_holds.event_id = ? AND ticket_holds.price_group_id = order_attendees.price_group_id AND ticket_holds.expires_at > ?)", eventID, nowUnix)
 	if excludeOrderID != "" {
 		unissuedQuery = unissuedQuery.Where("orders.id != ?", excludeOrderID)
+		refOrder, found, err := loadOrderPriorityTx(tx, excludeOrderID)
+		if err != nil {
+			return false, err
+		}
+		if found {
+			// Strict deterministic total order (created_at ASC, id ASC) among
+			// competing paid-but-unissued orders whose holds have expired so
+			// two recovering orders can never mutually deadlock each other.
+			unissuedQuery = unissuedQuery.Where(
+				"(orders.created_at < ? OR (orders.created_at = ? AND orders.id < ?))",
+				refOrder.CreatedAt, refOrder.CreatedAt, refOrder.ID,
+			)
+		}
 	}
 	var exists bool
 	err = tx.Raw("SELECT EXISTS (?)", unissuedQuery).Scan(&exists).Error
 	return exists, err
 }
 
-// countReservedTicketsTx counts seats reserved by either:
-//  1. Active unexpired ticket holds for orders not yet in status='success', or
+// countReservedTicketsTx counts seats reserved by two disjoint sets:
+//  1. Active unexpired ticket holds (regardless of order status), and
 //  2. Attendees of paid-but-unissued orders (status='success' and
-//     ticket_issue_status != 'issued') who do not yet have a live sold_tickets row.
+//     ticket_issue_status != 'issued') that do not have a live sold_tickets row
+//     and do not currently hold an active unexpired ticket_hold for that price group.
 //
-// Partitioning on orders.status != 'success' prevents double-counting an order
-// that is already status='success' while its checkout hold has not expired yet.
+// When excludeOrderID is provided (order recovery without an active own hold),
+// competing paid-but-unissued orders without active holds are filtered by a
+// strict deterministic total order (created_at ASC, id ASC) so two competing
+// recovering paid orders can never mutually block each other indefinitely.
 func countReservedTicketsTx(tx *gorm.DB, eventID uint, priceGroupID *uint, nowUnix int64, excludeOrderID string) (int64, error) {
 	excludeOrderID = strings.TrimSpace(excludeOrderID)
 
 	holdsQuery := tx.Model(&TicketHold{}).
-		Joins("LEFT JOIN orders ON orders.id = ticket_holds.order_id").
-		Where("ticket_holds.event_id = ? AND ticket_holds.expires_at > ?", eventID, nowUnix).
-		Where("orders.id IS NULL OR orders.status != ?", zeni.OrderStatusSuccess)
+		Where("ticket_holds.event_id = ? AND ticket_holds.expires_at > ?", eventID, nowUnix)
 	if priceGroupID != nil {
 		holdsQuery = holdsQuery.Where("ticket_holds.price_group_id = ?", *priceGroupID)
 	}
@@ -607,12 +638,23 @@ func countReservedTicketsTx(tx *gorm.DB, eventID uint, priceGroupID *uint, nowUn
 		Joins("JOIN orders ON orders.id = order_attendees.order_id").
 		Where("orders.event_id = ? AND orders.status = ? AND COALESCE(orders.ticket_issue_status, '') != ?",
 			eventID, zeni.OrderStatusSuccess, zeni.TicketIssueStatusIssued).
-		Where("NOT EXISTS (SELECT 1 FROM sold_tickets WHERE sold_tickets.order_attendee_id = order_attendees.id AND sold_tickets.deleted_at IS NULL)")
+		Where("NOT EXISTS (SELECT 1 FROM sold_tickets WHERE sold_tickets.order_attendee_id = order_attendees.id AND sold_tickets.deleted_at IS NULL)").
+		Where("NOT EXISTS (SELECT 1 FROM ticket_holds WHERE ticket_holds.order_id = orders.id AND ticket_holds.event_id = ? AND ticket_holds.price_group_id = order_attendees.price_group_id AND ticket_holds.expires_at > ?)", eventID, nowUnix)
 	if priceGroupID != nil {
 		unissuedQuery = unissuedQuery.Where("order_attendees.price_group_id = ?", *priceGroupID)
 	}
 	if excludeOrderID != "" {
 		unissuedQuery = unissuedQuery.Where("orders.id != ?", excludeOrderID)
+		refOrder, found, err := loadOrderPriorityTx(tx, excludeOrderID)
+		if err != nil {
+			return 0, err
+		}
+		if found {
+			unissuedQuery = unissuedQuery.Where(
+				"(orders.created_at < ? OR (orders.created_at = ? AND orders.id < ?))",
+				refOrder.CreatedAt, refOrder.CreatedAt, refOrder.ID,
+			)
+		}
 	}
 	var unissuedPaid int64
 	if err := unissuedQuery.Count(&unissuedPaid).Error; err != nil {
